@@ -7,10 +7,10 @@
 #                         [--vpn-host ADDRESS] [--vpn-port PORT] [--no-vpn]
 #   sudo ./install-lab.sh --uninstall [--purge]
 #
-# It assumes nothing is installed. It detects the system (Debian, Ubuntu, Fedora, Arch and their
-# derivatives), checks every program it and the lab service call (curl, openssl, tar, ip, ss, modprobe,
+# It assumes nothing is installed. It detects the system (Debian, Ubuntu, Fedora, CentOS, RHEL, Rocky, AlmaLinux, Arch and
+# their derivatives), checks every program it and the lab service call (curl, openssl, tar, ip, ss, modprobe,
 # useradd, runuser, kill, iptables and more) and installs the missing ones with that system's package
-# names. Containers need Docker (Docker's own repository on Debian, Ubuntu and Fedora, the Arch package
+# names. Containers need Docker (Docker's own repository on Debian, Ubuntu, Fedora and CentOS/RHEL, the Arch package
 # on Arch) and virtual machines (.ova, .vmdk, .vdi, .qcow2, .img, .raw) need QEMU: both are installed
 # when missing, Docker is enabled, the tun module is loaded, SELinux labels are restored and the
 # ports are opened in firewalld or ufw when one is active. --no-docker-install and --no-vm skip the
@@ -173,13 +173,15 @@ done
 # Which system is this? /etc/os-release names it; ID_LIKE catches derivatives (Mint, Pop!_OS and
 # Zorin report ubuntu, Raspberry Pi OS reports debian, Manjaro reports arch).
 FAMILY=""
+DOCKER_REPO_OS=fedora   # which of Docker's dnf repositories to use (fedora, centos or rhel)
 if [ -r /etc/os-release ]; then
     OS_IDS=$(. /etc/os-release; echo "${ID:-} ${ID_LIKE:-}")
     for id in $OS_IDS; do
         case "$id" in
             ubuntu) FAMILY=ubuntu; break ;;
             debian) FAMILY=debian; break ;;
-            rhel|centos) break ;;
+            rhel) FAMILY=rhel; DOCKER_REPO_OS=rhel; break ;;
+            centos|rocky|almalinux|ol) FAMILY=rhel; DOCKER_REPO_OS=centos; break ;;
             fedora) FAMILY=fedora; break ;;
             arch|archarm|manjaro|endeavouros) FAMILY=arch; break ;;
         esac
@@ -199,7 +201,7 @@ pkg_install() {
                 INDEX_READY=1
             fi
             DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" ;;
-        fedora) dnf install -y "$@" ;;
+        fedora|rhel) dnf install -y "$@" ;;
         arch)
             if [ "$INDEX_READY" -eq 0 ]; then
                 if ! ls /var/lib/pacman/sync/*.db >/dev/null 2>&1; then
@@ -213,7 +215,7 @@ pkg_install() {
 }
 
 need_family() {
-    [ -n "$FAMILY" ] || die "could not tell the system apart (supported: Debian, Ubuntu, Fedora, Arch). $1"
+    [ -n "$FAMILY" ] || die "could not tell the system apart (supported: Debian, Ubuntu, Fedora, CentOS/RHEL/Rocky/AlmaLinux, Arch). $1"
 }
 
 docker_ready() { command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; }
@@ -233,7 +235,7 @@ need() {
     need_family "Install '$cmd' yourself, then run this again."
     case "$FAMILY" in
         debian|ubuntu) pkg=$2 ;;
-        fedora) pkg=$3 ;;
+        fedora|rhel) pkg=$3 ;;
         arch) pkg=$4 ;;
     esac
     [ "$pkg" != "-" ] || die "'$cmd' is missing and this system has no package for it"
@@ -244,7 +246,7 @@ need() {
 
 command -v systemctl >/dev/null 2>&1 || die "this installer needs systemd (systemctl was not found); the lab service is a systemd unit"
 PM=""
-case "$FAMILY" in debian|ubuntu) PM=apt-get ;; fedora) PM=dnf ;; arch) PM=pacman ;; esac
+case "$FAMILY" in debian|ubuntu) PM=apt-get ;; fedora|rhel) PM=dnf ;; arch) PM=pacman ;; esac
 [ -z "$PM" ] || command -v "$PM" >/dev/null 2>&1 || die "the package manager '$PM' was not found on this $FAMILY system"
 
 say "Checking the tools this installer needs"
@@ -303,9 +305,10 @@ REPO
 
 install_docker_fedora() {
     pkg_install dnf-plugins-core || return 1
-    # dnf5 (Fedora 41 and newer) and dnf4 spell the same step differently.
-    dnf config-manager addrepo --from-repofile=https://download.docker.com/linux/fedora/docker-ce.repo 2>/dev/null \
-        || dnf config-manager --add-repo https://download.docker.com/linux/fedora/docker-ce.repo || return 1
+    repo="https://download.docker.com/linux/$DOCKER_REPO_OS/docker-ce.repo"
+    # dnf5 (Fedora 41 and newer) and dnf4 (Fedora, CentOS, RHEL) spell the same step differently.
+    dnf config-manager addrepo --from-repofile="$repo" 2>/dev/null \
+        || dnf config-manager --add-repo "$repo" || return 1
     pkg_install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 }
 
@@ -318,6 +321,9 @@ if ! command -v docker >/dev/null 2>&1; then
                 install_docker_debian_like || { say "Docker's repository was not usable: installing the distribution's docker.io instead"; pkg_install docker.io || die "could not install Docker"; } ;;
             fedora)
                 install_docker_fedora || { say "Docker's repository was not usable: installing the distribution's moby-engine instead"; pkg_install moby-engine || die "could not install Docker"; } ;;
+            rhel)
+                # CentOS, RHEL, Rocky and AlmaLinux have no distribution Docker package (they ship Podman).
+                install_docker_fedora || die "could not install Docker from Docker's $DOCKER_REPO_OS repository (is download.docker.com reachable?). Install Docker yourself, then run this again." ;;
             arch)
                 pkg_install docker docker-buildx docker-compose || die "could not install Docker (on Arch a stale package database can cause this: run pacman -Syu, then run this again)" ;;
         esac
@@ -334,7 +340,13 @@ fi
 
 # QEMU: the virtual machine runtime. Needs qemu-system-x86_64, qemu-img, the UEFI firmware and tar
 # (an .ova is a tar archive that holds the disk).
-if [ "$WITH_VM" -eq 1 ] && ! { command -v qemu-system-x86_64 >/dev/null 2>&1 && command -v qemu-img >/dev/null 2>&1; }; then
+# CentOS and RHEL ship the x86_64 emulator as /usr/libexec/qemu-kvm, with no qemu-system-x86_64 name.
+find_qemu() {
+    command -v qemu-system-x86_64 2>/dev/null && return 0
+    [ -x /usr/libexec/qemu-kvm ] && echo /usr/libexec/qemu-kvm
+    return 0
+}
+if [ "$WITH_VM" -eq 1 ] && ! { [ -n "$(find_qemu)" ] && command -v qemu-img >/dev/null 2>&1; }; then
     if [ "$(uname -m)" != x86_64 ]; then
         say "Virtual machines need an x86_64 machine ($(uname -m) here): skipping QEMU"
     else
@@ -342,7 +354,7 @@ if [ "$WITH_VM" -eq 1 ] && ! { command -v qemu-system-x86_64 >/dev/null 2>&1 && 
         say "Installing QEMU"
         case "$FAMILY" in
             debian|ubuntu) pkg_install qemu-system-x86 qemu-utils ovmf ;;
-            fedora) pkg_install qemu-kvm qemu-img edk2-ovmf ;;
+            fedora|rhel) pkg_install qemu-kvm qemu-img edk2-ovmf ;;
             arch) pkg_install qemu-base edk2-ovmf ;;
         esac || die "could not install QEMU with the system's package manager"
     fi
@@ -358,7 +370,8 @@ fi
 
 HAS_DOCKER=0; HAS_QEMU=0
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then HAS_DOCKER=1; fi
-if command -v qemu-system-x86_64 >/dev/null 2>&1 && command -v qemu-img >/dev/null 2>&1; then HAS_QEMU=1; fi
+QEMU_BIN=$(find_qemu)
+if [ -n "$QEMU_BIN" ] && command -v qemu-img >/dev/null 2>&1; then HAS_QEMU=1; fi
 if [ "$HAS_DOCKER" -eq 0 ] && [ "$HAS_QEMU" -eq 0 ]; then
     die "this machine has nothing to run challenges with: Docker is not running and QEMU is not installed (see the messages above)."
 fi
@@ -496,6 +509,11 @@ else
     } > /etc/kymo-lab/lab.env
     chown root:kymo-lab /etc/kymo-lab/lab.env
     chmod 0640 /etc/kymo-lab/lab.env
+fi
+# A emulator that is not named qemu-system-x86_64 (CentOS, RHEL) has to be named for the service.
+if [ -n "$QEMU_BIN" ] && [ "$(basename "$QEMU_BIN")" != qemu-system-x86_64 ] && ! grep -q '^KYMO_LAB_QEMU=' /etc/kymo-lab/lab.env; then
+    say "QEMU is $QEMU_BIN here: adding KYMO_LAB_QEMU to /etc/kymo-lab/lab.env"
+    echo "KYMO_LAB_QEMU=$QEMU_BIN" >> /etc/kymo-lab/lab.env
 fi
 
 say "Installing the service"
