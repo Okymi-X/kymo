@@ -394,6 +394,10 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 ## VPN only test stack fixes (2026-11-28)
 - [x] A lab host gateway starts before the first player: `vpn_store::hosts_in_use` also counts the lab hosts of open VPN events (event and challenge pins), and switching an event to the VPN syncs its gateway at once (best effort, logged)
 - [x] The lab host creates the gateway's `ccd` directory itself: with no player yet OpenVPN refused to start (`--client-config-dir fails with '/vpn/ccd'`). Test: `the_client_directory_exists_before_any_player_does`
+- [x] A tournament created from the events side (`POST /admin/events`, kind `tournament`) gets its tournament row, so `/t/<slug>` no longer says "That could not be found". Test: `a_tournament_made_from_the_events_side_has_a_tournament_page`
+- [x] CI e2e green again: the hidden screen reader announcements use `aria-live` instead of a second `role="status"`, the search button is named "Open command palette" again, and the event page says "Registration is not open for this event."
+- [x] Every lab host of a VPN event's pool (`event_lab_host`) counts as in use, and changing an event's lab hosts or switching it to the VPN syncs all of them (`vpn::sync_event`), so a load balanced host gets its gateway at once. Test: `every_host_of_a_vpn_events_pool_gets_its_gateway_without_waiting_for_a_player`
+- [x] The instance panel shows only the address (ip:port, or ip for a machine) with its copy button and the stop time: no service name, no `nc`/`ssh` command, no Open link, no list of other ports, no VPN sentence
 - [x] A restarted lab host takes back its running gateway (`LabVpn::resume` at start, once the platform has written `server.conf`), instead of reporting it as never started until the next sync. Test: `a_restart_resumes_the_gateway_only_once_the_platform_configured_it`
 - [x] Web services of a machine (`http`, `https`) get an Open link next to their address
 - [x] `tests/judge_docker.rs` runs one test at a time: in parallel the memory hog slowed the fork bomb past its 15 s bound and one test's live container read as another's leftover

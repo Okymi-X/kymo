@@ -595,6 +595,23 @@ pub async fn sync(state: &AppState) -> Result<SyncReport, ApiError> {
 }
 
 /// Brings one gateway in line with the database. Safe to call at any time.
+/// Brings up the gateway of every host the event can use. Best effort: a failure is logged,
+/// shown on Operations and retried by maintenance.
+pub async fn sync_event(state: &AppState, event_id: i64) {
+    let hosts = match store::event_hosts(&state.pool, event_id).await {
+        Ok(hosts) => hosts,
+        Err(e) => {
+            tracing::warn!("vpn gateways for event {event_id}: {e:?}");
+            return;
+        }
+    };
+    for hid in hosts {
+        if let Err(e) = sync_host(state, hid).await {
+            tracing::warn!("vpn gateway of lab host {hid} for event {event_id}: {e:?}");
+        }
+    }
+}
+
 pub async fn sync_host(state: &AppState, hid: i64) -> Result<SyncReport, ApiError> {
     let setup = setup_for(state, hid).await?;
     let setup = &setup;

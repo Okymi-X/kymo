@@ -128,7 +128,7 @@ function Registration({ event }: { event: EventInfo }) {
   if (!status.open) {
     return (
       <Panel>
-        <p className="font-medium">{event.registration_policy === 'manual' ? 'Organizers register players for this event.' : 'You cannot register for this event right now.'}</p>
+        <p className="font-medium">{event.registration_policy === 'manual' ? 'Organizers register players for this event.' : 'Registration is not open for this event.'}</p>
         <p className="text-sm text-muted">
           {event.registration_policy === 'manual' ? 'Ask an organizer to add you. Once they do, the challenges appear here.' : status.reason}
         </p>

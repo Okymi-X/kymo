@@ -998,3 +998,24 @@ async fn event_count(w: &World, admin: &str) -> usize {
     let (_, list) = w.call("GET", "/admin/events", Some(admin), None).await;
     list.as_array().map_or(0, Vec::len)
 }
+
+#[tokio::test]
+async fn a_tournament_made_from_the_events_side_has_a_tournament_page() {
+    let w = World::new(None).await;
+    let admin = w.admin().await;
+    let (status, made) = w
+        .call(
+            "POST",
+            "/admin/events",
+            Some(&admin),
+            Some(json!({ "name": "Side Cup", "kind": "tournament", "mode": "solo" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let slug = made["slug"].as_str().unwrap();
+    let (status, t) = w
+        .call("GET", &format!("/tournaments/{slug}"), Some(&admin), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{t}");
+    assert_eq!(t["name"], "Side Cup");
+}

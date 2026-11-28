@@ -299,6 +299,27 @@ pub async fn create(pool: &SqlitePool, new: NewTournament<'_>) -> Result<i64, Ap
     Ok(result.last_insert_rowid())
 }
 
+/// The tournament of an event created as a tournament from the events side, with the defaults
+/// the organizer can change on its page: single elimination, best of one. Without it the
+/// event's `/t/` page has nothing to show.
+pub async fn attach_tournament(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    event_id: i64,
+    name: &str,
+    slug: &str,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "INSERT INTO tournament (name, slug, format, third_place, groups, advance, rounds, best_of, event_id) VALUES (?, ?, ?, 0, 2, 1, 0, 1, ?)",
+    )
+    .bind(name)
+    .bind(slug)
+    .bind(format_to_text(Format::SingleElimination))
+    .bind(event_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 pub async fn set_accent(pool: &SqlitePool, id: i64, accent: Option<&str>) -> Result<(), ApiError> {
     let done = sqlx::query("UPDATE tournament SET accent = ? WHERE id = ?")
         .bind(accent)

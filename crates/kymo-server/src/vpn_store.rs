@@ -242,8 +242,21 @@ pub async fn hosts_in_use(pool: &SqlitePool) -> Result<Vec<i64>, ApiError> {
         "SELECT lab_host_id FROM vpn_lab UNION SELECT lab_host_id FROM vpn_client \
          UNION SELECT e.lab_host_id FROM event e WHERE e.network_mode = 'vpn' AND e.lab_host_id IS NOT NULL AND e.state NOT IN ('ended', 'archived') \
          UNION SELECT c.lab_host_id FROM challenge c JOIN event e ON e.id = c.event_id WHERE e.network_mode = 'vpn' AND c.lab_host_id IS NOT NULL AND e.state NOT IN ('ended', 'archived') \
+         UNION SELECT p.lab_host_id FROM event_lab_host p JOIN event e ON e.id = p.event_id WHERE e.network_mode = 'vpn' AND e.state NOT IN ('ended', 'archived') \
          ORDER BY 1",
     )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Every lab host an event can place instances on: its own and those of its pool.
+pub async fn event_hosts(pool: &SqlitePool, event_id: i64) -> Result<Vec<i64>, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT lab_host_id FROM event WHERE id = ? AND lab_host_id IS NOT NULL \
+         UNION SELECT lab_host_id FROM event_lab_host WHERE event_id = ? ORDER BY 1",
+    )
+    .bind(event_id)
+    .bind(event_id)
     .fetch_all(pool)
     .await?)
 }

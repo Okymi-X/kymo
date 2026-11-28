@@ -341,10 +341,8 @@ pub async fn set_network(
     }
     // Bring the event's gateway up now rather than at the first profile download. A failure is
     // not a reason to refuse the switch: Operations shows it and maintenance retries.
-    if body.mode == "vpn"
-        && let Err(e) = vpn::sync_host(&state, event.lab_host_id.unwrap_or(0)).await
-    {
-        tracing::warn!("vpn gateway for event {id}: {e:?}");
+    if body.mode == "vpn" {
+        vpn::sync_event(&state, id).await;
     }
     Ok(Json(json!({ "event_id": id, "network_mode": body.mode })))
 }

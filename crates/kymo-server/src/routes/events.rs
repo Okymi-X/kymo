@@ -161,6 +161,9 @@ pub async fn create(
     fields.validate()?;
     let mut tx = crate::db::begin_write(&state.pool).await?;
     let id = event_store::insert(&mut tx, &fields, &slug, state.now()).await?;
+    if fields.kind == EventKind::Tournament {
+        crate::db::attach_tournament(&mut tx, id, &fields.name, &slug).await?;
+    }
     tx.commit().await?;
     let row = event_store::by_id(&state.pool, id).await?;
     crate::monitor_store::record(

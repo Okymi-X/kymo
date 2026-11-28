@@ -697,6 +697,10 @@ pub async fn set_event_lab_hosts(
     .await?;
     drop(_guard);
     let event = event_store::by_id(&state.pool, id).await?;
+    // A host added to a VPN event gets its gateway now, not at the next maintenance sync.
+    if event.network_mode == "vpn" {
+        crate::vpn::sync_event(&state, id).await;
+    }
     Ok(Json(lab_hosts_out(&state, &event).await?))
 }
 

@@ -222,8 +222,8 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
       {challenge.kind === 'flag' && !locked && (
       <form onSubmit={onSubmit} className="flex flex-col gap-2 border-t border-line bg-surface px-6 py-4">
         {/* Stays mounted across the switch to the solved state, so "Correct" is announced. */}
-        <p role="status" className="sr-only">
-          {result?.correct && challenge.solved ? `Correct, ${result.points} points. Challenge solved.` : ''}
+        <p aria-live="polite" className="sr-only">
+          {result?.correct && challenge.solved ? `Flag accepted: ${result.points} points, challenge solved.` : ''}
         </p>
         {challenge.solved ? (
           <p ref={solvedRef} className="flex items-center gap-2 text-win" tabIndex={-1}>

@@ -153,7 +153,7 @@ function Header({ onSearch }: { onSearch: () => void }) {
   const info = useHeaderInfo()
   return (
     <header className={`no-print sticky top-0 z-20 border-b backdrop-blur-xl transition-[box-shadow,border-color,background-color] duration-200 supports-[backdrop-filter]:bg-surface/70 ${scrolled ? 'border-line bg-surface/90 shadow-[var(--shadow-lift)]' : 'border-transparent bg-surface/80'}`}>
-      <p role="status" className="sr-only">{announced}</p>
+      <p aria-live="polite" className="sr-only">{announced}</p>
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-3 sm:gap-3 sm:px-4">
         {signedIn && <MobileNav />}
         <Brand siteName={siteName} logo={look?.logo ?? null} />
@@ -183,7 +183,7 @@ function Header({ onSearch }: { onSearch: () => void }) {
             <button
               type="button"
               onClick={onSearch}
-              aria-label="Search Kymo (command palette)"
+              aria-label="Search Kymo: open command palette"
               className="flex h-9 items-center gap-2 rounded-control border border-line bg-field/60 px-2.5 text-sm text-muted transition-colors hover:border-field-line hover:text-ink lg:w-60"
             >
               <Search size={15} aria-hidden="true" />

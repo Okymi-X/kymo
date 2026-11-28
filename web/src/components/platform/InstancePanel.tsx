@@ -82,11 +82,6 @@ export function InstancePanel({ slug, challengeId, open, vpn = false, labHost = 
   const machine = view.machine === true
   // A machine on the player's network is a bare address; one reached through forwarded ports has a port.
   const address = running && view.host && (machine || view.port) ? (view.port ? `${view.host}:${view.port}` : view.host) : null
-  const portName = view.port_name?.toLowerCase() ?? null
-  const web = portName === 'http' || portName === 'https'
-  const webUrl = web && address ? `${portName}://${address}` : null
-  // What a terminal wants: `nc host port`, `ssh -p port host`.
-  const command = address && view.port && !web ? (portName === 'ssh' ? `ssh -p ${view.port} ${view.host}` : `nc ${view.host} ${view.port}`) : null
   const verifier = running ? view.endpoints?.find((e) => e.role === 'verifier') : undefined
   const verifierUrl = verifier ? `${verifier.scheme ?? 'http'}://${verifier.host}${verifier.port ? `:${verifier.port}` : ''}` : null
   const budgetLeft = view.starts_max - view.starts_used
@@ -109,7 +104,7 @@ export function InstancePanel({ slug, challengeId, open, vpn = false, labHost = 
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-semibold">{shared ? 'Shared instance' : 'Your instance'}</h3>
         {/* Only the state is announced, not every countdown tick. */}
-        <p ref={statusRef} tabIndex={-1} role="status" className="sr-only">
+        <p ref={statusRef} tabIndex={-1} aria-live="polite" className="sr-only">
           Instance {statusText.toLowerCase()}
         </p>
         {shared ? (
@@ -135,22 +130,9 @@ export function InstancePanel({ slug, challengeId, open, vpn = false, labHost = 
         <>
           {verifierUrl && <span className="text-xs font-semibold text-muted">Machine</span>}
           <div className="flex flex-wrap items-center gap-2">
-            {view.port_name && <span className="text-xs font-semibold uppercase text-muted">{view.port_name}</span>}
             <code className="rounded-control border border-line bg-bg px-2.5 py-1.5 font-mono text-sm">{address}</code>
             <CopyButton text={address} />
-            {webUrl && (
-              <a href={webUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1.5 rounded-control border border-line px-3 text-sm text-accent hover:bg-bg">
-                <ExternalLink size={14} aria-hidden="true" /> Open
-              </a>
-            )}
           </div>
-          {command && (
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="text-muted">Connect with</span>
-              <code className="rounded-control border border-line bg-bg px-2 py-1 font-mono text-xs">{command}</code>
-              <CopyButton text={command} />
-            </div>
-          )}
           {verifierUrl && (
             <div className="flex flex-col gap-1.5" aria-label="Verifier">
               <span className="text-xs font-semibold text-muted">Verifier</span>
@@ -164,25 +146,8 @@ export function InstancePanel({ slug, challengeId, open, vpn = false, labHost = 
               <p className="text-sm text-muted">Press Verify after each fix. When every check passes, it shows the flag: paste it into the flag box below.</p>
             </div>
           )}
-          {(view.services ?? []).length > 0 && (
-            <ul className="flex flex-col gap-1.5" aria-label="Other services">
-              {view.services?.map((svc) => (
-                <li key={svc.name} className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="w-14 text-muted">{svc.name}</span>
-                  <code className="rounded-control border border-line bg-bg px-2 py-1 font-mono text-xs">{`${view.host}:${svc.port}`}</code>
-                  <CopyButton text={`${view.host}:${svc.port}`} />
-                  {(svc.name === 'http' || svc.name === 'https') && (
-                    <a href={`${svc.name}://${view.host}:${svc.port}`} target="_blank" rel="noreferrer" className="inline-flex min-h-8 items-center gap-1.5 rounded-control border border-line px-2.5 text-xs text-accent hover:bg-bg">
-                      <ExternalLink size={13} aria-hidden="true" /> Open
-                    </a>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
           <p className="text-sm text-muted">
             Stops in <span className="font-mono tabular-nums text-ink">{countdown(left)}</span>
-            {privateNet && '. This address is private and only works while your VPN is connected.'}
           </p>
           {shared && <p className="text-sm text-muted">Other players work on this same machine, so what you change, they see. Be fair: leave it the way you found it.</p>}
         </>

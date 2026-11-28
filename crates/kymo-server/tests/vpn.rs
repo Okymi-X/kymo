@@ -1875,3 +1875,44 @@ async fn the_challenge_editor_reads_a_lab_hosts_artifacts_without_the_settings_p
         .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn every_host_of_a_vpn_events_pool_gets_its_gateway_without_waiting_for_a_player() {
+    let lab = Lab::new(true, "solo").await;
+    let first = remote_lab().await;
+    let second = remote_lab().await;
+    lab.challenge("Box A").await;
+    let first_id = lab.use_remote(&first).await;
+    let (s, added) = lab
+        .admin(
+            "POST",
+            "/admin/labs",
+            Some(json!({
+                "name": "Second", "api_url": second.url, "token": LAB_TOKEN,
+                "public_host": "203.0.113.10",
+            })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{added}");
+    let second_id = added["lab"]["id"].as_i64().unwrap();
+    assert!(!second.dir.path().join("server.conf").exists());
+
+    let (s, b) = lab
+        .admin(
+            "PUT",
+            &format!("/admin/events/{}/lab-hosts", lab.event_id),
+            Some(json!({ "placement": "load_balance", "lab_hosts": [first_id, second_id] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    // The host added to the pool is configured and its gateway started at once.
+    assert!(second.dir.path().join("server.conf").exists());
+    let (_, status) = lab.admin("GET", "/admin/vpn", None).await;
+    let hosts = status["hosts"].as_array().unwrap();
+    assert!(
+        hosts
+            .iter()
+            .any(|h| h["id"] == second_id && h["gateway"]["running"] == true),
+        "{status}"
+    );
+}
