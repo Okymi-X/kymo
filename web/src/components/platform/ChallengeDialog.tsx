@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check, Download, Lightbulb, Lock } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { platform } from '../../api/platform'
 import type { PlayerChallenge, SubmitResult } from '../../api/platformTypes'
 import { flagProgress } from '../../lib/flags'
@@ -75,12 +75,23 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
     onSuccess: (r) => {
       setResult(r)
       if (r.correct) setFlag('')
+      if (r.instance_stopped) {
+        void client.invalidateQueries({ queryKey: ['instance', slug, challenge.id] })
+        void client.invalidateQueries({ queryKey: ['instances', slug] })
+      }
       refresh()
     },
   })
   const unlock = useMutation({ mutationFn: (hint: number) => platform.unlockHint(slug, challenge.id, hint), onSuccess: refresh })
   const [confirming, setConfirming] = useState<number | null>(null)
   const download = useMutation({ mutationFn: (a: { id: number; name: string }) => platform.download(slug, challenge.id, a.id, a.name) })
+
+  // The Submit button goes away on a solve: keep focus inside the dialog, on the result.
+  const solvedRef = useRef<HTMLParagraphElement>(null)
+  const justSolved = challenge.solved && result?.correct === true
+  useEffect(() => {
+    if (justSolved) solvedRef.current?.focus()
+  }, [justSolved])
 
   const open = challenge.status === 'open'
   const locked = challenge.locked
@@ -169,7 +180,7 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
 
         {challenge.requires_instance && !locked && <InstancePanel slug={slug} challengeId={challenge.id} open={open && !challenge.solved} vpn={vpn} labHost={challenge.lab_host_id ?? labHost} />}
         {challenge.requires_instance && challenge.solved && (
-          <p className="text-sm text-muted">You solved this challenge, so a new instance cannot be started for it.</p>
+          <p className="text-sm text-muted">Solved. Instances are for unsolved challenges, so you cannot start a new one here.</p>
         )}
 
         {challenge.hints.length > 0 && (
@@ -210,8 +221,12 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
       {/* The flag form stays in view while the rest scrolls: it is what the player came here to do. */}
       {challenge.kind === 'flag' && !locked && (
       <form onSubmit={onSubmit} className="flex flex-col gap-2 border-t border-line bg-surface px-6 py-4">
+        {/* Stays mounted across the switch to the solved state, so "Correct" is announced. */}
+        <p role="status" className="sr-only">
+          {result?.correct && challenge.solved ? `Correct, ${result.points} points. Challenge solved.` : ''}
+        </p>
         {challenge.solved ? (
-          <p className="flex items-center gap-2 text-win" aria-live="polite">
+          <p ref={solvedRef} className="flex items-center gap-2 text-win" tabIndex={-1}>
             <Check size={18} aria-hidden="true" />
             {result?.correct ? `Correct, ${result.points} points.` : 'You solved this challenge.'}
           </p>

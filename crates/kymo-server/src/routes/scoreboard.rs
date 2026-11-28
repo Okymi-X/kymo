@@ -1,23 +1,24 @@
 //! Scoreboard and progress views. Ranking and values come from kymo-jeopardy.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use kymo_core::{Permission, Role, scoreboard_visible};
-use kymo_jeopardy::{Challenge, Solve, Step, progression, rank, team_breakdown};
+use kymo_jeopardy::units::Label;
+use kymo_jeopardy::{Step, progression, rank};
 use serde::{Deserialize, Serialize};
 
-use super::challenges::solve_points;
 use std::marker::PhantomData;
 
 use crate::auth::{Account, MaybeCaller, needs};
-use crate::challenge_store::{self as store, ChallengeRow};
+use crate::challenge_store::ChallengeRow;
 use crate::error::ApiError;
 use crate::event_store::{self, EventRow};
 use crate::jeopardy_store::{self, Board, Scorer};
+use crate::progress::{self, ChallengeUnits, Counter};
 use crate::state::AppState;
-use crate::submit::{play_context, released};
+use crate::submit::play_context;
 use crate::team_store;
 
 #[derive(Deserialize)]
@@ -33,8 +34,10 @@ pub struct BoardRow {
     name: String,
     avatar_seed: String,
     points: i64,
-    solves: u32,
+    /// Units done: flags found and questions answered on the challenges that count.
+    done: u32,
     last_solve_at: Option<i64>,
+    /// With `matrix`: the challenges with every unit done.
     solved: Option<Vec<i64>>,
 }
 
@@ -50,6 +53,10 @@ pub struct ScoreboardOut {
     event_id: i64,
     mode: String,
     public: bool,
+    /// Units of the released, visible challenges: what every row's `done` is out of.
+    total: u32,
+    /// What the units are called: `flags`, or `answers` once a DFIR challenge counts.
+    unit: Label,
     rows: Vec<BoardRow>,
     challenges: Option<Vec<MatrixChallenge>>,
     /// Set while the public board is frozen: the moment it shows.
@@ -58,7 +65,7 @@ pub struct ScoreboardOut {
 
 /// The moment a viewer's board is frozen at, if it is. Staff who may see unpublished boards
 /// always see the live one, and a freeze lifts when the event ends.
-async fn freeze_for(
+pub(crate) async fn freeze_for(
     state: &AppState,
     event: &EventRow,
     settings: &jeopardy_store::JeopardySettings,
@@ -143,6 +150,9 @@ pub async fn scoreboard(
     );
     let matrix = query.matrix.unwrap_or(false);
     let kind = kind_of(&event);
+    let now = state.now();
+    let counter = Counter::new(&board, now);
+    let done = counter.by_participant();
     let rows = ranked
         .into_iter()
         .map(|row| {
@@ -159,46 +169,67 @@ pub async fn scoreboard(
                 avatar_seed: name.clone(),
                 name,
                 points: row.points,
-                solves: row.solves,
+                done: done.get(&row.participant).map_or(0, |u| u.done),
                 last_solve_at: row.last_solve_at,
-                solved: matrix.then(|| board.solves_of(id).map(|s| s.challenge_id).collect()),
+                solved: matrix.then(|| counter.completed(row.participant)),
             }
         })
         .collect();
-    let challenges = if matrix {
-        let now = state.now();
-        Some(
-            store::challenges(&state.pool, event.id)
-                .await?
-                .into_iter()
-                .filter(|c| c.state != "draft" && released(c, now).is_ok())
-                .map(|c| MatrixChallenge {
-                    id: c.id,
-                    title: c.title,
-                    category_id: c.category_id,
-                })
-                .collect(),
-        )
-    } else {
-        None
-    };
+    let challenges = matrix.then(|| {
+        board
+            .catalog
+            .iter()
+            .filter(|c| progress::counts_now(c, now))
+            .map(|c| MatrixChallenge {
+                id: c.id,
+                title: c.title.clone(),
+                category_id: c.category_id,
+            })
+            .collect()
+    });
     Ok(Json(ScoreboardOut {
         event_id: event.id,
         mode: event.mode,
         public: event.scoreboard_public,
+        total: counter.total(),
+        unit: counter.label(),
         rows,
         challenges,
         frozen_at,
     }))
 }
 
+/// One challenge a participant has started: units done out of its own, and points so far.
 #[derive(Serialize)]
-pub struct SolveOut {
+pub struct ChallengeProgressOut {
     challenge_id: i64,
     title: String,
-    at: i64,
-    hints_cost: i64,
+    done: u32,
+    total: u32,
     points: i64,
+    hints_cost: i64,
+    /// When the latest unit was done.
+    at: i64,
+}
+
+fn challenge_lines(
+    by_id: &HashMap<i64, &ChallengeRow>,
+    list: Vec<ChallengeUnits>,
+) -> Vec<ChallengeProgressOut> {
+    list.into_iter()
+        .map(|c| ChallengeProgressOut {
+            title: by_id
+                .get(&c.challenge_id)
+                .map(|row| row.title.clone())
+                .unwrap_or_default(),
+            challenge_id: c.challenge_id,
+            done: c.units.done,
+            total: c.units.total,
+            points: c.points,
+            hints_cost: c.hints_cost,
+            at: c.last_at,
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -208,9 +239,11 @@ pub struct ProgressOut {
     name: String,
     rank: Option<u32>,
     points: i64,
-    solved_count: usize,
-    total_challenges: usize,
-    solves: Vec<SolveOut>,
+    /// Units done over the units of the released, visible challenges.
+    done: u32,
+    total: u32,
+    unit: Label,
+    challenges: Vec<ChallengeProgressOut>,
 }
 
 fn titles(rows: &[ChallengeRow]) -> HashMap<i64, &ChallengeRow> {
@@ -233,37 +266,29 @@ pub async fn progress(
     );
     let me = u64::try_from(play.scorer.id()).unwrap_or_default();
     let own = ranked.iter().find(|r| r.participant == me);
-    let counts = board.counts();
-    let all = store::challenges(&state.pool, play.event.id).await?;
-    let by_id = titles(&all);
-    let now = state.now();
-    let solves: Vec<SolveOut> = board
-        .solves_of(play.scorer.id())
-        .filter_map(|s| {
-            let ch = by_id.get(&s.challenge_id)?;
-            let n = counts.get(&(s.challenge_id as u64)).copied().unwrap_or(0);
-            Some(SolveOut {
-                challenge_id: s.challenge_id,
-                title: ch.title.clone(),
-                at: s.at,
-                hints_cost: s.hints_cost,
-                points: solve_points(&ch.scoring, n, s.hints_cost),
-            })
-        })
-        .collect();
-    let total = all
+    let counter = Counter::new(&board, state.now());
+    let mine: Vec<kymo_jeopardy::Solve> = board
+        .solves
         .iter()
-        .filter(|c| c.state != "draft" && released(c, now).is_ok())
-        .count();
+        .filter(|s| s.participant == me)
+        .copied()
+        .collect();
+    let lines = counter
+        .breakdown(&[me], &mine)
+        .remove(&me)
+        .map(|b| b.challenges)
+        .unwrap_or_default();
+    let done = lines.iter().map(|c| c.units.done).sum();
     Ok(Json(ProgressOut {
         participant_id: play.scorer.id(),
         kind: play.scorer.kind(),
         name: board.names.get(&me).cloned().unwrap_or_default(),
         rank: own.map(|r| r.rank),
         points: own.map_or(0, |r| r.points),
-        solved_count: solves.len(),
-        total_challenges: total,
-        solves,
+        done,
+        total: counter.total(),
+        unit: counter.label(),
+        challenges: challenge_lines(&titles(&board.catalog), lines),
     }))
 }
 
@@ -278,15 +303,7 @@ pub struct MemberOut {
     username: String,
     display_name: String,
     points: i64,
-    solves: Vec<MemberSolveOut>,
-}
-
-#[derive(Serialize)]
-pub struct MemberSolveOut {
-    challenge_id: i64,
-    title: String,
-    at: i64,
-    points: i64,
+    challenges: Vec<ChallengeProgressOut>,
 }
 
 #[derive(Serialize)]
@@ -295,7 +312,7 @@ pub struct TeamProgressOut {
     members: Vec<MemberOut>,
 }
 
-/// Team total and each teammate's solves. Members only; everyone else gets 404.
+/// Team total and each teammate's part of it. Members only; everyone else gets 404.
 pub async fn team_progress(
     Account(player, _): Account<needs::PlayEvent>,
     State(state): State<AppState>,
@@ -319,9 +336,8 @@ pub async fn team_progress(
     )
     .await?;
     let board = Board::load(&state.pool, &play.event).await?;
-    let all = store::challenges(&state.pool, play.event.id).await?;
-    let by_id = titles(&all);
-    let challenges: Vec<Challenge> = board.challenges.clone();
+    let by_id = titles(&board.catalog);
+    let counter = Counter::new(&board, state.now());
     let row = team_store::by_id(&state.pool, team_id).await?;
     let view = team_store::view(&state.pool, row, viewer).await?;
     let member_ids: Vec<u64> = view
@@ -329,45 +345,24 @@ pub async fn team_progress(
         .iter()
         .filter_map(|m| u64::try_from(m.user_id).ok())
         .collect();
-    let member_solves: Vec<Solve> = board
-        .solves_of(team_id)
-        .map(|s| Solve {
-            participant: s.user_id as u64,
-            ..s.to_solve()
-        })
-        .collect();
-    let breakdown = team_breakdown(&member_ids, &challenges, &member_solves, &board.counts());
-    let names: BTreeMap<i64, (&str, &str)> = view
+    let mut breakdown = counter.breakdown(&member_ids, &board.member_solves(team_id));
+    let members = view
         .members
         .iter()
-        .map(|m| (m.user_id, (m.username.as_str(), m.display_name.as_str())))
-        .collect();
-    let members = breakdown
-        .into_iter()
-        .map(|b| {
-            let user_id = i64::try_from(b.participant).unwrap_or_default();
-            let (username, display_name) = names.get(&user_id).copied().unwrap_or(("", ""));
+        .map(|m| {
+            let mine = u64::try_from(m.user_id)
+                .ok()
+                .and_then(|id| breakdown.remove(&id))
+                .unwrap_or(progress::Breakdown {
+                    points: 0,
+                    challenges: Vec::new(),
+                });
             MemberOut {
-                user_id,
-                username: username.to_owned(),
-                display_name: display_name.to_owned(),
-                points: b.points,
-                solves: b
-                    .solves
-                    .into_iter()
-                    .map(|s| {
-                        let challenge_id = i64::try_from(s.challenge).unwrap_or_default();
-                        MemberSolveOut {
-                            title: by_id
-                                .get(&challenge_id)
-                                .map(|c| c.title.clone())
-                                .unwrap_or_default(),
-                            challenge_id,
-                            at: s.at,
-                            points: s.points,
-                        }
-                    })
-                    .collect(),
+                user_id: m.user_id,
+                username: m.username.clone(),
+                display_name: m.display_name.clone(),
+                points: mine.points,
+                challenges: challenge_lines(&by_id, mine.challenges),
             }
         })
         .collect();
@@ -484,7 +479,7 @@ fn csv_cell(value: &str) -> String {
 
 /// The live ranking as CSV for organizers, regardless of any freeze.
 pub async fn export_csv(
-    _: crate::auth::Require<crate::auth::needs::ManageEvents>,
+    who: crate::auth::Require<crate::auth::needs::ManageEvents>,
     State(state): State<AppState>,
     Path(event_id): Path<i64>,
 ) -> Result<axum::response::Response, ApiError> {
@@ -495,14 +490,29 @@ pub async fn export_csv(
         return Err(ApiError::NotFound);
     }
     let board = Board::load(&state.pool, &event).await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "scoreboard_export",
+        "event",
+        event.id,
+        "csv",
+    )
+    .await;
     let settings = jeopardy_store::settings(&state.pool, event.id).await?;
+    // Players see a frozen board while this export is live; the file name says so.
+    let frozen = freeze_for(&state, &event, &settings, None).await?.is_some();
     let ranked = rank(
         &settings.board_config(),
         &board.participants,
         &board.challenges,
         &board.solves,
     );
-    let mut out = String::from("rank,name,points,solves,last_solve_at\r\n");
+    let counter = Counter::new(&board, state.now());
+    let units = counter.by_participant();
+    let total = counter.total();
+    // `done` and `total` count units (flags and DFIR answers), like the scoreboard.
+    let mut out = String::from("rank,name,points,done,total,last_solve_at\r\n");
     for row in ranked {
         let name = board
             .names
@@ -510,11 +520,12 @@ pub async fn export_csv(
             .cloned()
             .unwrap_or_default();
         out.push_str(&format!(
-            "{},{},{},{},{}\r\n",
+            "{},{},{},{},{},{}\r\n",
             row.rank,
             csv_cell(&name),
             row.points,
-            row.solves,
+            units.get(&row.participant).map_or(0, |u| u.done),
+            total,
             row.last_solve_at.map_or(String::new(), |t| t.to_string()),
         ));
     }
@@ -523,7 +534,11 @@ pub async fn export_csv(
             (CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
             (
                 CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{}-scoreboard.csv\"", event.slug),
+                format!(
+                    "attachment; filename=\"{}-scoreboard{}.csv\"",
+                    event.slug,
+                    if frozen { "-live" } else { "" }
+                ),
             ),
         ],
         out,

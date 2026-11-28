@@ -43,6 +43,16 @@ pub async fn save_home(
 
 pub async fn reset_home(_: Admin, State(state): State<AppState>) -> Result<Json<Home>, ApiError> {
     home::reset(&state.pool).await?;
+    crate::monitor_store::audit(
+        &state.pool,
+        state.now(),
+        None,
+        "home.reset",
+        "setting",
+        "home",
+        "default page",
+    )
+    .await?;
     Ok(Json(Home::default()))
 }
 
@@ -60,17 +70,28 @@ async fn visible_event(
 }
 
 /// The rules of an event, for a signed in player. Empty text when it has none.
+/// What the platform itself adds to every event's rules when it sanctions flag sharing.
+pub const FAIR_PLAY: &str = "Flags are personal. When a flag made for one participant is submitted by another, both are sanctioned: the one who gave it and the one who used it.";
+
 pub async fn rules(
     MaybeCaller(caller): MaybeCaller,
     State(state): State<AppState>,
     Path(slug): Path<String>,
-) -> Result<Json<Rules>, ApiError> {
+) -> Result<Json<serde_json::Value>, ApiError> {
     let event = visible_event(&state, &caller, &slug).await?;
-    Ok(Json(rules::get(&state.pool, event.id).await?))
+    let rules = rules::get(&state.pool, event.id).await?;
+    let settings = crate::jeopardy_store::settings(&state.pool, event.id).await?;
+    let fair_play =
+        (settings.sharing_action != crate::sharing::SharingAction::Off).then_some(FAIR_PLAY);
+    Ok(Json(serde_json::json!({
+        "title": rules.title,
+        "body": rules.body,
+        "fair_play": fair_play,
+    })))
 }
 
 pub async fn save_rules(
-    _: Require<needs::ManageEvents>,
+    who: Require<needs::ManageEvents>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(mut body): Json<Rules>,
@@ -78,6 +99,16 @@ pub async fn save_rules(
     let event = event_store::by_id(&state.pool, id).await?;
     body.validate()?;
     rules::put(&state.pool, event.id, &body, state.now()).await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "rules_update",
+        "event",
+        event.id,
+        &format!("{} characters", body.body.chars().count()),
+    )
+    .await;
+    crate::notify::hooks::rules_changed(&state, &event).await;
     Ok(Json(body))
 }
 

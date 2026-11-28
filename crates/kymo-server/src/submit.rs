@@ -408,8 +408,10 @@ pub async fn judge_dynamic(
     })
 }
 
-/// A wrong flag that was generated for somebody else is a sign of sharing: leave a note for the
-/// organizers and apply the event's warning rule. The flag value is never written to the note.
+/// A wrong flag that was generated for somebody else is a sign of sharing, and both sides are
+/// sanctioned by the event's rule: the player who submitted it and the one it was made for. Each
+/// gets a strike, a notice that never names the other, and an audit entry with the other's id.
+/// The flag value is never written anywhere.
 async fn note_sharing(
     state: &AppState,
     play: &Play,
@@ -417,14 +419,16 @@ async fn note_sharing(
     scorer: Scorer,
     attempt: &Attempt<'_>,
 ) -> Result<Option<SharingNotice>, ApiError> {
-    let Some((kind, id)) =
-        flag_set::owner_of_value(&state.pool, challenge.id, attempt.flag.trim()).await?
+    let Some((kind, id, owner_user)) =
+        flag_set::owner_and_user(&state.pool, challenge.id, attempt.flag.trim()).await?
     else {
         return Ok(None);
     };
     if kind == scorer.kind() && id == scorer.id() {
         return Ok(None);
     }
+    let sender = owner_user.filter(|u| *u != attempt.user_id);
+    let other = |u: Option<i64>| u.map_or_else(|| format!("{kind} {id}"), |u| format!("user {u}"));
     crate::monitor_store::audit_from(
         &state.pool,
         state.now(),
@@ -432,16 +436,18 @@ async fn note_sharing(
         "player",
         Some(&attempt.ip),
         "flag_shared",
-        "challenge",
-        challenge.id,
+        "user",
+        attempt.user_id,
         &format!(
-            "submitted a flag that was generated for {kind} {id} on challenge {}",
+            "role=receiver event={} other={} challenge={}: submitted a flag generated for {kind} {id}",
+            play.event.id,
+            other(sender),
             challenge.id
         ),
     )
     .await?;
     let settings = jeopardy_store::settings(&state.pool, play.event.id).await?;
-    sharing::strike(
+    let received = sharing::strike(
         state,
         play.event.id,
         attempt.user_id,
@@ -449,7 +455,40 @@ async fn note_sharing(
         settings.sharing_action,
         settings.sharing_warnings,
     )
-    .await
+    .await?;
+    if let Some(notice) = received {
+        sharing::tell(state, &play.event, attempt.user_id, notice).await;
+    }
+    if let Some(sender) = sender {
+        crate::monitor_store::audit_from(
+            &state.pool,
+            state.now(),
+            None,
+            "system",
+            None,
+            "flag_shared",
+            "user",
+            sender,
+            &format!(
+                "role=sender event={} other=user {} challenge={}: a flag generated for them was submitted by another participant",
+                play.event.id, attempt.user_id, challenge.id
+            ),
+        )
+        .await?;
+        let given = sharing::strike(
+            state,
+            play.event.id,
+            sender,
+            challenge.id,
+            settings.sharing_action,
+            settings.sharing_warnings,
+        )
+        .await?;
+        if let Some(notice) = given {
+            sharing::tell(state, &play.event, sender, notice).await;
+        }
+    }
+    Ok(received)
 }
 
 /// Submission on a challenge with several flags: one input, each flag found once, partial

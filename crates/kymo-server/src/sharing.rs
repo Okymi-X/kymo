@@ -114,6 +114,32 @@ pub async fn strike(
     Ok(Some(notice(SharingStatus::Reported)))
 }
 
+/// Tells a sanctioned player what happened, without naming the other participant.
+pub async fn tell(
+    state: &AppState,
+    event: &crate::event_store::EventRow,
+    user_id: i64,
+    notice: SharingNotice,
+) {
+    use crate::notify::{NoticeSpec, Recipients, Severity};
+    let (kind, severity) = match notice.status {
+        SharingStatus::Warning | SharingStatus::Reported => {
+            ("flag_sharing_warning", Severity::Warning)
+        }
+        SharingStatus::Banned => ("flag_sharing_banned", Severity::Error),
+        SharingStatus::Disqualified => ("flag_sharing_disqualified", Severity::Error),
+    };
+    crate::notify::notify(
+        state,
+        Recipients::User(user_id),
+        NoticeSpec::new(kind, severity)
+            .event(event.id)
+            .param("event", event.name.clone())
+            .link(crate::notify::event_link(&event.kind, &event.slug)),
+    )
+    .await;
+}
+
 /// Disqualifies the participant a user plays as in an event (the user in a solo event, their team
 /// in a team event). False when they are not registered or already disqualified.
 pub async fn disqualify(

@@ -71,6 +71,12 @@ pub struct ChallengeRow {
     pub lab_host_id: Option<i64>,
     /// The challenge a participant must solve before this one opens for them.
     pub requires_challenge_id: Option<i64>,
+    /// A tag the lab host must have to run it (`vm`, `windows` ...).
+    pub requires_tag: Option<String>,
+    /// A shared event may share its instance. Off by default.
+    pub shareable: bool,
+    /// Participants on one shared instance before another one starts; none is no limit.
+    pub max_users_per_instance: Option<i64>,
 }
 
 impl ChallengeRow {
@@ -205,24 +211,24 @@ pub fn check_schedule(release: Option<i64>, retire: Option<i64>) -> Result<(), A
 
 impl ChallengeFields {
     pub fn validate(&self) -> Result<(), ApiError> {
-        if self.title.trim().is_empty()
-            || self.title.chars().count() > MAX_TITLE
-            || self.title.chars().any(crate::text::is_hidden_char)
-        {
-            return Err(bad("the title is 1 to 120 characters of plain text"));
+        use crate::text::{first_hidden, hidden_error};
+        if let Some(found) = first_hidden(&self.title, &[]) {
+            return Err(hidden_error("the title", &found));
         }
-        if self.description.chars().count() > MAX_CHALLENGE_DESCRIPTION
-            || self
-                .description
-                .chars()
-                .any(|c| crate::text::is_hidden_char(c) && !matches!(c, '\n' | '\t'))
-        {
-            return Err(bad("the description is at most 20000 characters of text"));
+        if self.title.trim().is_empty() || self.title.chars().count() > MAX_TITLE {
+            return Err(bad("the title is 1 to 120 characters"));
         }
-        if self.author.chars().count() > MAX_AUTHOR
-            || self.author.chars().any(crate::text::is_hidden_char)
-        {
-            return Err(bad("the author is at most 80 characters of plain text"));
+        if let Some(found) = first_hidden(&self.description, &['\n', '\t']) {
+            return Err(hidden_error("the description", &found));
+        }
+        if self.description.chars().count() > MAX_CHALLENGE_DESCRIPTION {
+            return Err(bad("the description is at most 20000 characters"));
+        }
+        if let Some(found) = first_hidden(&self.author, &[]) {
+            return Err(hidden_error("the author", &found));
+        }
+        if self.author.chars().count() > MAX_AUTHOR {
+            return Err(bad("the author is at most 80 characters"));
         }
         self.scoring
             .validate()
@@ -246,7 +252,9 @@ impl ChallengeFields {
             return Err(bad("the flag is 1 to 500 characters"));
         }
         for part in [&self.flag_prefix, &self.flag_suffix] {
-            if part.chars().count() > MAX_FORMAT || part.chars().any(crate::text::is_hidden_char) {
+            if part.chars().count() > MAX_FORMAT
+                || crate::text::screened(part).any(crate::text::is_hidden_char)
+            {
                 return Err(bad("the flag prefix and suffix are at most 100 characters"));
             }
         }
@@ -314,6 +322,25 @@ fn category_conflict(err: sqlx::Error) -> ApiError {
         }
         _ => err.into(),
     }
+}
+
+/// Whether another category of the event has this name, ignoring case: the board shows them in
+/// capitals, so "web" and "WEB" would look like one category.
+pub async fn category_name_taken(
+    pool: &SqlitePool,
+    event_id: i64,
+    name: &str,
+    except: Option<i64>,
+) -> Result<bool, ApiError> {
+    let rows: Vec<(i64, String)> =
+        sqlx::query_as("SELECT id, name FROM category WHERE event_id = ?")
+            .bind(event_id)
+            .fetch_all(pool)
+            .await?;
+    let wanted = name.to_lowercase();
+    Ok(rows
+        .iter()
+        .any(|(id, n)| Some(*id) != except && n.to_lowercase() == wanted))
 }
 
 pub async fn category_insert(
@@ -772,15 +799,15 @@ fn check_flag_input(
         ));
     }
     if flag.label.chars().count() > MAX_FLAG_LABEL
-        || flag.label.chars().any(crate::text::is_hidden_char)
+        || crate::text::screened(&flag.label).any(crate::text::is_hidden_char)
     {
         return Err(bad("a flag label is at most 60 characters of plain text"));
     }
     if !(1..=MAX_WEIGHT).contains(&flag.weight) {
         return Err(bad("a flag weight is 1 to 1000"));
     }
-    if flag.value.chars().any(crate::text::is_hidden_char)
-        || flag.closing.chars().any(crate::text::is_hidden_char)
+    if crate::text::screened(&flag.value).any(crate::text::is_hidden_char)
+        || crate::text::screened(&flag.closing).any(crate::text::is_hidden_char)
     {
         return Err(bad("a flag is plain text"));
     }
@@ -946,8 +973,7 @@ pub fn check_hint(content: &str, cost: i64) -> Result<String, ApiError> {
     let content = content.trim();
     if content.is_empty()
         || content.chars().count() > MAX_HINT
-        || content
-            .chars()
+        || crate::text::screened(content)
             .any(|c| crate::text::is_hidden_char(c) && !matches!(c, '\n' | '\t'))
     {
         return Err(bad("a hint is 1 to 5000 characters of text"));
@@ -1033,23 +1059,37 @@ pub async fn hint_delete(pool: &SqlitePool, id: i64) -> Result<(), ApiError> {
 /// Keeps letters, digits, dot, dash and underscore, so the name is safe in a header and on disk.
 pub fn clean_filename(raw: &str) -> String {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
+    // Letters and digits of any script stay, so a name in Arabic or Japanese is kept.
     let cleaned: String = base
         .chars()
         .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+            if (c.is_alphanumeric() && !crate::text::is_hidden_char(c))
+                || matches!(c, '.' | '-' | '_')
+            {
                 c
             } else {
                 '_'
             }
         })
-        .take(MAX_FILENAME)
         .collect();
     let trimmed = cleaned.trim_start_matches('.');
     if trimmed.is_empty() {
-        "file".to_owned()
-    } else {
-        trimmed.to_owned()
+        return "file".to_owned();
     }
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() <= MAX_FILENAME {
+        return trimmed.to_owned();
+    }
+    // Too long: shorten the name and keep a short extension, so the file still opens right.
+    let ext: String = match trimmed.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && (1..=10).contains(&ext.chars().count()) => {
+            format!(".{ext}")
+        }
+        _ => String::new(),
+    };
+    let keep = MAX_FILENAME - ext.chars().count();
+    let stem: String = chars.iter().take(keep).collect();
+    format!("{stem}{ext}")
 }
 
 /// A plain `type/subtype` media type, or the generic binary type.
@@ -1162,6 +1202,24 @@ pub struct Base64Upload {
     pub name: String,
     pub mime: Option<String>,
     pub data_base64: String,
+}
+
+/// What one challenge needs from a host and whether a shared event may share it.
+pub async fn set_placement(
+    pool: &SqlitePool,
+    id: i64,
+    requires_tag: Option<&str>,
+    shareable: bool,
+    max_users_per_instance: Option<i64>,
+) -> Result<(), ApiError> {
+    sqlx::query("UPDATE challenge SET requires_tag = ?, shareable = ?, max_users_per_instance = ? WHERE id = ?")
+        .bind(requires_tag)
+        .bind(shareable)
+        .bind(max_users_per_instance)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 pub async fn set_lab_host(

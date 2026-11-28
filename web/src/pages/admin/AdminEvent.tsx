@@ -23,6 +23,7 @@ import { StateStepper } from '../../components/platform/StateStepper'
 import { movesFrom, statusLine } from '../../lib/lifecycle'
 import { canGoLive, readiness, type Check } from '../../lib/readiness'
 import { InstanceDetails } from './InstanceDetails'
+import { LabPoolPanel } from './LabPoolPanel'
 import { IntegrityTab } from './Integrity'
 import { RulesEditor } from '../../components/platform/RulesEditor'
 import { TournamentChallengeSettings } from './TournamentChallenges'
@@ -69,7 +70,7 @@ function Readiness({ checks, loading, onOpen }: { checks: Check[]; loading: bool
 
 /** What an organizer wants to know about a running event, and the places to act on it. */
 function AtAGlance({ event, onOpen }: { event: EventInfo; onOpen: (view: View) => void }) {
-  const where = event.lab_host_id === null ? 'This server' : 'Lab host'
+  const where = event.placement !== 'single' ? 'Several lab hosts' : event.lab_host_id === null ? 'This server' : 'Lab host'
   const tile = (label: string, value: string) => (
     <div className="flex flex-col gap-0.5">
       <dt className="text-xs text-muted">{label}</dt>
@@ -334,7 +335,9 @@ function Settings({ event }: { event: EventInfo }) {
 function Infrastructure({ event }: { event: EventInfo }) {
   return (
     <div className="flex flex-col gap-6">
-      <InstanceHost event={event} />
+      {event.placement === 'single' && <InstanceHost event={event} />}
+
+      <LabPoolPanel event={event} />
 
       <NetworkMode event={event} />
 

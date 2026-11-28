@@ -1,8 +1,9 @@
+import { useSearchParams } from 'react-router'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDeferredValue, useState, type FormEvent } from 'react'
 import { useIsAdmin, useWho } from '../api/client'
 import { platform } from '../api/platform'
-import type { RateRule, RateRuleBody } from '../api/platformTypes'
+import type { AuditEntry, Ban, RateRule, RateRuleBody } from '../api/platformTypes'
 import { AlertDialog } from '../components/monitor/AlertDialog'
 import { AlertsTab } from '../components/monitor/AlertsTab'
 import { LiveTab } from '../components/monitor/LiveTab'
@@ -12,12 +13,13 @@ import { DataTable, Empty, Gate, Loading, Panel, Pill, Stat, TD, Toggle } from '
 import { KIND_TONE, describeAction, describeTarget } from '../lib/audit'
 import { Pager } from '../components/Pager'
 import { Tabs, type TabItem } from '../components/Tabs'
+import { LabHostsTab } from '../components/monitor/LabHostsTab'
 import { Button, ErrorText, Field, Input, PageTitle, Select } from '../components/ui'
 import { shortDuration } from '../lib/platform'
 import { timeAgo } from '../lib/time'
 import { usePageTitle } from '../lib/usePageTitle'
 
-type View = 'live' | 'alerts' | 'traffic' | 'rules' | 'bans' | 'audit'
+type View = 'live' | 'alerts' | 'lab-hosts' | 'traffic' | 'rules' | 'bans' | 'audit'
 
 /** What the request log is narrowed to when a graph or a list sends you there. */
 interface Focus {
@@ -392,6 +394,38 @@ function Bans({ canEdit }: { canEdit: boolean }) {
 const AUDIT_SIZES = [25, 50, 100]
 
 /** Everything staff and players did that an organizer may need to answer for, newest first. */
+/** The two ways to undo a flag sharing sanction, for the user the entry is about. */
+function SharingUndo({
+  entry,
+  bans,
+  pending,
+  onUndo,
+}: {
+  entry: AuditEntry
+  bans: Ban[]
+  pending: boolean
+  onUndo: (step: { kind: 'ban'; id: number } | { kind: 'reinstate'; event: number; user: number }) => void
+}) {
+  const event = Number(/event=(\d+)/.exec(entry.detail)?.[1])
+  const user = Number(entry.target_id)
+  if (entry.target_kind !== 'user' || !Number.isFinite(user)) return null
+  const ban = bans.find((b) => b.kind === 'user' && b.subject === String(user) && b.lifted_at === null)
+  return (
+    <span className="mt-1 flex flex-wrap gap-2">
+      {ban && (
+        <Button className="h-7 px-2 text-xs" disabled={pending} onClick={() => onUndo({ kind: 'ban', id: ban.id })}>
+          Lift ban
+        </Button>
+      )}
+      {Number.isFinite(event) && (
+        <Button className="h-7 px-2 text-xs" disabled={pending} onClick={() => onUndo({ kind: 'reinstate', event, user })}>
+          Lift disqualification
+        </Button>
+      )}
+    </span>
+  )
+}
+
 function Audit() {
   const [action, setAction] = useState('')
   const [search, setSearch] = useState('')
@@ -406,6 +440,18 @@ function Audit() {
   })
   const pages = q.data ? Math.max(1, Math.ceil(q.data.total / q.data.per_page)) : 1
   const known = q.data?.actions ?? []
+  // A flag sharing entry can be undone from here: its ban lifted, its disqualification lifted.
+  const sharing = (q.data?.entries ?? []).some((a) => a.action === 'flag_shared')
+  const bans = useQuery({ queryKey: ['bans'], queryFn: platform.bans, enabled: sharing })
+  const client = useQueryClient()
+  const undo = useMutation({
+    mutationFn: async (step: { kind: 'ban'; id: number } | { kind: 'reinstate'; event: number; user: number }) =>
+      step.kind === 'ban' ? platform.liftBan(step.id) : platform.reinstate(step.event, step.user),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['bans'] })
+      void client.invalidateQueries({ queryKey: ['audit'] })
+    },
+  })
   const filtered = action !== '' || term !== ''
   return (
     <div className="flex flex-col gap-4">
@@ -487,10 +533,14 @@ function Audit() {
                   </span>
                 </td>
                 <td className={`${TD} text-muted`}>{describeTarget(a.target_kind, a.target_id)}</td>
-                <td className={`${TD} break-words text-muted`}>{a.detail}</td>
+                <td className={`${TD} break-words text-muted`}>
+                  {a.detail}
+                  {a.action === 'flag_shared' && <SharingUndo entry={a} bans={bans.data?.bans ?? []} pending={undo.isPending} onUndo={(step) => undo.mutate(step)} />}
+                </td>
               </tr>
             ))}
           </DataTable>
+          <ErrorText error={undo.error} />
           <Pager page={page} pages={pages} from={(page - 1) * q.data.per_page + 1} to={Math.min(q.data.total, page * q.data.per_page)} total={q.data.total} onChange={setPage} noun="entries" />
         </>
       ) : (
@@ -502,7 +552,9 @@ function Audit() {
 }
 
 function Body() {
-  const [view, setView] = useState<View>('live')
+  const [params] = useSearchParams()
+  // An alert about a lab host links here with ?tab=lab-hosts.
+  const [view, setView] = useState<View>(params.get('tab') === 'lab-hosts' ? 'lab-hosts' : 'live')
   const [focus, setFocus] = useState<Focus | null>(null)
   const [alertId, setAlertId] = useState<number | null>(null)
   const admin = useIsAdmin()
@@ -518,6 +570,7 @@ function Body() {
   const tabs: TabItem<View>[] = [
     { id: 'live', label: 'Live' },
     { id: 'alerts', label: openAlerts > 0 ? `Alerts (${openAlerts})` : 'Alerts' },
+    { id: 'lab-hosts', label: 'Lab hosts' },
     { id: 'traffic', label: 'Traffic' },
     { id: 'rules', label: 'Rate limits' },
     { id: 'bans', label: 'Bans' },
@@ -535,6 +588,7 @@ function Body() {
       )}
       {view === 'alerts' && <AlertsTab canEdit={canEdit} onOpen={setAlertId} />}
       {alertId !== null && <AlertDialog id={alertId} canEdit={canEdit} onClose={() => setAlertId(null)} />}
+      {view === 'lab-hosts' && <LabHostsTab />}
       {view === 'traffic' && <Traffic focus={focus} onClear={() => setFocus(null)} />}
       {view === 'rules' && <Rules canEdit={canEdit} />}
       {view === 'bans' && <Bans canEdit={canEdit} />}

@@ -8,13 +8,13 @@ import { Panel } from './bits'
 const when = (t: number) => new Date(t * 1000).toLocaleDateString([], { dateStyle: 'medium' })
 
 /** How a player gets their own VPN profile for an event whose instances live on private networks. */
-export function VpnPanel({ labHost = null }: { labHost?: number | null }) {
+export function VpnPanel({ labHost = null, event }: { labHost?: number | null; event?: string }) {
   const client = useQueryClient()
   // Folded once the player has a profile; open until then, so a first visit shows the steps.
   const [toggled, setToggled] = useState<boolean | null>(null)
   const q = useQuery({ queryKey: ['vpn', labHost], queryFn: () => platform.vpnStatus(labHost) })
   const download = useMutation({
-    mutationFn: () => platform.vpnProfile(labHost),
+    mutationFn: () => platform.vpnProfile(labHost, event),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['vpn'] }),
   })
   const v = q.data

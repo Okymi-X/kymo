@@ -40,7 +40,41 @@ pub struct InstanceRow {
     pub stopped_at: Option<i64>,
 }
 
+/// Whose a run is: one participant's own, or the one instance of a challenge that every
+/// participant of a shared event uses on one lab host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    Participant(Scorer),
+    /// Stored as scorer kind `shared` with the event's id, so nothing that looks a participant's
+    /// runs up (budget, concurrency, the header) ever counts it.
+    Shared {
+        event_id: i64,
+    },
+}
+
+impl Owner {
+    pub const SHARED: &'static str = "shared";
+
+    pub fn kind(self) -> &'static str {
+        match self {
+            Owner::Participant(s) => s.kind(),
+            Owner::Shared { .. } => Self::SHARED,
+        }
+    }
+
+    pub fn id(self) -> i64 {
+        match self {
+            Owner::Participant(s) => s.id(),
+            Owner::Shared { event_id } => event_id,
+        }
+    }
+}
+
 impl InstanceRow {
+    pub fn is_shared(&self) -> bool {
+        self.scorer_kind == Owner::SHARED
+    }
+
     pub fn record(&self) -> Result<InstanceRecord, ApiError> {
         Ok(InstanceRecord {
             state: InstanceState::parse(&self.state).ok_or(ApiError::Internal)?,
@@ -108,7 +142,7 @@ pub async fn live_elsewhere(
 pub struct NewRun<'a> {
     pub event_id: i64,
     pub challenge_id: i64,
-    pub scorer: Scorer,
+    pub owner: Owner,
     pub user_id: i64,
     pub started_at: i64,
     pub expires_at: i64,
@@ -128,8 +162,8 @@ pub async fn insert(pool: &SqlitePool, run: &NewRun<'_>) -> Result<i64, ApiError
     )
     .bind(run.event_id)
     .bind(run.challenge_id)
-    .bind(run.scorer.kind())
-    .bind(run.scorer.id())
+    .bind(run.owner.kind())
+    .bind(run.owner.id())
     .bind(run.user_id)
     .bind(run.state)
     .bind(run.started_at)
@@ -142,6 +176,111 @@ pub async fn insert(pool: &SqlitePool, run: &NewRun<'_>) -> Result<i64, ApiError
     .execute(pool)
     .await?;
     Ok(done.last_insert_rowid())
+}
+
+/// The live shared instances of a challenge on one lab host (none is this server), oldest
+/// first, with how many participants use each.
+pub async fn live_shared(
+    pool: &SqlitePool,
+    event_id: i64,
+    challenge_id: i64,
+    lab_host_id: Option<i64>,
+) -> Result<Vec<(InstanceRow, i64)>, ApiError> {
+    let rows: Vec<InstanceRow> = sqlx::query_as(
+        "SELECT * FROM instance WHERE event_id = ? AND challenge_id = ? AND scorer_kind = 'shared' AND lab_host_id IS ? AND state IN ('starting', 'running') ORDER BY id",
+    )
+    .bind(event_id)
+    .bind(challenge_id)
+    .bind(lab_host_id)
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let users = users_of(pool, row.id).await?;
+        out.push((row, users));
+    }
+    Ok(out)
+}
+
+pub async fn users_of(pool: &SqlitePool, instance_id: i64) -> Result<i64, ApiError> {
+    Ok(
+        sqlx::query_scalar("SELECT COUNT(*) FROM instance_user WHERE instance_id = ?")
+            .bind(instance_id)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+/// The live shared instance of a challenge this participant is attached to, if any.
+pub async fn joined_shared(
+    pool: &SqlitePool,
+    challenge_id: i64,
+    scorer: Scorer,
+) -> Result<Option<InstanceRow>, ApiError> {
+    Ok(sqlx::query_as(
+        "SELECT i.* FROM instance i JOIN instance_user u ON u.instance_id = i.id WHERE i.challenge_id = ? AND u.scorer_kind = ? AND u.scorer_id = ? AND i.state IN ('starting', 'running') ORDER BY i.id DESC LIMIT 1",
+    )
+    .bind(challenge_id)
+    .bind(scorer.kind())
+    .bind(scorer.id())
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// Attaches a participant to a shared instance.
+pub async fn join(
+    pool: &SqlitePool,
+    instance_id: i64,
+    scorer: Scorer,
+    now: i64,
+) -> Result<(), ApiError> {
+    sqlx::query("INSERT OR IGNORE INTO instance_user (instance_id, scorer_kind, scorer_id, joined_at) VALUES (?, ?, ?, ?)")
+        .bind(instance_id)
+        .bind(scorer.kind())
+        .bind(scorer.id())
+        .bind(now)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Detaches a participant. Returns how many still use the instance.
+pub async fn leave(pool: &SqlitePool, instance_id: i64, scorer: Scorer) -> Result<i64, ApiError> {
+    sqlx::query(
+        "DELETE FROM instance_user WHERE instance_id = ? AND scorer_kind = ? AND scorer_id = ?",
+    )
+    .bind(instance_id)
+    .bind(scorer.kind())
+    .bind(scorer.id())
+    .execute(pool)
+    .await?;
+    users_of(pool, instance_id).await
+}
+
+/// The shared instances running in an event that this participant is attached to.
+pub async fn live_shared_of(
+    pool: &SqlitePool,
+    event_id: i64,
+    scorer: Scorer,
+) -> Result<Vec<ListRow>, ApiError> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {LIST_COLUMNS} FROM instance i JOIN challenge c ON c.id = i.challenge_id JOIN instance_user u ON u.instance_id = i.id WHERE i.event_id = ? AND i.scorer_kind = 'shared' AND u.scorer_kind = ? AND u.scorer_id = ? AND i.state IN ('starting', 'running') ORDER BY i.id DESC",
+    )))
+    .bind(event_id)
+    .bind(scorer.kind())
+    .bind(scorer.id())
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Gives a live run more time. Never shortens it.
+pub async fn extend(pool: &SqlitePool, id: i64, expires_at: i64) -> Result<(), ApiError> {
+    sqlx::query("UPDATE instance SET expires_at = MAX(expires_at, ?) WHERE id = ? AND state IN ('starting', 'running')")
+        .bind(expires_at)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// The container exists: remember its handle and port. The run stays `starting` until the
@@ -250,16 +389,21 @@ pub struct ListRow {
     pub host_port: Option<i64>,
     pub started_at: i64,
     pub expires_at: i64,
+    pub lab_host_id: Option<i64>,
+    /// The event's shared instance of the challenge, not the participant's own.
+    pub shared: bool,
 }
+
+const LIST_COLUMNS: &str = "i.id, i.challenge_id, c.title, i.state, i.lab_ip, i.machine, i.public_host, i.extra_ports, i.host_port, i.started_at, i.expires_at, i.lab_host_id, i.scorer_kind = 'shared' AS shared";
 
 pub async fn live_of(
     pool: &SqlitePool,
     event_id: i64,
     scorer: Scorer,
 ) -> Result<Vec<ListRow>, ApiError> {
-    Ok(sqlx::query_as(
-        "SELECT i.id, i.challenge_id, c.title, i.state, i.lab_ip, i.machine, i.public_host, i.extra_ports, i.host_port, i.started_at, i.expires_at FROM instance i JOIN challenge c ON c.id = i.challenge_id WHERE i.event_id = ? AND i.scorer_kind = ? AND i.scorer_id = ? AND i.state IN ('starting', 'running') ORDER BY i.id DESC",
-    )
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {LIST_COLUMNS} FROM instance i JOIN challenge c ON c.id = i.challenge_id WHERE i.event_id = ? AND i.scorer_kind = ? AND i.scorer_id = ? AND i.state IN ('starting', 'running') ORDER BY i.id DESC",
+    )))
     .bind(event_id)
     .bind(scorer.kind())
     .bind(scorer.id())

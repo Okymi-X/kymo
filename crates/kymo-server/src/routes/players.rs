@@ -124,6 +124,9 @@ pub async fn update_me(
         .as_deref()
         .map(users::check_display_name)
         .transpose()?;
+    if let Some(name) = &display_name {
+        users::check_display_name_free(&state.pool, player.id, name).await?;
+    }
     let bio = body.bio.as_deref().map(users::check_bio).transpose()?;
     let new_hash = match (&body.current_password, body.new_password) {
         (None, None) => None,
@@ -155,6 +158,15 @@ pub async fn update_me(
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "));
         tokens::end_user_sessions(&state.pool, player.id, keep).await?;
+        crate::notify::notify(
+            &state,
+            crate::notify::Recipients::User(player.id),
+            crate::notify::NoticeSpec::new(
+                "account_password_changed",
+                crate::notify::Severity::Warning,
+            ),
+        )
+        .await;
     }
     Ok(Json(me_out(&state, player.id).await?))
 }
@@ -313,7 +325,7 @@ pub async fn update_user(
         }
         None => None,
     };
-    users::by_id(&state.pool, id).await?;
+    let before = users::by_id(&state.pool, id).await?;
     users::moderate(&state.pool, id, role, body.banned).await?;
     users::update_profile(&state.pool, id, display_name.as_deref(), bio.as_deref()).await?;
     if let Some(email) = &email {
@@ -343,6 +355,7 @@ pub async fn update_user(
     if body.banned.is_some() {
         crate::vpn::sync_quiet(&state).await;
     }
+    account_notices(&state, &before, role, body.banned, new_hash.is_some()).await;
     crate::monitor_store::audit(
         &state.pool,
         state.now(),
@@ -356,6 +369,37 @@ pub async fn update_user(
     Ok(Json(UserOut::try_from(
         users::by_id(&state.pool, id).await?,
     )?))
+}
+
+/// Tells an account what an organizer changed on it: its role, a ban or its lifting, a password
+/// reset. Only real changes are told.
+async fn account_notices(
+    state: &AppState,
+    before: &users::UserRow,
+    role: Option<Role>,
+    banned: Option<bool>,
+    password_reset: bool,
+) {
+    use crate::notify::{NoticeSpec, Recipients, Severity, notify};
+    if let Some(role) = role.filter(|r| r.as_str() != before.role) {
+        notify(
+            state,
+            Recipients::User(before.id),
+            NoticeSpec::new("account_role_changed", Severity::Info).param("role", role.as_str()),
+        )
+        .await;
+    }
+    if let Some(banned) = banned.filter(|b| *b != before.banned) {
+        crate::notify::hooks::account_ban(state, before.id, banned).await;
+    }
+    if password_reset {
+        notify(
+            state,
+            Recipients::User(before.id),
+            NoticeSpec::new("account_password_changed", Severity::Warning),
+        )
+        .await;
+    }
 }
 
 #[derive(Serialize, Deserialize)]

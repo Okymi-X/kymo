@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::auth::{Require, needs};
+use crate::challenge_store::ChallengeRow;
 use crate::error::ApiError;
 use crate::lab_store::{self as store, LabFields, LabHostRow};
 use crate::state::AppState;
@@ -24,6 +25,8 @@ pub struct CreateBody {
     #[serde(default)]
     fingerprint: String,
     public_host: String,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -36,6 +39,10 @@ pub struct UpdateBody {
     fingerprint: Option<String>,
     public_host: Option<String>,
     enabled: Option<bool>,
+    /// What this host can run, matched against a challenge's required tag.
+    tags: Option<Vec<String>>,
+    /// Draining, guard, headroom, capacity basis, critical alert and settle time.
+    settings: Option<store::GuardSettings>,
 }
 
 async fn show(state: &AppState, row: LabHostRow) -> Result<Value, ApiError> {
@@ -76,6 +83,7 @@ async fn check(state: &AppState, row: &LabHostRow) -> Result<Value, ApiError> {
             let artifacts = client.artifacts().await.unwrap_or_default();
             store::record_check(&state.pool, row.id, state.now(), None).await?;
             store::record_vpn(&state.pool, row.id, health.vpn.as_ref(), health.vpn_only).await?;
+            store::record_health(&state.pool, row.id, &health).await?;
             let mut notes = Vec::new();
             if health.mode == "manifest" && artifacts.is_empty() {
                 notes.push("This lab host is in manifest mode and has no manifests, so it will refuse every start. Add manifest files on the lab host.".to_owned());
@@ -110,6 +118,7 @@ pub async fn create(
         ));
     }
     let host = store::check_host(&body.public_host)?;
+    let tags = store::check_tags(&body.tags)?;
     let id = store::insert(
         &state.pool,
         &name,
@@ -120,6 +129,17 @@ pub async fn create(
         state.now(),
     )
     .await?;
+    if !tags.is_empty() {
+        store::update(
+            &state.pool,
+            id,
+            &LabFields {
+                tags: Some(body.tags.clone()),
+                ..LabFields::default()
+            },
+        )
+        .await?;
+    }
     monitor_store::audit(
         &state.pool,
         state.now(),
@@ -153,6 +173,8 @@ pub async fn update(
         fingerprint: body.fingerprint,
         public_host: body.public_host,
         enabled: body.enabled,
+        tags: body.tags,
+        settings: body.settings,
     };
     store::update(&state.pool, id, &fields).await?;
     state.labs().forget(id);
@@ -211,7 +233,7 @@ pub async fn choices(
     let labs: Vec<Value> = store::list(&state.pool)
         .await?
         .into_iter()
-        .map(|r| json!({ "id": r.id, "name": r.name, "enabled": r.enabled }))
+        .map(|r| json!({ "id": r.id, "name": r.name, "enabled": r.enabled, "tags": r.tag_list() }))
         .collect();
     Ok(Json(json!({ "labs": labs })))
 }
@@ -473,4 +495,411 @@ pub async fn set_challenge_lab(
     Ok(Json(
         json!({ "challenge_id": id, "lab_host_id": body.lab_host_id }),
     ))
+}
+
+#[derive(Deserialize)]
+pub struct LabHostsBody {
+    /// `single`, `load_balance` or `fill_first`.
+    placement: String,
+    /// The set, in order. Ignored for `single`, which uses the event's own lab host.
+    #[serde(default)]
+    lab_hosts: Vec<i64>,
+    #[serde(default = "default_fill")]
+    fill_threshold_pct: i64,
+    /// `dedicated` or `shared`.
+    #[serde(default = "dedicated")]
+    instance_mode: String,
+    #[serde(default = "yes")]
+    host_switching: bool,
+    #[serde(default = "one")]
+    expected_instances_per_player: i64,
+    #[serde(default = "yes")]
+    stop_on_solve: bool,
+}
+
+fn default_fill() -> i64 {
+    80
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn one() -> i64 {
+    1
+}
+
+fn dedicated() -> String {
+    "dedicated".into()
+}
+
+/// The most hosts one event spreads over.
+const MAX_POOL: usize = 16;
+
+/// An event's lab hosts with how full each one is, for the organizer.
+pub async fn event_lab_hosts(
+    _: Require<needs::ManageEvents>,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let event = event_store::by_id(&state.pool, id).await?;
+    Ok(Json(lab_hosts_out(&state, &event).await?))
+}
+
+async fn lab_hosts_out(state: &AppState, event: &event_store::EventRow) -> Result<Value, ApiError> {
+    let hosts = crate::placement::pool(state, event).await?;
+    let assignments: Vec<(String, i64, i64, bool)> = sqlx::query_as(
+        "SELECT scorer_kind, scorer_id, lab_host_id, used FROM event_host_assignment WHERE event_id = ? ORDER BY assigned_at",
+    )
+    .bind(event.id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(json!({
+        "event_id": event.id,
+        "placement": event.placement,
+        "fill_threshold_pct": event.fill_threshold_pct,
+        "instance_mode": event.instance_mode,
+        "host_switching": event.host_switching,
+        "expected_instances_per_player": event.expected_instances_per_player,
+        "stop_on_solve": event.stop_on_solve,
+        "shared_allowed": event.kind == "jeopardy",
+        "hosts": hosts,
+        "assignments": assignments.iter().map(|(kind, id, host, used)| json!({
+            "scorer": format!("{kind}:{id}"), "lab_host_id": host, "used": used,
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+async fn live_in_event(state: &AppState, id: i64) -> Result<i64, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM instance WHERE event_id = ? AND state IN ('starting', 'running')",
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?)
+}
+
+/// Sets an event's lab hosts, how participants are spread over them and whether instances are
+/// shared. The set, the placement and the instance mode change only while none of the event's
+/// instances run: a participant's VPN profile and lab network belong to their host.
+pub async fn set_event_lab_hosts(
+    who: Require<needs::ManageEvents>,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<LabHostsBody>,
+) -> Result<Json<Value>, ApiError> {
+    let event = event_store::by_id(&state.pool, id).await?;
+    if event.state == "archived" {
+        return Err(ApiError::Conflict("an archived event cannot change".into()));
+    }
+    if !event_store::PLACEMENTS.contains(&body.placement.as_str()) {
+        return Err(ApiError::BadRequest(
+            "placement is single, load_balance or fill_first".into(),
+        ));
+    }
+    if !event_store::INSTANCE_MODES.contains(&body.instance_mode.as_str()) {
+        return Err(ApiError::BadRequest(
+            "the instance mode is dedicated or shared".into(),
+        ));
+    }
+    if body.instance_mode == "shared" && event.kind != "jeopardy" {
+        return Err(ApiError::BadRequest(
+            "a tournament gives each side instances of its own: shared is not offered".into(),
+        ));
+    }
+    if !(1..=100).contains(&body.fill_threshold_pct) {
+        return Err(ApiError::BadRequest(
+            "the fill threshold is 1 to 100 percent".into(),
+        ));
+    }
+    if !(1..=20).contains(&body.expected_instances_per_player) {
+        return Err(ApiError::BadRequest(
+            "the expected instances per player are 1 to 20".into(),
+        ));
+    }
+    let hosts: Vec<i64> = if body.placement == "single" {
+        Vec::new()
+    } else {
+        body.lab_hosts.clone()
+    };
+    if body.placement != "single" && hosts.is_empty() {
+        return Err(ApiError::BadRequest(
+            "choose at least one lab host: this server works only with single".into(),
+        ));
+    }
+    if hosts.len() > MAX_POOL {
+        return Err(ApiError::BadRequest(format!(
+            "an event uses at most {MAX_POOL} lab hosts"
+        )));
+    }
+    if hosts.iter().collect::<HashSet<_>>().len() != hosts.len() {
+        return Err(ApiError::BadRequest(
+            "a lab host is in the set only once".into(),
+        ));
+    }
+    for host in &hosts {
+        store::get(&state.pool, *host).await.map_err(|e| match e {
+            ApiError::NotFound => ApiError::BadRequest("that lab host does not exist".into()),
+            other => other,
+        })?;
+        // The event's network mode must work on every host: a gateway for the VPN, and
+        // published ports only where a host allows them.
+        crate::vpn::check_mode(&state, Some(*host), &event.network_mode).await?;
+    }
+    let _guard = state.write_lock.lock().await;
+    let old_hosts = event_store::lab_pool(&state.pool, id).await?;
+    let structural = body.placement != event.placement
+        || body.instance_mode != event.instance_mode
+        || (body.placement != "single" && hosts != old_hosts);
+    if structural && live_in_event(&state, id).await? > 0 {
+        return Err(ApiError::Conflict(
+            "instances of this event are running: stop them before changing its lab hosts, placement or instance mode".into(),
+        ));
+    }
+    event_store::set_lab_hosts(
+        &state.pool,
+        id,
+        &event_store::LabHosts {
+            placement: &body.placement,
+            fill_threshold_pct: body.fill_threshold_pct,
+            instance_mode: &body.instance_mode,
+            host_switching: body.host_switching,
+            expected_instances_per_player: body.expected_instances_per_player,
+            stop_on_solve: body.stop_on_solve,
+            hosts: &hosts,
+        },
+    )
+    .await?;
+    if body.placement == "single" {
+        sqlx::query("DELETE FROM event_host_assignment WHERE event_id = ?")
+            .bind(id)
+            .execute(&state.pool)
+            .await?;
+    }
+    monitor_store::audit(
+        &state.pool,
+        state.now(),
+        Some(&who.0),
+        "event_lab_hosts",
+        "event",
+        id,
+        &format!(
+            "placement={} hosts={:?} fill={} mode={} switching={} expected={} stop_on_solve={}",
+            body.placement,
+            hosts,
+            body.fill_threshold_pct,
+            body.instance_mode,
+            body.host_switching,
+            body.expected_instances_per_player,
+            body.stop_on_solve
+        ),
+    )
+    .await?;
+    drop(_guard);
+    let event = event_store::by_id(&state.pool, id).await?;
+    Ok(Json(lab_hosts_out(&state, &event).await?))
+}
+
+#[derive(Deserialize)]
+pub struct AssignBody {
+    lab_host_id: i64,
+}
+
+/// `user:7` or `team:3`.
+fn parse_scorer(text: &str) -> Result<crate::jeopardy_store::Scorer, ApiError> {
+    use crate::jeopardy_store::Scorer;
+    let bad = || ApiError::BadRequest("the participant is user:<id> or team:<id>".into());
+    let (kind, id) = text.split_once(':').ok_or_else(bad)?;
+    let id: i64 = id.parse().map_err(|_| bad())?;
+    match kind {
+        "user" => Ok(Scorer::User(id)),
+        "team" => Ok(Scorer::Team(id)),
+        _ => Err(bad()),
+    }
+}
+
+/// Assigns or moves one participant. The same rules as a player's own switch hold, except that
+/// an organizer may place them on a host that is full or drained.
+pub async fn set_assignment(
+    who: Require<needs::ManageEvents>,
+    State(state): State<AppState>,
+    Path((id, scorer)): Path<(i64, String)>,
+    Json(body): Json<AssignBody>,
+) -> Result<Json<Value>, ApiError> {
+    let event = event_store::by_id(&state.pool, id).await?;
+    let scorer = parse_scorer(&scorer)?;
+    let team_event = event.mode == "team";
+    if team_event != matches!(scorer, crate::jeopardy_store::Scorer::Team(_)) {
+        return Err(ApiError::BadRequest(if team_event {
+            "this is a team event: assign the team".into()
+        } else {
+            "this is a solo event: assign the player".into()
+        }));
+    }
+    let registered: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM event_participant WHERE event_id = ? AND (user_id = ? OR team_id = ?)",
+    )
+    .bind(id)
+    .bind(matches!(scorer, crate::jeopardy_store::Scorer::User(_)).then_some(scorer.id()))
+    .bind(matches!(scorer, crate::jeopardy_store::Scorer::Team(_)).then_some(scorer.id()))
+    .fetch_optional(&state.pool)
+    .await?;
+    if registered.is_none() {
+        return Err(ApiError::NotFound);
+    }
+    crate::placement::switch(
+        &state,
+        &event,
+        scorer,
+        body.lab_host_id,
+        crate::placement::Mover::Organizer {
+            user_id: who.0.user_id,
+            role: who.0.role.as_str(),
+        },
+    )
+    .await?;
+    Ok(Json(lab_hosts_out(&state, &event).await?))
+}
+
+#[derive(Deserialize)]
+pub struct PlacementBody {
+    /// A tag the lab host must have; empty or null for any host.
+    #[serde(default)]
+    requires_tag: Option<String>,
+    #[serde(default)]
+    shareable: bool,
+    #[serde(default)]
+    max_users_per_instance: Option<i64>,
+}
+
+/// Why a challenge cannot be marked shareable, if it cannot.
+pub fn not_shareable(challenge: &ChallengeRow) -> Option<&'static str> {
+    if challenge.responder {
+        Some("a Responder is always dedicated: every participant fixes their own machine")
+    } else if challenge.flag_mode == "dynamic"
+        || challenge.uses_flag_set()
+        || matches!(challenge.flag, kymo_jeopardy::FlagSpec::PerTeam { .. })
+    {
+        Some("shared instances need a static flag")
+    } else {
+        None
+    }
+}
+
+/// What one challenge needs from a host and whether a shared event may share it.
+pub async fn set_challenge_placement(
+    who: Require<needs::ManageChallenges>,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<PlacementBody>,
+) -> Result<Json<Value>, ApiError> {
+    let challenge = crate::challenge_store::challenge_by_id(&state.pool, id).await?;
+    let tag = match body.requires_tag.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(t) => Some(store::check_tag(t)?),
+    };
+    if body.shareable
+        && let Some(reason) = not_shareable(&challenge)
+    {
+        return Err(ApiError::BadRequest(reason.into()));
+    }
+    if body
+        .max_users_per_instance
+        .is_some_and(|n| !(1..=10_000).contains(&n))
+    {
+        return Err(ApiError::BadRequest(
+            "the users per instance are 1 to 10000".into(),
+        ));
+    }
+    {
+        let _guard = state.write_lock.lock().await;
+        let live: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM instance WHERE challenge_id = ? AND state IN ('starting', 'running')",
+        )
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await?;
+        let changes = tag != challenge.requires_tag || body.shareable != challenge.shareable;
+        if changes && live > 0 {
+            return Err(ApiError::Conflict(
+                "stop this challenge's running instances first".into(),
+            ));
+        }
+        crate::challenge_store::set_placement(
+            &state.pool,
+            id,
+            tag.as_deref(),
+            body.shareable,
+            body.max_users_per_instance,
+        )
+        .await?;
+    }
+    monitor_store::audit(
+        &state.pool,
+        state.now(),
+        Some(&who.0),
+        "challenge_placement",
+        "challenge",
+        id,
+        &format!(
+            "tag={} shareable={} max_users={:?}",
+            tag.as_deref().unwrap_or("-"),
+            body.shareable,
+            body.max_users_per_instance
+        ),
+    )
+    .await?;
+    let event = event_store::by_id(&state.pool, challenge.event_id).await?;
+    let challenge = crate::challenge_store::challenge_by_id(&state.pool, id).await?;
+    Ok(Json(json!({
+        "challenge_id": id,
+        "requires_tag": challenge.requires_tag,
+        "shareable": challenge.shareable,
+        "max_users_per_instance": challenge.max_users_per_instance,
+        "pin_notice": crate::placement::pin_applies(&state, &event, &challenge).await.ok()
+            .filter(|applies| !applies && challenge.lab_host_id.is_some())
+            .map(|_| "this challenge is pinned to a lab host that is not one of the event's: the pin is kept but not used"),
+        "dedicated_because": crate::instances::dedicated_because(&event, &challenge),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct HistoryQuery {
+    from: Option<i64>,
+    to: Option<i64>,
+    /// 0 for raw samples, 300 for 5 minute averages; left out picks by the range.
+    step: Option<i64>,
+}
+
+/// A lab host's health over time, with its guard and critical lines and the moments its guard
+/// switched or it went down, for the monitor's charts.
+pub async fn health_history(
+    _: Require<needs::Monitor>,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    axum::extract::Query(q): axum::extract::Query<HistoryQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let row = store::get(&state.pool, id).await?;
+    let now = state.now();
+    let to = q.to.unwrap_or(now);
+    let from = q.from.unwrap_or(to - 6 * 3600);
+    if from > to || to - from > crate::lab_health::AVERAGE_KEEP_SECS {
+        return Err(ApiError::BadRequest(
+            "the range is at most 30 days, from before to".into(),
+        ));
+    }
+    let (step, points) = crate::lab_health::history(&state.pool, id, from, to, q.step, now).await?;
+    let markers = crate::lab_health::markers(&points);
+    Ok(Json(json!({
+        "lab_host_id": id,
+        "name": row.name,
+        "from": from,
+        "to": to,
+        "step": step,
+        "guard_pct": row.guard_pct,
+        "alert_critical_pct": row.alert_critical_pct,
+        "points": points,
+        "markers": markers,
+        "health": row.health(),
+    })))
 }

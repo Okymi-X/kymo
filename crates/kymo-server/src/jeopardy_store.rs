@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use kymo_jeopardy::board::{BoardConfig, Challenge, Participant, Solve, TieBreak};
+use kymo_jeopardy::units::Shape;
 use kymo_jeopardy::{RateRule, solve_counts};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
@@ -256,12 +257,22 @@ impl SolveRow {
 }
 
 /// Everything needed to rank an event, loaded together so values stay consistent.
+#[derive(Clone)]
 pub struct Board {
     pub names: BTreeMap<u64, String>,
     pub participants: Vec<Participant>,
     pub challenges: Vec<Challenge>,
     pub rows: Vec<SolveRow>,
     pub solves: Vec<Solve>,
+    /// The user who made each entry of `solves`, in the same order.
+    pub solve_users: Vec<i64>,
+    /// Every challenge of the event, drafts included (`progress::Counter` decides what counts).
+    pub catalog: Vec<challenge_store::ChallengeRow>,
+    /// What each challenge is made of, for counting progress in units.
+    pub shapes: BTreeMap<i64, Shape>,
+    /// For every board id that is a unit (a plain challenge, one flag, one question), the
+    /// challenge it belongs to. A multi flag or DFIR challenge's own id is not a unit.
+    pub unit_owner: BTreeMap<u64, i64>,
 }
 
 impl Board {
@@ -279,14 +290,27 @@ impl Board {
                 participants.push(Participant { id });
             }
         }
-        let rows_of_event = challenge_store::challenges(pool, event.id).await?;
+        let catalog = challenge_store::challenges(pool, event.id).await?;
         let all_flags = challenge_store::flag_rows_of_event(pool, event.id).await?;
         let mut challenges: Vec<Challenge> = Vec::new();
+        let mut shapes: BTreeMap<i64, Shape> = BTreeMap::new();
+        let mut unit_owner: BTreeMap<u64, i64> = BTreeMap::new();
         // The points of each flag of a multi flag challenge, which count like small challenges
         // of their own (see FLAG_BASE), so partial credit shows on the board.
         let mut flag_points: BTreeMap<i64, i64> = BTreeMap::new();
-        for c in rows_of_event {
+        for c in &catalog {
+            if c.kind == "dfir" {
+                // Its questions are the units, added below. Nothing writes a solve for the
+                // challenge itself, so it is never a unit on its own.
+                challenges.push(Challenge {
+                    id: c.id as u64,
+                    scoring: c.scoring,
+                });
+                continue;
+            }
             if !c.multi_flag {
+                shapes.insert(c.id, Shape::Single);
+                unit_owner.insert(c.id as u64, c.id);
                 challenges.push(Challenge {
                     id: c.id as u64,
                     scoring: c.scoring,
@@ -297,6 +321,10 @@ impl Board {
                 .iter()
                 .filter(|f| f.challenge_id == c.id)
                 .collect();
+            shapes.insert(
+                c.id,
+                Shape::Flags(u32::try_from(own.len()).unwrap_or(u32::MAX)),
+            );
             let weights: Vec<i64> = own.iter().map(|f| f.weight).collect();
             let total = kymo_jeopardy::current_value(&c.scoring, 0);
             for (flag, share) in own
@@ -304,6 +332,7 @@ impl Board {
                 .zip(kymo_jeopardy::dynamic::split_points(total, &weights))
             {
                 flag_points.insert(flag.id, share);
+                unit_owner.insert(crate::flag_set::FLAG_BASE + flag.id as u64, c.id);
                 challenges.push(Challenge {
                     id: crate::flag_set::FLAG_BASE + flag.id as u64,
                     scoring: kymo_jeopardy::Scoring::Static { points: share },
@@ -315,72 +344,114 @@ impl Board {
                 scoring: kymo_jeopardy::Scoring::Static { points: 0 },
             });
         }
-        let questions: Vec<(i64, i64)> = sqlx::query_as(
-            "SELECT i.id, i.points FROM dfir_item i JOIN challenge c ON c.id = i.challenge_id WHERE c.event_id = ?",
+        let questions: Vec<(i64, i64, i64)> = sqlx::query_as(
+            "SELECT i.id, i.challenge_id, i.points FROM dfir_item i JOIN challenge c ON c.id = i.challenge_id WHERE c.event_id = ?",
         )
         .bind(event.id)
         .fetch_all(pool)
         .await?;
-        challenges.extend(questions.into_iter().map(|(id, points)| Challenge {
-            id: ITEM_BASE + id as u64,
-            scoring: kymo_jeopardy::Scoring::Static { points },
-        }));
+        for c in catalog.iter().filter(|c| c.kind == "dfir") {
+            let n = questions
+                .iter()
+                .filter(|(_, owner, _)| *owner == c.id)
+                .count();
+            shapes.insert(c.id, Shape::Questions(u32::try_from(n).unwrap_or(u32::MAX)));
+        }
+        for (id, owner, points) in questions {
+            unit_owner.insert(ITEM_BASE + id as u64, owner);
+            challenges.push(Challenge {
+                id: ITEM_BASE + id as u64,
+                scoring: kymo_jeopardy::Scoring::Static { points },
+            });
+        }
         let rows: Vec<SolveRow> = sqlx::query_as(
             "SELECT challenge_id, participant_id, user_id, at, hints_cost FROM solve WHERE event_id = ? ORDER BY id",
         )
         .bind(event.id)
         .fetch_all(pool)
         .await?;
-        let mut solves: Vec<Solve> = rows.iter().map(SolveRow::to_solve).collect();
-        let answered: Vec<(i64, i64, i64)> = sqlx::query_as(
-            "SELECT item_id, participant_id, at FROM item_solve WHERE event_id = ? ORDER BY id",
+        let mut entries: Vec<(Solve, i64)> =
+            rows.iter().map(|r| (r.to_solve(), r.user_id)).collect();
+        let answered: Vec<(i64, i64, i64, i64)> = sqlx::query_as(
+            "SELECT item_id, participant_id, user_id, at FROM item_solve WHERE event_id = ? ORDER BY id",
         )
         .bind(event.id)
         .fetch_all(pool)
         .await?;
-        solves.extend(answered.into_iter().map(|(item, participant, at)| Solve {
-            participant: participant as u64,
-            challenge: ITEM_BASE + item as u64,
-            at,
-            hints_cost: 0,
-        }));
-        let found: Vec<(i64, i64, i64, i64)> = sqlx::query_as(
-            "SELECT flag_id, participant_id, at, points FROM flag_solve WHERE event_id = ? ORDER BY id",
-        )
-        .bind(event.id)
-        .fetch_all(pool)
-        .await?;
-        solves.extend(found.into_iter().map(|(flag, participant, at, points)| {
-            let base = flag_points.get(&flag).copied().unwrap_or(points);
-            Solve {
+        entries.extend(answered.into_iter().map(|(item, participant, user, at)| {
+            let solve = Solve {
                 participant: participant as u64,
-                challenge: crate::flag_set::FLAG_BASE + flag as u64,
+                challenge: ITEM_BASE + item as u64,
                 at,
-                // What hint costs took from this flag's share, so the board shows the award.
-                hints_cost: (base - points).max(0),
-            }
+                hints_cost: 0,
+            };
+            (solve, user)
         }));
+        let found: Vec<(i64, i64, i64, i64, i64)> = sqlx::query_as(
+            "SELECT flag_id, participant_id, user_id, at, points FROM flag_solve WHERE event_id = ? ORDER BY id",
+        )
+        .bind(event.id)
+        .fetch_all(pool)
+        .await?;
+        entries.extend(
+            found
+                .into_iter()
+                .map(|(flag, participant, user, at, points)| {
+                    let base = flag_points.get(&flag).copied().unwrap_or(points);
+                    let solve = Solve {
+                        participant: participant as u64,
+                        challenge: crate::flag_set::FLAG_BASE + flag as u64,
+                        at,
+                        // What hint costs took from this flag's share, so the board shows the award.
+                        hints_cost: (base - points).max(0),
+                    };
+                    (solve, user)
+                }),
+        );
         let rows: Vec<SolveRow> = rows
             .into_iter()
             .filter(|r| u64::try_from(r.participant_id).is_ok_and(|id| names.contains_key(&id)))
             .collect();
-        let solves: Vec<Solve> = solves
-            .into_iter()
-            .filter(|s| names.contains_key(&s.participant))
-            .collect();
+        entries.retain(|(s, _)| names.contains_key(&s.participant));
+        let (solves, solve_users) = entries.into_iter().unzip();
         Ok(Board {
             names,
             participants,
             challenges,
             rows,
             solves,
+            solve_users,
+            catalog,
+            shapes,
+            unit_owner,
         })
     }
 
     /// Drops every solve after `cutoff`, so the board shows the state at that moment.
     pub fn freeze_at(&mut self, cutoff: i64) {
         self.rows.retain(|r| r.at <= cutoff);
-        self.solves.retain(|s| s.at <= cutoff);
+        let kept: Vec<(Solve, i64)> = self
+            .solves
+            .iter()
+            .copied()
+            .zip(self.solve_users.iter().copied())
+            .filter(|(s, _)| s.at <= cutoff)
+            .collect();
+        (self.solves, self.solve_users) = kept.into_iter().unzip();
+    }
+
+    /// The entries of one participant (a user, or a team), each credited to the user who made
+    /// it: what `kymo_jeopardy::team_breakdown` values per member.
+    pub fn member_solves(&self, participant: i64) -> Vec<Solve> {
+        self.solves
+            .iter()
+            .zip(&self.solve_users)
+            .filter(|(s, _)| u64::try_from(participant).is_ok_and(|p| s.participant == p))
+            .map(|(s, user)| Solve {
+                participant: *user as u64,
+                ..*s
+            })
+            .collect()
     }
 
     /// Counted solves per challenge, the input of the current point value.

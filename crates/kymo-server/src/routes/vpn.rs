@@ -23,6 +23,36 @@ use crate::vpn_store as store;
 pub struct HostQuery {
     /// The lab host whose gateway the profile is for; none is this server's own.
     lab_host: Option<i64>,
+    /// The event the profile is for, which names the file.
+    #[serde(default)]
+    event: Option<String>,
+}
+
+/// `kymo-<event>-<host>.ovpn`, from letters, digits and dashes only.
+pub fn profile_file_name(event: Option<&str>, host: Option<&str>) -> String {
+    let clean = |s: &str| {
+        let s: String = s
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let s = s.trim_matches('-').to_owned();
+        s.chars().take(40).collect::<String>()
+    };
+    let mut name = String::from("kymo");
+    for part in [event, host].into_iter().flatten().map(clean) {
+        if !part.is_empty() {
+            name.push('-');
+            name.push_str(&part);
+        }
+    }
+    name.push_str(".ovpn");
+    name
 }
 
 /// What a player needs to know before they download a profile.
@@ -101,16 +131,28 @@ pub async fn profile(
         &format!("tunnel_ip={}", profile.tunnel_ip),
     )
     .await;
+    // The player has used this host: placement no longer moves them off it silently.
+    if hid != 0 {
+        let _ = crate::placement::mark_used_by_profile(&state, player.id, hid).await;
+    }
+    let host_name = if hid == 0 {
+        None
+    } else {
+        crate::lab_store::get(&state.pool, hid)
+            .await
+            .ok()
+            .map(|r| r.name)
+    };
+    let file = profile_file_name(q.event.as_deref(), host_name.as_deref());
     let mut response = profile.text.into_response();
     let headers = response.headers_mut();
     headers.insert(
         CONTENT_TYPE,
         HeaderValue::from_static("application/x-openvpn-profile"),
     );
-    headers.insert(
-        CONTENT_DISPOSITION,
-        HeaderValue::from_static("attachment; filename=\"kymo.ovpn\""),
-    );
+    if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{file}\"")) {
+        headers.insert(CONTENT_DISPOSITION, value);
+    }
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     if let Ok(value) = HeaderValue::from_str(&profile.tunnel_ip) {
@@ -298,4 +340,19 @@ pub async fn set_network(
         .await?;
     }
     Ok(Json(json!({ "event_id": id, "network_mode": body.mode })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::profile_file_name;
+
+    #[test]
+    fn the_profile_is_named_after_the_event_and_the_host() {
+        assert_eq!(
+            profile_file_name(Some("winter-ctf"), Some("Lab EU 1")),
+            "kymo-winter-ctf-lab-eu-1.ovpn"
+        );
+        assert_eq!(profile_file_name(None, None), "kymo.ovpn");
+        assert_eq!(profile_file_name(Some("a\"b"), None), "kymo-a-b.ovpn");
+    }
 }

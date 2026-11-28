@@ -151,6 +151,8 @@ pub struct LabConfig {
     /// OCI runtime for coding submissions (`runsc` for gVisor, a Kata runtime), so they do not
     /// share the host kernel. `None` uses the Docker daemon's default.
     pub judge_runtime: Option<String>,
+    /// Where memory and disk are read from: the kernel, or fixed numbers in tests.
+    pub machine: crate::capacity::MachineSource,
 }
 
 impl LabConfig {
@@ -172,6 +174,7 @@ impl LabConfig {
             judge_runtime: None,
             judge_dir: PathBuf::from("/var/lib/kymo-lab/judge"),
             judge_parallel: 2,
+            machine: crate::capacity::MachineSource::Kernel,
         }
     }
 }
@@ -198,6 +201,10 @@ struct Record {
     ports: Vec<ExtraPort>,
     #[serde(default)]
     ready_secs: Option<u32>,
+    /// Manifest memory of the instance and, for a Responder, its Verifier: what the guard counts
+    /// while it starts. 0 in a record from an older version, which then counts its spec.
+    #[serde(default)]
+    footprint_mb: u64,
     /// The lab network it sits on, so a restart puts it back in the same place.
     #[serde(default)]
     place: Option<LabPlacement>,
@@ -285,6 +292,9 @@ pub struct Lab {
     vpn_only: std::sync::atomic::AtomicBool,
     judge_runner: std::sync::OnceLock<Arc<dyn kymo_instances::JobRunner>>,
     judge_slots: tokio::sync::Semaphore,
+    /// The guard settings the platform last sent, and whether the guard is on.
+    guard: Mutex<(crate::guard::Admission, bool)>,
+    cpu: crate::capacity::CpuMeter,
 }
 
 /// Whether a Verifier answers on its address, tried for a while as it starts.
@@ -326,6 +336,8 @@ pub enum ApiError {
     NotFound,
     Conflict(String),
     Full,
+    /// The guard refused a start: the words say which resource and how full.
+    Guard(String),
     TooManyAttempts,
     Runtime(RuntimeError),
 }
@@ -348,6 +360,7 @@ impl IntoResponse for ApiError {
                 StatusCode::SERVICE_UNAVAILABLE,
                 "the lab host is full".into(),
             ),
+            ApiError::Guard(m) => (StatusCode::SERVICE_UNAVAILABLE, m),
             ApiError::TooManyAttempts => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "too many failed attempts, try again in a minute".into(),
@@ -408,6 +421,8 @@ impl Lab {
             vpn_only: std::sync::atomic::AtomicBool::new(false),
             judge_runner: std::sync::OnceLock::new(),
             judge_slots: tokio::sync::Semaphore::new(judge_parallel),
+            guard: Mutex::new((crate::guard::Admission::default(), false)),
+            cpu: crate::capacity::CpuMeter::default(),
         })
     }
 
@@ -554,6 +569,7 @@ impl Lab {
                     runtime: kind.clone(),
                     ports: Vec::new(),
                     ready_secs: None,
+                    footprint_mb: 0,
                     place: None,
                     flags: Vec::new(),
                     pending: false,
@@ -744,6 +760,65 @@ impl Lab {
             .store(only, std::sync::atomic::Ordering::Relaxed);
     }
 
+    fn data_dir(&self) -> &std::path::Path {
+        self.cfg
+            .state_path
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .unwrap_or(std::path::Path::new("/"))
+    }
+
+    /// How long a new instance counts at its manifest memory: what the platform asked, else 20
+    /// seconds for a container and 120 for a machine.
+    fn settle_secs(admission: &crate::guard::Admission, record: &Record) -> i64 {
+        let default = if record.runtime == "vm" { 120 } else { 20 };
+        i64::from(admission.settle_secs.unwrap_or(default))
+    }
+
+    fn footprint(record: &Record) -> u64 {
+        if record.footprint_mb > 0 {
+            record.footprint_mb
+        } else {
+            u64::from(record.spec.memory_mb)
+        }
+    }
+
+    /// The machine with what this lab host's instances ask of it. A record still being created
+    /// or inside its settle window counts at its manifest memory as starting.
+    fn usage(
+        &self,
+        inner: &Inner,
+        machine: Option<crate::capacity::Machine>,
+        admission: &crate::guard::Admission,
+        now: i64,
+    ) -> (crate::guard::Usage, usize) {
+        let mut starting = 0;
+        let mut starting_mb = 0;
+        let mut reserved_mb = 0;
+        for r in &inner.records {
+            let mb = Self::footprint(r);
+            reserved_mb += mb;
+            if r.creating() || now < r.created_at + Self::settle_secs(admission, r) {
+                starting += 1;
+                starting_mb += mb;
+            }
+        }
+        let m = machine.unwrap_or_default();
+        (
+            crate::guard::Usage {
+                mem_total_mb: m.mem_total_mb,
+                mem_used_mb: m.mem_total_mb.saturating_sub(m.mem_available_mb),
+                memory_starting_mb: starting_mb,
+                memory_reserved_mb: reserved_mb,
+                disk_total_mb: m.disk_total_mb,
+                disk_free_mb: m.disk_free_mb,
+                instances: inner.records.len() as u64,
+                max_instances: self.cfg.max_instances as u64,
+            },
+            starting,
+        )
+    }
+
     fn is_vpn_only(&self) -> bool {
         self.vpn_only.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -869,10 +944,46 @@ impl Lab {
             Plan::Vm { spec, .. } => (spec.clone(), "vm"),
         };
         let now = self.now();
+        // What the guard counts for it: its manifest memory, and its Verifier's for a Responder.
+        let verifier_mb = manifest
+            .as_ref()
+            .and_then(|m| m.verifier.as_ref())
+            .filter(|_| {
+                request
+                    .lab
+                    .as_ref()
+                    .is_some_and(|l| l.verifier_ip.is_some())
+            })
+            .map_or(0, |v| u64::from(v.memory_mb()));
+        let footprint_mb = u64::from(spec.memory_mb) + verifier_mb;
+        // Read before the lock: the machine's live numbers.
+        let host_machine = self.cfg.machine.read(self.data_dir());
         // Reserve the name and a slot before the slow part, so two requests cannot both pass.
+        // The admission check is in the same step, and the reserved record counts at once, so
+        // simultaneous starts cannot pass on numbers that do not include each other.
         // The lock is released before anything is awaited.
         let reservation = {
             let mut inner = self.lock();
+            let mut guard = self.guard.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(a) = request.admission {
+                guard.0 = a;
+            }
+            let (usage, _) = self.usage(&inner, host_machine, &guard.0, now);
+            let fullness = crate::guard::fullness(&usage, &guard.0);
+            guard.1 = crate::guard::next_active(guard.1, fullness, guard.0.guard_pct);
+            let fresh = !inner.records.iter().any(|r| r.name == request.name);
+            if fresh
+                && let Err(refusal) = crate::guard::admit(&usage, &guard.0, footprint_mb, guard.1)
+            {
+                drop(guard);
+                drop(inner);
+                self.note("refused", &request.name, refusal.to_string());
+                return Err(match refusal {
+                    crate::guard::Refusal::Slots => ApiError::Full,
+                    other => ApiError::Guard(other.to_string()),
+                });
+            }
+            drop(guard);
             if let Some(existing) = inner.records.iter().find(|r| r.name == request.name) {
                 // The platform retrying a create it did not see the answer to.
                 Err((
@@ -902,6 +1013,7 @@ impl Lab {
                     runtime: kind.to_owned(),
                     ports: Vec::new(),
                     ready_secs: None,
+                    footprint_mb,
                     machine,
                     place: request.lab.clone(),
                     flags: request.flags.clone(),
@@ -964,7 +1076,7 @@ impl Lab {
                         .map(|record| {
                             record.handle = started.handle.clone();
                             record.host_port = started.host_port;
-                            record.ports = started.extra_ports.clone();
+                            record.ports = named_ports(manifest.as_ref(), &started);
                             record.ready_secs = started.ready_secs;
                             record.pending = flag_plan.has_guest_work();
                             record.clone()
@@ -1251,6 +1363,8 @@ impl Lab {
             meta: record.meta.clone(),
             lab: record.place.clone(),
             flags: record.flags.clone(),
+            // The guard settings the platform last sent apply.
+            admission: None,
         };
         let info = self.create(request).await?;
         self.note("restart", &record.name, "");
@@ -1457,6 +1571,17 @@ async fn auth(
 }
 
 async fn health(State(lab): State<Arc<Lab>>) -> Json<HealthInfo> {
+    let machine = lab.cfg.machine.read(lab.data_dir());
+    let cpu_load = lab.cpu.sample();
+    let (usage, starting, fullness, guard_active) = {
+        let inner = lab.lock();
+        let mut guard = lab.guard.lock().unwrap_or_else(|e| e.into_inner());
+        let (usage, starting) = lab.usage(&inner, machine, &guard.0, lab.now());
+        let fullness = crate::guard::fullness(&usage, &guard.0);
+        guard.1 = crate::guard::next_active(guard.1, fullness, guard.0.guard_pct);
+        (usage, starting, fullness, guard.1)
+    };
+    let known = machine.is_some();
     Json(HealthInfo {
         name: lab.cfg.name.clone(),
         version: env!("CARGO_PKG_VERSION").into(),
@@ -1479,6 +1604,16 @@ async fn health(State(lab): State<Arc<Lab>>) -> Json<HealthInfo> {
         }),
         vpn: lab.vpn().map(|v| v.info()),
         vpn_only: lab.is_vpn_only(),
+        mem_total_mb: known.then_some(usage.mem_total_mb),
+        mem_used_mb: known.then_some(usage.mem_used_mb),
+        memory_starting_mb: Some(usage.memory_starting_mb),
+        memory_reserved_mb: Some(usage.memory_reserved_mb),
+        disk_total_mb: known.then_some(usage.disk_total_mb),
+        disk_free_mb: known.then_some(usage.disk_free_mb),
+        cpu_load,
+        starting: Some(starting),
+        fullness: Some(fullness),
+        guard_active,
     })
 }
 
@@ -1962,4 +2097,25 @@ impl InstanceRuntime for Absent {
     async fn reachable(&self, _: u16) -> bool {
         false
     }
+}
+
+/// The ports a run reports to the platform: a machine's primary port first, under its manifest
+/// name (so the platform can say "ssh" next to the address), then the others. A container has
+/// only its address, which needs no name.
+fn named_ports(
+    manifest: Option<&crate::manifest::Manifest>,
+    started: &kymo_instances::Started,
+) -> Vec<kymo_instances::ExtraPort> {
+    let primary = manifest
+        .filter(|m| !m.ports.is_empty() && started.host_port != 0)
+        .and_then(|m| m.ports.first())
+        .map(|p| kymo_instances::ExtraPort {
+            name: p.name.clone(),
+            guest: p.port,
+            host: started.host_port,
+        });
+    primary
+        .into_iter()
+        .chain(started.extra_ports.iter().cloned())
+        .collect()
 }

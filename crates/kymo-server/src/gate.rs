@@ -58,6 +58,8 @@ fn rule(method: &Method, path: &str) -> Rule {
         | (["health"], true)
         | (["permissions", "mine"], true) => Rule::Open,
         (["report", _], _) => Rule::Open,
+        // Checks its own token and also accepts a banned account's session, to say why.
+        (["me", "banners"], true) => Rule::Open,
         // The live update streams send only a "something changed" ping, no data. A browser's
         // EventSource cannot send the session header, so these cannot ask for a login.
         (["events", _, "stream"] | ["tournaments", _, "events"], true) => Rule::Open,
@@ -123,6 +125,11 @@ pub async fn require_login(
     };
     if signed_in {
         return next.run(request).await;
+    }
+    if let Some(secret) = &secret
+        && tokens::of_banned_account(&state.pool, secret).await
+    {
+        return ApiError::Banned.into_response();
     }
     // No valid session. A stale token is refused even on a public view, so an expired session
     // shows as signed out instead of quietly working.

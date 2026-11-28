@@ -102,12 +102,13 @@ pub async fn disqualify(
             "say why, in up to 200 characters".into(),
         ));
     }
-    event_store::by_id(&state.pool, id).await?;
+    let event = event_store::by_id(&state.pool, id).await?;
     if !sharing::disqualify(&state, id, body.user_id, reason, Some(&who.0)).await? {
         return Err(ApiError::Conflict(
             "that player is not registered in this event, or is already disqualified".into(),
         ));
     }
+    standing_notice(&state, &event, body.user_id, "account_disqualified").await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -144,7 +145,37 @@ pub async fn reinstate(
     )
     .await?;
     state.notify(&event.slug);
+    standing_notice(&state, &event, user_id, "account_reinstated").await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Tells the participant a user plays as (the player, or the whole team) that it was
+/// disqualified from the event or reinstated. Both share a dedupe key: one notice per cause.
+async fn standing_notice(
+    state: &AppState,
+    event: &event_store::EventRow,
+    user_id: i64,
+    kind: &'static str,
+) {
+    use crate::notify::{NoticeSpec, Recipients, Severity, event_link, notify};
+    let Ok(scorer) = jeopardy_store::scorer_of(&state.pool, event, user_id).await else {
+        return;
+    };
+    let severity = if kind == "account_disqualified" {
+        Severity::Error
+    } else {
+        Severity::Success
+    };
+    notify(
+        state,
+        Recipients::Scorer(scorer),
+        NoticeSpec::new(kind, severity)
+            .event(event.id)
+            .link(event_link(&event.kind, &event.slug))
+            .param("event", event.name.as_str())
+            .dedupe(format!("standing:{}", event.id)),
+    )
+    .await;
 }
 
 /// Clears a player's strikes in this event, for a mistake or a first offence forgiven.

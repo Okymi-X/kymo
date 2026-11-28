@@ -197,7 +197,24 @@ pub async fn admin_list(
             .bind(r.challenge_id)
             .fetch_optional(&state.pool)
             .await?;
+        // A shared instance belongs to nobody: `username` is who started it, `users` who is on
+        // it now (the starter may have left, for example after a solve).
+        let users: Vec<String> = if r.scorer_kind == "shared" {
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT COALESCE(u.username, t.name) FROM instance_user iu LEFT JOIN user u ON iu.scorer_kind = 'user' AND u.id = iu.scorer_id LEFT JOIN player_team t ON iu.scorer_kind = 'team' AND t.id = iu.scorer_id WHERE iu.instance_id = ? ORDER BY iu.joined_at",
+            )
+            .bind(r.id)
+            .fetch_all(&state.pool)
+            .await?
+            .into_iter()
+            .flatten()
+            .collect()
+        } else {
+            Vec::new()
+        };
         list.push(json!({
+            "shared": r.scorer_kind == "shared",
+            "users": users,
             "id": r.id,
             "challenge_id": r.challenge_id,
             "challenge_title": title,
@@ -299,5 +316,49 @@ pub async fn admin_verify_log(
 ) -> Result<Json<Value>, ApiError> {
     Ok(Json(
         json!({ "log": instances::verify_log(&state, id).await? }),
+    ))
+}
+
+/// The participant's lab server in an event that spreads players over several, with how full
+/// every server of the event is, so they can decide whether moving is worth it.
+pub async fn lab_view(
+    Account(player, _): Account<needs::PlayEvent>,
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let play = play_context_any(&state, &slug, player.id).await?;
+    Ok(Json(
+        crate::placement::view(&state, &play.event, play.scorer).await?,
+    ))
+}
+
+#[derive(serde::Deserialize)]
+pub struct SwitchBody {
+    lab_host_id: i64,
+}
+
+/// Moves the participant (their whole team in a team event) to another lab server of the event.
+pub async fn lab_switch(
+    Account(player, _): Account<needs::StartInstance>,
+    ip: ClientIp,
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Json(body): Json<SwitchBody>,
+) -> Result<Json<Value>, ApiError> {
+    let play = play_context_any(&state, &slug, player.id).await?;
+    let ip = ip.0.to_string();
+    crate::placement::switch(
+        &state,
+        &play.event,
+        play.scorer,
+        body.lab_host_id,
+        crate::placement::Mover::Participant {
+            user_id: player.id,
+            ip: &ip,
+        },
+    )
+    .await?;
+    Ok(Json(
+        crate::placement::view(&state, &play.event, play.scorer).await?,
     ))
 }

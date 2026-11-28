@@ -481,6 +481,7 @@ pub async fn set_result(
         b.set_result(match_id, body.score_a, body.score_b)
     })
     .await?;
+    crate::notify::hooks::match_outcome(&state, &t, match_id).await;
     Ok(Json(t))
 }
 
@@ -503,12 +504,12 @@ pub async fn set_games(
             "at most 7 games with scores up to {MAX_SCORE}"
         )));
     }
-    Ok(Json(
-        edit_bracket(&state, id, match_id, "result", |b| {
-            b.set_games(match_id, body.games)
-        })
-        .await?,
-    ))
+    let t = edit_bracket(&state, id, match_id, "result", |b| {
+        b.set_games(match_id, body.games)
+    })
+    .await?;
+    crate::notify::hooks::match_outcome(&state, &t, match_id).await;
+    Ok(Json(t))
 }
 
 #[derive(Deserialize)]
@@ -551,12 +552,12 @@ pub async fn set_forfeit(
     Json(body): Json<ForfeitBody>,
 ) -> Result<Json<Tournament>, ApiError> {
     official.allows(id)?;
-    Ok(Json(
-        edit_bracket(&state, id, match_id, "forfeit", |b| {
-            b.set_forfeit(match_id, body.winner)
-        })
-        .await?,
-    ))
+    let t = edit_bracket(&state, id, match_id, "forfeit", |b| {
+        b.set_forfeit(match_id, body.winner)
+    })
+    .await?;
+    crate::notify::hooks::match_outcome(&state, &t, match_id).await;
+    Ok(Json(t))
 }
 
 #[derive(Deserialize)]
@@ -821,7 +822,10 @@ pub async fn set_schedule(
         .map(str::trim)
         .filter(|v| !v.is_empty())
     {
-        Some(v) if v.chars().count() > MAX_VENUE || v.chars().any(crate::text::is_hidden_char) => {
+        Some(v)
+            if v.chars().count() > MAX_VENUE
+                || crate::text::screened(v).any(crate::text::is_hidden_char) =>
+        {
             return Err(ApiError::BadRequest(format!(
                 "the place must be at most {MAX_VENUE} characters without control characters"
             )));
@@ -829,10 +833,14 @@ pub async fn set_schedule(
         other => other.map(str::to_owned),
     };
     let at = body.at;
-    Ok(Json(
-        edit_bracket(&state, id, match_id, "scheduled", |b| {
-            b.set_schedule(match_id, at, venue)
-        })
-        .await?,
-    ))
+    let before = db::get(&state.pool, id)
+        .await?
+        .bracket
+        .and_then(|b| b.matches.get(match_id).and_then(|m| m.scheduled_at));
+    let t = edit_bracket(&state, id, match_id, "scheduled", |b| {
+        b.set_schedule(match_id, at, venue)
+    })
+    .await?;
+    crate::notify::hooks::match_schedule(&state, &t, match_id, before).await;
+    Ok(Json(t))
 }

@@ -2,9 +2,9 @@ import { Box, Cpu, Flag } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { LabArtifact, LabCatalog, LabChoice } from '../../../api/platformTypes'
 import { Toggle } from '../../../components/platform/bits'
-import { Field, Input, Select } from '../../../components/ui'
+import { Field, Input, radioKeys, Select } from '../../../components/ui'
 import { artifactsFor, displayText, findArtifact, runtimeLabel, type Delivery, type DeliveryProblems } from '../../../lib/delivery'
-import type { Draft, Problems } from './draft'
+import { notShareable, type Draft, type Problems } from './draft'
 import { Num, Section } from './parts'
 
 interface Props {
@@ -43,13 +43,18 @@ export function DeliverySection(p: Props) {
   const eventName = p.eventLab ? p.eventLab.name : "this server's own container runtime"
   return (
     <Section title="Delivery" help="How players get it. The lab host's manifest sets the runtime.">
-      <div role="radiogroup" aria-label="Delivery" className="grid gap-3 sm:grid-cols-3">
+      <div
+        role="radiogroup"
+        aria-label="Delivery"
+        onKeyDown={(e) => !p.locked && radioKeys(e, WAYS.map((w) => w.id), delivery, p.onDelivery)}
+        className="grid gap-3 sm:grid-cols-3">
         {WAYS.map((w) => (
           <button
             key={w.id}
             type="button"
             role="radio"
             aria-checked={delivery === w.id}
+            tabIndex={delivery === w.id ? 0 : -1}
             onClick={() => p.onDelivery(w.id)}
             disabled={p.locked && w.id !== delivery}
             className={`flex flex-col items-start gap-1.5 rounded-card border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${delivery === w.id ? 'border-accent bg-accent/5' : 'border-line hover:border-field-line'}`}
@@ -83,6 +88,30 @@ export function DeliverySection(p: Props) {
                 ))}
             </Select>
           </Field>
+
+          {!p.tournament && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Needs a lab host tagged" hint="It only runs on hosts with this tag (for example vm or windows); a player whose VPN lacks it is asked to switch. Empty runs on any host.">
+                <Input value={d.requiresTag} maxLength={24} onChange={(e) => p.set('requiresTag', e.target.value)} placeholder="any host" className="font-mono" />
+              </Field>
+              <Field
+                label="In a shared event"
+                hint={
+                  notShareable(d) ??
+                  (d.machine
+                    ? 'A virtual machine often gives a root shell, and with it the box, to whoever gets in first. One per player is safer.'
+                    : 'Only for a box that keeps no state between players and gives nobody root.')
+                }
+              >
+                <Toggle label="Shareable: players join one instance" checked={d.shareable && notShareable(d) === null} disabled={notShareable(d) !== null} onChange={(v) => p.set('shareable', v)} />
+              </Field>
+              {d.shareable && notShareable(d) === null && (
+                <Field label="Players per instance" hint="When it is full, the next player starts a new copy. Empty is no limit.">
+                  <Input type="number" min={1} max={10000} value={d.maxUsers} onChange={(e) => p.set('maxUsers', e.target.value)} placeholder="no limit" />
+                </Field>
+              )}
+            </div>
+          )}
 
           {vm && p.labs.length === 0 && (
             <p className="text-sm text-muted">

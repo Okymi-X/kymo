@@ -15,7 +15,7 @@ import { Extras } from './challenge/Extras'
 import { FlagRows } from './challenge/FlagRows'
 import { DeliverySection } from './challenge/DeliverySection'
 import { Num, Section, When } from './challenge/parts'
-import { applyResponder, blank, dynamicSummary, flagPointsTotal, fromChallenge, int, isMulti, parentChoices, toBody, toCodeConfig, usesRows, validate, type Draft, type Problems } from './challenge/draft'
+import { applyResponder, blank, dynamicSummary, flagPointsTotal, fromChallenge, int, isMulti, notShareable, parentChoices, toBody, toCodeConfig, usesRows, validate, type Draft, type Problems } from './challenge/draft'
 
 interface Props {
   eventId: number
@@ -38,6 +38,7 @@ export function ChallengeEditor({ eventId, eventKind, categories, challenges, ev
   const client = useQueryClient()
   const [start] = useState<Draft>(() => (challenge ? fromChallenge(challenge) : { ...blank(categories[0]?.id ?? 0), ...(tournament ? { points: '1' } : {}) }))
   const [d, setD] = useState<Draft>(start)
+  const [pinNotice, setPinNotice] = useState<string | null>(null)
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setD((prev) => ({ ...prev, [key]: value }))
   const dirty = JSON.stringify(d) !== JSON.stringify(start)
   const dfir = d.kind === 'dfir'
@@ -113,6 +114,15 @@ export function ChallengeEditor({ eventId, eventKind, categories, challenges, ev
       if (coding) await platform.putCode(saved.id, toCodeConfig(d))
       // The host is its own call: it has its own checks (the lab host must work with the event's network mode).
       if (d.requiresInstance && d.labHost !== start.labHost) await platform.setChallengeLab(saved.id, d.labHost === '' ? null : Number(d.labHost))
+      const shareable = d.shareable && notShareable(d) === null
+      if (d.requiresInstance && !tournament && (d.requiresTag.trim() !== start.requiresTag || shareable !== start.shareable || d.maxUsers.trim() !== start.maxUsers)) {
+        const placed = await platform.setChallengePlacement(saved.id, {
+          requires_tag: d.requiresTag.trim() === '' ? null : d.requiresTag.trim().toLowerCase(),
+          shareable,
+          max_users_per_instance: shareable && d.maxUsers.trim() !== '' ? Number(d.maxUsers) : null,
+        })
+        if (placed.pin_notice !== null) setPinNotice(placed.pin_notice)
+      }
       return saved
     },
     onSuccess: () => {
@@ -219,7 +229,7 @@ export function ChallengeEditor({ eventId, eventKind, categories, challenges, ev
                 </Select>
               </Field>
             </div>
-            <Field label="Description" hint="Markdown works: **bold**, *italic*, `code`, lists, > quotes, [links](https://…), and ``` code blocks. Say what to do, not how to solve it.">
+            <Field label="Description" hint="Markdown works: **bold**, *italic*, `code`, lists, > quotes, [links](https://…), and ``` code blocks. Images, tables and HTML are not shown: attach files instead. Say what to do, not how to solve it.">
               <Textarea value={d.description} onChange={(e) => set('description', e.target.value)} rows={4} />
             </Field>
             <Field label="Author (optional)" hint="Credited to players as “Created by …”. Leave empty to show nobody.">
@@ -373,6 +383,7 @@ export function ChallengeEditor({ eventId, eventKind, categories, challenges, ev
             <p className="rounded-card border border-dashed border-line p-4 text-sm text-muted">{tournament ? 'Files' : 'Hints, files'} {plainFlag ? 'and a flag test ' : ''}appear here once the challenge is created.</p>
           )}
           <ErrorText error={save.error} />
+          {pinNotice !== null && <p className="text-sm text-warning">{pinNotice}</p>}
         </ModalBody>
         <ModalFooter note={first && (touched || dirty) ? <span className="text-danger">{first}</span> : dirty ? 'Unsaved changes' : null}>
           <ModalCancel />

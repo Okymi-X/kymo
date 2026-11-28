@@ -71,6 +71,8 @@ pub struct AppState {
     public_cache: Arc<PublicCache>,
     /// Coding runs in progress, one per participant and challenge (see `code::RunGuard`).
     code_runs: crate::code::Runs,
+    /// Live delivery of notices (see `crate::notify`).
+    notices: Arc<crate::notify::Hub>,
 }
 
 impl AppState {
@@ -99,6 +101,7 @@ impl AppState {
             permissions: Arc::default(),
             connected: Arc::default(),
             public_cache: Arc::default(),
+            notices: Arc::default(),
         })
     }
 
@@ -161,6 +164,10 @@ impl AppState {
     /// Connections to lab hosts, built from their database rows.
     pub fn labs(&self) -> &LabRegistry {
         &self.labs
+    }
+
+    pub fn notices(&self) -> &crate::notify::Hub {
+        &self.notices
     }
 
     pub fn code_runs(&self) -> &crate::code::Runs {

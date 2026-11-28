@@ -13,8 +13,10 @@ use serde_json::{Value, json};
 use crate::challenge_store::{self, ChallengeRow};
 use crate::error::ApiError;
 use crate::event_store::{self, EventRow};
-use crate::instance_store::{self as store, InstanceRow, NewRun};
+use crate::instance_store::{self as store, InstanceRow, NewRun, Owner};
+use crate::jeopardy_store::Scorer;
 use crate::labs;
+use crate::placement;
 use crate::run_flags;
 use crate::state::{AppState, InstanceSetup};
 use crate::submit::{Play, open_for_play};
@@ -38,6 +40,125 @@ fn setup(state: &AppState) -> Result<&InstanceSetup, ApiError> {
 
 fn denied(reason: Denied) -> ApiError {
     ApiError::Conflict(reason.to_string())
+}
+
+/// Why a challenge's instances stay one per participant, or none when the event shares them.
+/// These limits hold whatever the organizer chose for the event: a Responder is fixed by each
+/// player, a flag made for one participant cannot sit on a box everyone reads, and a tournament
+/// match compares two sides on boxes of their own. A challenge is shared only when its organizer
+/// marked it shareable, since one that keeps state or gives a root shell must not be by default.
+pub fn dedicated_because(event: &EventRow, challenge: &ChallengeRow) -> Option<&'static str> {
+    if event.instance_mode != "shared" {
+        Some("the event gives every participant their own instance")
+    } else if event.kind != "jeopardy" {
+        Some("a tournament match gives each side a machine of its own")
+    } else if challenge.responder {
+        Some("every participant fixes their own Responder machine")
+    } else if !challenge.shareable {
+        Some("the challenge is not marked shareable")
+    } else if challenge.flag_mode == "dynamic"
+        || challenge.uses_flag_set()
+        || matches!(challenge.flag, kymo_jeopardy::FlagSpec::PerTeam { .. })
+    {
+        Some("shared instances need a static flag")
+    } else {
+        None
+    }
+}
+
+const SWITCH_VPN: &str = "Your current VPN is full. Switch to another VPN to start this challenge.";
+const ALL_FULL: &str = "All VPNs are full right now. Try again in a few minutes.";
+
+/// The words a player gets when their host is full: switch if another VPN of the event has
+/// room, else wait. Every VPN full is also worth an organizer's attention.
+async fn full_notice(state: &AppState, event: &EventRow, scorer: Scorer, host: i64) -> ApiError {
+    use crate::notify::{NoticeSpec, Recipients, Severity};
+    let tell = |kind: &'static str| {
+        NoticeSpec::new(kind, Severity::Warning)
+            .event(event.id)
+            .dedupe(format!(
+                "{kind}:{}:{}:{}",
+                event.id,
+                scorer.kind(),
+                scorer.id()
+            ))
+            .link(crate::notify::event_link(&event.kind, &event.slug))
+    };
+    if event.pooled()
+        && let Ok(hosts) = placement::pool(state, event).await
+    {
+        if hosts.iter().any(|h| h.id != host && h.eligible) {
+            crate::notify::notify(state, Recipients::Scorer(scorer), tell("host_full_switch"))
+                .await;
+            return ApiError::Unavailable(SWITCH_VPN.into());
+        }
+        crate::labs::all_hosts_full(state, event).await;
+    }
+    crate::notify::notify(state, Recipients::Scorer(scorer), tell("all_hosts_full")).await;
+    ApiError::Unavailable(ALL_FULL.into())
+}
+
+/// Refuses a start early when the host said at its last check that it is at its guard. The
+/// lab host decides for good with its live numbers; this only saves a call that would fail.
+async fn precheck(
+    state: &AppState,
+    event: &EventRow,
+    scorer: Scorer,
+    host: Option<i64>,
+) -> Result<(), ApiError> {
+    let Some(id) = host else {
+        return Ok(());
+    };
+    let row = crate::lab_store::get(&state.pool, id).await?;
+    if row.guard_active {
+        return Err(full_notice(state, event, scorer, id).await);
+    }
+    Ok(())
+}
+
+/// Attaches the participant to a live shared instance of the challenge on their host: the one
+/// they already use, else the oldest with room. None when there is none to join and a new one
+/// (the first, or a replica once every one is full) must start. Joining gives the instance a
+/// full lifetime from now.
+async fn attach(
+    state: &AppState,
+    play: &Play,
+    challenge: &ChallengeRow,
+    lab_host_id: Option<i64>,
+    ttl_secs: i64,
+) -> Result<Option<InstanceRow>, ApiError> {
+    let now = state.now();
+    let _guard = state.write_lock.lock().await;
+    if let Some(row) = store::joined_shared(&state.pool, challenge.id, play.scorer).await? {
+        return Ok(Some(row));
+    }
+    let live = store::live_shared(&state.pool, play.event.id, challenge.id, lab_host_id).await?;
+    let room = live.into_iter().find(|(row, users)| {
+        row.expires_at > now
+            && challenge
+                .max_users_per_instance
+                .is_none_or(|max| *users < max)
+    });
+    let Some((row, _)) = room else {
+        return Ok(None);
+    };
+    store::join(&state.pool, row.id, play.scorer, now).await?;
+    store::extend(&state.pool, row.id, expires_at(now, ttl_secs)).await?;
+    Ok(Some(store::by_id(&state.pool, row.id).await?))
+}
+
+/// The participant leaves a shared instance; the last one to leave removes it.
+async fn leave(
+    state: &AppState,
+    setup: &InstanceSetup,
+    row: &InstanceRow,
+    scorer: Scorer,
+) -> Result<InstanceRow, ApiError> {
+    let _guard = state.write_lock.lock().await;
+    if store::leave(&state.pool, row.id, scorer).await? == 0 {
+        end_run(state, setup, row, InstanceState::Stopped).await?;
+    }
+    store::by_id(&state.pool, row.id).await
 }
 
 /// The container a challenge asks for, checked against the platform ceilings.
@@ -64,13 +185,31 @@ fn endpoints(stored: Option<&str>) -> Value {
 }
 
 /// The other published services of a machine, by name, for the player to connect to.
-fn services(extra: Option<&str>) -> Value {
+/// The other published services. A lab host also lists the primary port under its name; that
+/// one is the address itself, so it is named by `port_name` and left out here.
+fn services(extra: Option<&str>, primary: Option<i64>) -> Value {
     json!(
         store::extra_services(extra)
             .into_iter()
+            .filter(|p| Some(i64::from(p.host)) != primary)
             .map(|p| json!({ "name": p.name, "port": p.host }))
             .collect::<Vec<_>>()
     )
+}
+
+/// What the address is (ssh, http), when the lab host named it.
+fn port_name(extra: Option<&str>, primary: Option<i64>) -> Option<String> {
+    let primary = primary?;
+    store::extra_services(extra)
+        .into_iter()
+        .find(|p| i64::from(p.host) == primary)
+        .map(|p| p.name)
+}
+
+/// Whether the player is given the run's ports: always for a container, and for a machine only
+/// when it is not on a lab network (then its forwarded ports are the only way in).
+fn listed(machine: bool, lab_ip: Option<&str>) -> bool {
+    !machine || lab_ip.is_none()
 }
 
 /// What a player sees. The container handle and environment are never included.
@@ -100,17 +239,24 @@ pub fn view(
         "failure": row.failure,
         "network": if row.lab_ip.is_some() { "vpn" } else { "published" },
         "host": connect.then_some(host),
-        // A machine is given as an address alone: every port is open on it, so the player scans it.
+        // A machine on the player's VPN network is given as an address alone: every port is open
+        // on it, so the player scans it. Without a VPN only its forwarded ports reach it, so those
+        // are listed like a container's.
         "machine": row.machine,
-        "port": (connect && !row.machine).then_some(row.host_port).flatten(),
-        "services": if connect && !row.machine { services(row.extra_ports.as_deref()) } else { json!([]) },
+        "port": (connect && listed(row.machine, row.lab_ip.as_deref())).then_some(row.host_port).flatten(),
+        "services": if connect && listed(row.machine, row.lab_ip.as_deref()) { services(row.extra_ports.as_deref(), row.host_port) } else { json!([]) },
+        "port_name": if connect && listed(row.machine, row.lab_ip.as_deref()) { port_name(row.extra_ports.as_deref(), row.host_port) } else { None },
         // Where the machine and, for a Responder, its Verifier can be reached.
         "endpoints": if connect { endpoints(row.endpoints.as_deref()) } else { json!([]) },
+        // Every participant uses this one: no stop or restart, starting again gives it more time.
+        "shared": row.is_shared(),
         "started_at": row.started_at,
         "expires_at": row.expires_at,
         "remaining_secs": if state.is_live() { (row.expires_at - now).max(0) } else { 0 },
         "starts_used": starts_used,
         "starts_max": starts_max,
+        // A restart, or a new start after a stop, is refused before this time.
+        "restart_after": row.started_at.saturating_add(setup.policy.restart_cooldown_secs),
     })
 }
 
@@ -122,6 +268,11 @@ pub async fn current(
     let setup = setup(state)?;
     spec_of(challenge, setup)?;
     let max_starts = max_starts(challenge, &play.event);
+    if let Some(row) = store::joined_shared(&state.pool, challenge.id, play.scorer).await? {
+        let row = refresh(state, setup, row).await?;
+        let used = store::starts_used(&state.pool, challenge.id, play.scorer).await?;
+        return Ok(view(setup, &row, used, max_starts, state.now()));
+    }
     match store::latest(&state.pool, challenge.id, play.scorer).await? {
         Some(row) => {
             // Settle the run first, so the start budget below already reflects a failure.
@@ -131,6 +282,8 @@ pub async fn current(
         }
         None => Ok(json!({
             "state": "none",
+            // Whether starting joins the event's shared instance instead of starting one's own.
+            "may_share": dedicated_because(&play.event, challenge).is_none(),
             "starts_used": store::starts_used(&state.pool, challenge.id, play.scorer).await?,
             "starts_max": max_starts,
         })),
@@ -337,14 +490,22 @@ async fn begin(
     let now = state.now();
     open_for_play(state, play, challenge, now).await?;
     let scorer = play.scorer;
+    // A solved challenge has nothing left to find, and the page says so: the server agrees
+    // instead of handing out a container that only takes a start and a slot.
+    if crate::jeopardy_store::is_solved(&state.pool, challenge.id, scorer.id()).await? {
+        return Err(ApiError::Conflict(
+            "you solved this challenge, so a new instance cannot be started for it".into(),
+        ));
+    }
     let max_starts = max_starts(challenge, &play.event);
     let policy = Policy {
         max_starts,
         ..setup.policy
     };
 
-    // Where this run will live: the challenge's own lab host, else the event's, else this machine's runtime.
-    let lab_host_id = challenge.host(play.event.lab_host_id);
+    // Where this run will live: the challenge's own lab host, else the event's (or the
+    // participant's host of the event's pool), else this machine's runtime.
+    let lab_host_id = placement::host_for(state, &play.event, scorer, challenge).await?;
     if let Some(id) = lab_host_id {
         labs::usable(state, id).await?;
     }
@@ -354,30 +515,53 @@ async fn begin(
         ));
     }
     let target = labs::target(state, setup, lab_host_id).await?;
+
+    // Flags this run needs (dynamic flags, or the one a Verifier will release). Only a lab host
+    // can hand them out, and a Responder needs the private network for its Verifier.
+    let flags = run_flags::plan(&state.pool, challenge).await?;
+    let shared = flags.is_empty() && dedicated_because(&play.event, challenge).is_none();
+    let owner = if shared {
+        Owner::Shared {
+            event_id: play.event.id,
+        }
+    } else {
+        Owner::Participant(scorer)
+    };
+    if shared && action == Action::Restart {
+        return Err(ApiError::Conflict(
+            "other players use this instance, so only an organizer can restart it".into(),
+        ));
+    }
+    if shared && let Some(row) = attach(state, play, challenge, lab_host_id, spec.ttl_secs).await? {
+        placement::mark_used(state, play.event.id, scorer).await?;
+        let row = refresh(state, setup, row).await?;
+        let used = store::starts_used(&state.pool, challenge.id, scorer).await?;
+        return Ok(view(setup, &row, used, max_starts, state.now()));
+    }
+    // A new instance on the host: refused early when the host is known to be at its guard.
+    precheck(state, &play.event, play.scorer, lab_host_id).await?;
     // The platform builds the name, and records it before asking anyone to start anything.
     let name = format!(
         "kymo-c{}-{}{}-{}",
         challenge.id,
-        &scorer.kind()[..1],
-        scorer.id(),
+        &owner.kind()[..1],
+        owner.id(),
         kymo_lab::naming::random_suffix()
     );
 
-    // VPN mode: the player's private network exists and the gateway is on it before we start.
+    // VPN mode: the private network exists and the gateway is on it before we start. A shared
+    // instance has one network per host that every player of the event may reach.
     let vpn_lab = if play.event.network_mode == "vpn" {
         if state.vpn_setup().is_none() {
             return Err(ApiError::Unavailable(
                 "this event needs the VPN, which is not enabled on this server".into(),
             ));
         }
-        Some(vpn::lab_for(state, play.event.id, scorer, lab_host_id.unwrap_or(0)).await?)
+        Some(vpn::lab_for(state, play.event.id, owner, lab_host_id.unwrap_or(0)).await?)
     } else {
         None
     };
 
-    // Flags this run needs (dynamic flags, or the one a Verifier will release). Only a lab host
-    // can hand them out, and a Responder needs the private network for its Verifier.
-    let flags = run_flags::plan(&state.pool, challenge).await?;
     if (!flags.is_empty() || challenge.responder) && lab_host_id.is_none() {
         return Err(ApiError::Unavailable(
             "this challenge needs a lab host: an organizer must choose one for the event".into(),
@@ -394,21 +578,35 @@ async fn begin(
         ));
     }
     let (run_id, previous, lab_ip, verifier_ip) = {
-        let _guard = state.write_lock.lock().await;
-        let latest = store::latest(&state.pool, challenge.id, scorer).await?;
-        let record = latest.as_ref().map(InstanceRow::record).transpose()?;
-        let usage = Usage {
-            starts_used: store::starts_used(&state.pool, challenge.id, scorer).await?,
-            live_elsewhere: store::live_elsewhere(
-                &state.pool,
-                play.event.id,
-                challenge.id,
-                scorer,
-                now,
-            )
-            .await?,
+        let mut _guard = state.write_lock.lock().await;
+        let latest = if shared {
+            // Another player started one while this one waited for the lock: join theirs.
+            drop(_guard);
+            if let Some(row) = attach(state, play, challenge, lab_host_id, spec.ttl_secs).await? {
+                placement::mark_used(state, play.event.id, scorer).await?;
+                let row = refresh(state, setup, row).await?;
+                let used = store::starts_used(&state.pool, challenge.id, scorer).await?;
+                return Ok(view(setup, &row, used, max_starts, state.now()));
+            }
+            _guard = state.write_lock.lock().await;
+            None
+        } else {
+            let latest = store::latest(&state.pool, challenge.id, scorer).await?;
+            let record = latest.as_ref().map(InstanceRow::record).transpose()?;
+            let usage = Usage {
+                starts_used: store::starts_used(&state.pool, challenge.id, scorer).await?,
+                live_elsewhere: store::live_elsewhere(
+                    &state.pool,
+                    play.event.id,
+                    challenge.id,
+                    scorer,
+                    now,
+                )
+                .await?,
+            };
+            authorize(&policy, record.as_ref(), usage, action, now).map_err(denied)?;
+            latest
         };
-        authorize(&policy, record.as_ref(), usage, action, now).map_err(denied)?;
         let (lab_ip, verifier_ip) = match &vpn_lab {
             // A Responder takes two addresses: the machine and its Verifier.
             Some(lab) if challenge.responder => {
@@ -423,7 +621,7 @@ async fn begin(
             &NewRun {
                 event_id: play.event.id,
                 challenge_id: challenge.id,
-                scorer,
+                owner,
                 user_id,
                 started_at: now,
                 expires_at: expires_at(now, spec.ttl_secs),
@@ -437,6 +635,9 @@ async fn begin(
         )
         .await?;
         run_flags::keep(&state.pool, run_id, &flags).await?;
+        if shared {
+            store::join(&state.pool, run_id, scorer, now).await?;
+        }
         let previous = latest.filter(|r| r.state == "running" || r.state == "starting");
         (run_id, previous, lab_ip, verifier_ip)
     };
@@ -501,11 +702,19 @@ async fn begin(
         Err(e) => {
             tracing::warn!("starting instance {run_id}: {e}");
             store::mark_failed(&state.pool, run_id, state.now(), "start_failed").await?;
+            if let Some(host) = lab_host_id
+                && e.to_string().contains("the lab host is full")
+            {
+                // The lab host's guard refused it: its numbers are newer than ours.
+                let _ = crate::labs::refresh_one(state, host).await;
+                return Err(full_notice(state, &play.event, play.scorer, host).await);
+            }
             return Err(ApiError::Unavailable(
                 "could not start the instance, try again later".into(),
             ));
         }
     }
+    placement::mark_used(state, play.event.id, scorer).await?;
     let row = store::by_id(&state.pool, run_id).await?;
     let used = store::starts_used(&state.pool, challenge.id, scorer).await?;
     Ok(view(setup, &row, used, max_starts, state.now()))
@@ -522,6 +731,11 @@ pub async fn stop(
     // Stopping spends no start budget, so the policy's own max_starts is never checked here;
     // the resolved value is only needed to report starts_max back to the player below.
     let max_starts = max_starts(challenge, &play.event);
+    if let Some(row) = store::joined_shared(&state.pool, challenge.id, play.scorer).await? {
+        let ended = leave(state, setup, &row, play.scorer).await?;
+        let used = store::starts_used(&state.pool, challenge.id, play.scorer).await?;
+        return Ok(view(setup, &ended, used, max_starts, now));
+    }
     let _guard = state.write_lock.lock().await;
     let latest = store::latest(&state.pool, challenge.id, play.scorer).await?;
     let record = latest.as_ref().map(InstanceRow::record).transpose()?;
@@ -538,6 +752,56 @@ pub async fn stop(
     let ended = store::by_id(&state.pool, row.id).await?;
     let used = store::starts_used(&state.pool, challenge.id, play.scorer).await?;
     Ok(view(setup, &ended, used, max_starts, now))
+}
+
+/// Stops the participant's instance of a challenge they just finished, when the event says so:
+/// a single flag after the flag, a multi flag challenge after its last flag, a Responder after
+/// its held flag (its Verifier goes with it). It is the player's own stop, so a shared instance
+/// only loses this participant. Returns whether something was stopped; failures are logged.
+pub async fn stop_on_solve(state: &AppState, play: &Play, challenge: &ChallengeRow) -> bool {
+    if !play.event.stop_on_solve || !challenge.requires_instance {
+        return false;
+    }
+    match crate::jeopardy_store::is_solved(&state.pool, challenge.id, play.scorer.id()).await {
+        Ok(true) => {}
+        Ok(false) => return false,
+        Err(e) => {
+            tracing::warn!("stop on solve, challenge {}: {e:?}", challenge.id);
+            return false;
+        }
+    }
+    let live = match store::joined_shared(&state.pool, challenge.id, play.scorer).await {
+        Ok(Some(_)) => true,
+        Ok(None) => store::latest(&state.pool, challenge.id, play.scorer)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|r| r.state == "running" || r.state == "starting"),
+        Err(_) => false,
+    };
+    if !live {
+        return false;
+    }
+    match stop(state, play, challenge).await {
+        Ok(_) => {
+            crate::notify::notify(
+                state,
+                crate::notify::Recipients::Scorer(play.scorer),
+                crate::notify::NoticeSpec::new(
+                    "instance_stopped_on_solve",
+                    crate::notify::Severity::Info,
+                )
+                .event(play.event.id)
+                .param("challenge", challenge.title.clone()),
+            )
+            .await;
+            true
+        }
+        Err(e) => {
+            tracing::warn!("stop on solve, challenge {}: {e:?}", challenge.id);
+            false
+        }
+    }
 }
 
 /// Why a live run must end now, if it must: its time is up, the challenge closed, or the
@@ -687,7 +951,10 @@ pub async fn list_for(state: &AppState, play: &Play) -> Result<Value, ApiError> 
     };
     let now = state.now();
     let mut out = Vec::new();
-    for row in store::live_of(&state.pool, play.event.id, play.scorer).await? {
+    // The shared instances this participant has joined, then their own.
+    let shared = store::live_shared_of(&state.pool, play.event.id, play.scorer).await?;
+    let own = store::live_of(&state.pool, play.event.id, play.scorer).await?;
+    for row in shared.into_iter().chain(own) {
         let state_name = if row.expires_at <= now {
             InstanceState::Expired
         } else if row.state == "running" {
@@ -706,11 +973,12 @@ pub async fn list_for(state: &AppState, play: &Play) -> Result<Value, ApiError> 
             "challenge_id": row.challenge_id,
             "title": row.title,
             "state": state_name.as_str(),
+            "shared": row.shared,
             "network": if row.lab_ip.is_some() { "vpn" } else { "published" },
             "host": shown.then_some(host),
             "machine": row.machine,
-            "port": (shown && !row.machine).then_some(row.host_port).flatten(),
-            "services": if shown && !row.machine { services(row.extra_ports.as_deref()) } else { json!([]) },
+            "port": (shown && listed(row.machine, row.lab_ip.as_deref())).then_some(row.host_port).flatten(),
+            "services": if shown && listed(row.machine, row.lab_ip.as_deref()) { services(row.extra_ports.as_deref(), row.host_port) } else { json!([]) },
             "remaining_secs": (row.expires_at - now).max(0),
         }));
     }

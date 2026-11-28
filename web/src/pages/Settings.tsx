@@ -8,7 +8,7 @@ import type { Appearance, Density, FontChoice, LineStyle, Match, Scheme, Slot, T
 import { MatchCard } from '../components/MatchCard'
 import { appearanceKey, useAppearance } from '../components/ThemeLoader'
 import { HomeEditor } from '../components/home/HomeEditor'
-import { Button, ErrorText, Field, Input, PageTitle, Segmented, StatusPill } from '../components/ui'
+import { Button, ErrorText, Field, Input, PageTitle, radioKeys, Segmented, StatusPill } from '../components/ui'
 import { AA, DEFAULT_APPEARANCE, FONT_LABELS, LOGO_TYPES, PAGE_BACKGROUND, PRESETS, contrastRatio, isHex, matchingPreset, readLogo } from '../lib/theme'
 
 const SAMPLE_NAMES = new Map([
@@ -77,13 +77,21 @@ function ColorField({ label, value, onChange, against }: { label: string; value:
 function PresetPicker({ current, onPick }: { current: Appearance; onPick: (values: Appearance) => void }) {
   const active = matchingPreset(current)
   return (
-    <div role="radiogroup" aria-label="Theme presets" className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 sm:grid-cols-[repeat(4,minmax(0,1fr))]">
+    <div
+      role="radiogroup"
+      aria-label="Theme presets"
+      onKeyDown={(e) => radioKeys(e, PRESETS.map((p) => p.id), active ?? PRESETS[0].id, (id) => {
+        const preset = PRESETS.find((p) => p.id === id)
+        if (preset) onPick({ ...current, ...preset.values })
+      })}
+      className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 sm:grid-cols-[repeat(4,minmax(0,1fr))]">
       {PRESETS.map((p) => (
         <button
           key={p.id}
           type="button"
           role="radio"
           aria-checked={active === p.id}
+          tabIndex={(active ?? PRESETS[0].id) === p.id ? 0 : -1}
           onClick={() => onPick({ ...current, ...p.values })}
           className={`flex items-center gap-2.5 rounded-control border px-3 py-2.5 text-left text-sm font-medium transition-[border-color,box-shadow] duration-150 ${active === p.id ? 'border-accent shadow-[0_0_0_1px_var(--color-accent)]' : 'border-field-line hover:border-muted'}`}
         >

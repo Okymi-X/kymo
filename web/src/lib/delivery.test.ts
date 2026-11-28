@@ -59,6 +59,7 @@ describe('texts and flag names', () => {
   it('lists the flag names the manifest does not deliver', () => {
     expect(undeliveredFlags(['user', 'root', 'extra'], machine({ flags: ['user', 'root'] }))).toEqual(['extra'])
     expect(undeliveredFlags(['anything'], machine())).toEqual([])
+    expect(undeliveredFlags(['user', ''], machine({ flags: [] }))).toEqual(['user'])
     expect(undeliveredFlags(['anything'], undefined)).toEqual([])
   })
 })

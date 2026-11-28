@@ -1,0 +1,29 @@
+import { describe, expect, it } from 'vitest'
+import { loadTone, move, parseTags, toggle } from './labPool'
+
+describe('lab pool', () => {
+  it('reads the load as calm, past the threshold, or full', () => {
+    expect(loadTone(10)).toBe('ok')
+    expect(loadTone(80)).toBe('busy')
+    expect(loadTone(60, 50)).toBe('busy')
+    expect(loadTone(95)).toBe('full')
+  })
+
+  it('moves a host within the order and never out of it', () => {
+    expect(move([1, 2, 3], 3, -1)).toEqual([1, 3, 2])
+    expect(move([1, 2, 3], 1, -1)).toEqual([1, 2, 3])
+    expect(move([1, 2, 3], 3, 1)).toEqual([1, 2, 3])
+    expect(move([1, 2], 9, 1)).toEqual([1, 2])
+  })
+
+  it('adds a host last and removes one without reordering the rest', () => {
+    expect(toggle([2, 1], 3, true)).toEqual([2, 1, 3])
+    expect(toggle([2, 1], 1, true)).toEqual([2, 1])
+    expect(toggle([2, 1, 3], 1, false)).toEqual([2, 3])
+  })
+
+  it('reads tags typed with commas or spaces', () => {
+    expect(parseTags(' Docker, vm  windows,docker ')).toEqual(['docker', 'vm', 'windows'])
+    expect(parseTags('')).toEqual([])
+  })
+})

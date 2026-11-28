@@ -60,6 +60,9 @@ pub struct EventPart {
     pub registration_closes: Option<i64>,
     pub starts_at: Option<i64>,
     pub ends_at: Option<i64>,
+    /// Older bundles have none: a closing time then meant "closes at that time".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registration_policy: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -245,6 +248,7 @@ pub async fn export(pool: &SqlitePool, event: &EventRow, now: i64) -> Result<Bun
             network_mode: event.network_mode.clone(),
             registration_opens: event.registration_opens,
             registration_closes: event.registration_closes,
+            registration_policy: Some(event.registration_policy.clone()),
             starts_at: event.starts_at,
             ends_at: event.ends_at,
         },
@@ -311,10 +315,13 @@ fn prepare(bundle: &Bundle) -> Result<(EventFields, Vec<Prepared>), ApiError> {
         allow_invites: bundle.event.allow_invites,
         roster_locked: bundle.event.roster_locked,
         // Bundles from before registration policies: a closing time meant "at that time".
-        registration_policy: if bundle.event.registration_closes.is_some() {
-            kymo_core::RegistrationPolicy::AtTime
-        } else {
-            kymo_core::RegistrationPolicy::AtStart
+        registration_policy: match bundle.event.registration_policy.as_deref() {
+            Some(text) => kymo_core::RegistrationPolicy::parse(text)
+                .ok_or_else(|| bad("the bundle's registration policy is unknown"))?,
+            None if bundle.event.registration_closes.is_some() => {
+                kymo_core::RegistrationPolicy::AtTime
+            }
+            None => kymo_core::RegistrationPolicy::AtStart,
         },
     };
     bundle.settings.validate()?;
@@ -475,6 +482,10 @@ pub async fn import(
         fields.registration_closes = None;
         fields.starts_at = None;
         fields.ends_at = None;
+        // Closing "at a time" needs the time that was just dropped.
+        if fields.registration_policy == kymo_core::RegistrationPolicy::AtTime {
+            fields.registration_policy = kymo_core::RegistrationPolicy::AtStart;
+        }
     }
     fields.validate()?;
     let slug = slugify(&fields.name);
@@ -506,7 +517,12 @@ async fn fill(
     options: ImportOptions,
     now: i64,
 ) -> Result<(), ApiError> {
-    jeopardy_store::save_settings(pool, event_id, &bundle.settings).await?;
+    let mut settings = bundle.settings.clone();
+    if !options.keep_times {
+        // A freeze belongs to the old schedule, like the other times.
+        settings.freeze_at = None;
+    }
+    jeopardy_store::save_settings(pool, event_id, &settings).await?;
     let mut ids = HashMap::new();
     for c in &bundle.categories {
         ids.insert(

@@ -11,6 +11,8 @@ import { HeaderProvider, useHeaderInfo } from './HeaderContext'
 import { ThemeToggle } from './ThemeToggle'
 import { useAppearance } from './ThemeLoader'
 import { PlayerStatus } from './platform/PlayerStatus'
+import { Banners } from './notices/Banners'
+import { Bell } from './notices/Bell'
 import { StatusPill } from './ui'
 
 const shortcut = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd K' : 'Ctrl K'
@@ -133,12 +135,25 @@ function Header({ onSearch }: { onSearch: () => void }) {
   const signedIn = admin || who !== null || referee
   const { pathname } = useLocation()
   const navigate = useNavigate()
+  // A new page moves focus to the content and is announced by its title, as a full load would be.
+  const [announced, setAnnounced] = useState('')
+  const firstPath = useRef(true)
+  useEffect(() => {
+    if (firstPath.current) {
+      firstPath.current = false
+      return
+    }
+    document.getElementById('main')?.focus({ preventScroll: true })
+    const t = window.setTimeout(() => setAnnounced(document.title), 150)
+    return () => window.clearTimeout(t)
+  }, [pathname])
   const look = useAppearance().data
   const siteName = look?.site_name ?? DEFAULT_APPEARANCE.site_name
   const onEvents = pathname.startsWith('/events') || pathname.startsWith('/e/') || pathname.startsWith('/t/')
   const info = useHeaderInfo()
   return (
     <header className={`no-print sticky top-0 z-20 border-b backdrop-blur-xl transition-[box-shadow,border-color,background-color] duration-200 supports-[backdrop-filter]:bg-surface/70 ${scrolled ? 'border-line bg-surface/90 shadow-[var(--shadow-lift)]' : 'border-transparent bg-surface/80'}`}>
+      <p role="status" className="sr-only">{announced}</p>
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-3 sm:gap-3 sm:px-4">
         {signedIn && <MobileNav />}
         <Brand siteName={siteName} logo={look?.logo ?? null} />
@@ -168,7 +183,7 @@ function Header({ onSearch }: { onSearch: () => void }) {
             <button
               type="button"
               onClick={onSearch}
-              aria-label="Open command palette"
+              aria-label="Search Kymo (command palette)"
               className="flex h-9 items-center gap-2 rounded-control border border-line bg-field/60 px-2.5 text-sm text-muted transition-colors hover:border-field-line hover:text-ink lg:w-60"
             >
               <Search size={15} aria-hidden="true" />
@@ -176,6 +191,7 @@ function Header({ onSearch }: { onSearch: () => void }) {
               <kbd className="hidden rounded border border-line px-1.5 py-0.5 font-mono text-[11px] sm:inline">{shortcut}</kbd>
             </button>
           )}
+          {signedIn && <Bell />}
           <ThemeToggle />
           {admin || who ? (
             <AccountMenu />
@@ -228,6 +244,7 @@ export function Shell({ children }: { children?: ReactNode }) {
           Skip to content
         </a>
         <Header onSearch={() => setPaletteOpen(true)} />
+        <Banners />
         {signedIn && <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />}
         {help && <ShortcutsDialog onClose={() => setHelp(false)} />}
         <main id="main" tabIndex={-1} className="mx-auto max-w-6xl px-4 py-10 focus:outline-none"><Suspense fallback={<p role="status" className="py-10 text-center text-muted">Loading...</p>}>{children ?? <Outlet />}</Suspense></main>

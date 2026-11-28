@@ -1593,7 +1593,8 @@ async fn api_tokens_can_expire_and_cannot_mint_tokens() {
         Some(json!({ "label": "child" })),
     )
     .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // Authenticated, but a token may not mint tokens.
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -2092,7 +2093,7 @@ async fn referee_tokens_only_record_results_for_their_tournaments() {
         Some(json!({"label": "child"})),
     )
     .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(status, StatusCode::FORBIDDEN);
 
     let (_, list) = call(&app, "GET", "/api/v1/admin/tokens", t, None).await;
     assert_eq!(list[0]["referee"], true);

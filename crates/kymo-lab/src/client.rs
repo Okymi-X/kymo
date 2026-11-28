@@ -114,6 +114,8 @@ pub struct RemoteRuntime {
     token: String,
     /// The address players are told to connect to: the lab host's public name or IP.
     public_host: String,
+    /// How the platform wants the host guarded, sent with every start.
+    admission: Option<crate::guard::Admission>,
 }
 
 impl RemoteRuntime {
@@ -156,7 +158,15 @@ impl RemoteRuntime {
             base,
             token: token.to_owned(),
             public_host: public_host.trim().to_owned(),
+            admission: None,
         })
+    }
+
+    /// Sends these guard settings with every start, so the lab host enforces them.
+    #[must_use]
+    pub fn with_admission(mut self, admission: crate::guard::Admission) -> Self {
+        self.admission = Some(admission);
+        self
     }
 
     pub fn public_host(&self) -> &str {
@@ -344,6 +354,7 @@ impl InstanceRuntime for RemoteRuntime {
             meta: request.meta.iter().cloned().collect(),
             lab,
             flags: extras.flags.clone(),
+            admission: self.admission,
         };
         let info: InstanceInfo = self
             .send(Method::POST, "/v1/instances", Some(&body))

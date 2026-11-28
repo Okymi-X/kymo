@@ -55,6 +55,10 @@ import type {
   LabBody,
   LabCheck,
   LabHost,
+  EventLabHosts,
+  EventLabHostsBody,
+  HealthHistory,
+  PlayerVpns,
   LabInstance,
   ScoreTimeline,
   SubmissionLine,
@@ -186,7 +190,8 @@ export const platform = {
   saveEventRules: (id: number, rules: EventRules) => request<EventRules>('PUT', `/admin/events/${id}/rules`, rules),
   vpnConnection: () => request<VpnConnection>('GET', '/vpn/connection'),
   myInstance: () => request<MyInstance>('GET', '/me/instance'),
-  vpnProfile: (labHost: number | null = null) => downloadFile(labHost === null ? '/vpn/profile' : `/vpn/profile?lab_host=${labHost}`, 'kymo.ovpn', 'POST'),
+  vpnProfile: (labHost: number | null = null, event?: string) =>
+    downloadFile(`/vpn/profile?${new URLSearchParams({ ...(labHost === null ? {} : { lab_host: String(labHost) }), ...(event === undefined ? {} : { event }) }).toString()}`, 'kymo.ovpn', 'POST'),
   labs: () => request<{ labs: LabHost[] }>('GET', '/admin/labs'),
   labChoices: () => request<{ labs: LabChoice[] }>('GET', '/admin/lab-choices'),
   labCatalog: (id: number) => request<LabCatalog>('GET', `/admin/lab-choices/${id}/artifacts`),
@@ -198,6 +203,20 @@ export const platform = {
   labScreen: (id: number, name: string) => fetchImage(`/admin/labs/${id}/instances/${encodeURIComponent(name)}/screen`),
   reconcileLab: (id: number) => request<{ removed: string[] }>('POST', `/admin/labs/${id}/reconcile`),
   /** The mode is sent with the host because the two must agree: the VPN needs a gateway there. */
+  eventLabHosts: (event: number) => request<EventLabHosts>('GET', `/admin/events/${event}/lab-hosts`),
+  setEventLabHosts: (event: number, body: EventLabHostsBody) => request<EventLabHosts>('PUT', `/admin/events/${event}/lab-hosts`, body),
+  assignParticipant: (event: number, scorer: string, labHost: number) =>
+    request<EventLabHosts>('PUT', `/admin/events/${event}/assignments/${encodeURIComponent(scorer)}`, { lab_host_id: labHost }),
+  setChallengePlacement: (challenge: number, body: { requires_tag: string | null; shareable: boolean; max_users_per_instance: number | null }) =>
+    request<{ challenge_id: number; requires_tag: string | null; shareable: boolean; max_users_per_instance: number | null; pin_notice: string | null; dedicated_because: string | null }>(
+      'PUT',
+      `/admin/challenges/${challenge}/placement`,
+      body,
+    ),
+  labHealthHistory: (lab: number, from?: number, to?: number) =>
+    request<HealthHistory>('GET', `/admin/labs/${lab}/health-history${from === undefined ? '' : `?from=${from}&to=${to ?? Math.floor(Date.now() / 1000)}`}`),
+  playerVpns: (slug: string) => request<PlayerVpns>('GET', `/events/${slug}/lab-hosts`),
+  switchVpn: (slug: string, labHost: number) => request<PlayerVpns>('POST', `/events/${slug}/lab-host`, { lab_host_id: labHost }),
   setEventLab: (event: number, lab: number | null, mode?: 'published' | 'vpn') =>
     request<{ event_id: number; lab_host_id: number | null; network_mode: string }>('PUT', `/admin/events/${event}/lab`, { lab_host_id: lab, ...(mode ? { network_mode: mode } : {}) }),
   /** Where one challenge's instances run, overriding the event's lab host; null follows the event. */

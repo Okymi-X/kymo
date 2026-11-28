@@ -2,9 +2,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CircleAlert, CircleCheck } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { platform } from '../../api/platform'
-import type { LabCheck, LabHost } from '../../api/platformTypes'
+import type { LabCheck, LabGuardSettings, LabHost } from '../../api/platformTypes'
+import { parseTags } from '../../lib/labPool'
+import { Toggle } from './bits'
 import { Modal, ModalBody, ModalCancel, ModalFooter, ModalHeader, modalForm } from '../Modal'
-import { Button, ErrorText, Field, Input } from '../ui'
+import { Button, ErrorText, Field, Input, Select } from '../ui'
 
 /** The host name part of a URL, to suggest as the public address. */
 export function hostOf(url: string): string {
@@ -43,6 +45,18 @@ function Outcome({ check }: { check: LabCheck }) {
   )
 }
 
+const DEFAULT_SETTINGS: LabGuardSettings = {
+  placement_enabled: true,
+  guard_pct: null,
+  headroom_mb: null,
+  capacity_basis: 'actual',
+  alert_critical_pct: 95,
+  settle_secs: null,
+}
+
+/** An optional whole number typed in a field: empty is null. */
+const optional = (text: string): number | null => (text.trim() === '' ? null : Math.trunc(Number(text)))
+
 /** Adds a lab host, or edits one. A saved lab host is tested at once and the answer is shown. */
 export function LabDialog({ lab, onClose }: { lab?: LabHost; onClose: () => void }) {
   const client = useQueryClient()
@@ -51,15 +65,22 @@ export function LabDialog({ lab, onClose }: { lab?: LabHost; onClose: () => void
   const [token, setToken] = useState('')
   const [pin, setPin] = useState(lab?.fingerprint ?? '')
   const [host, setHost] = useState(lab?.public_host ?? '')
+  const [tags, setTags] = useState((lab?.tags ?? []).join(', '))
+  const [settings, setSettings] = useState<LabGuardSettings>(lab?.settings ?? DEFAULT_SETTINGS)
   const [result, setResult] = useState<LabCheck | null>(null)
+  const set = (patch: Partial<LabGuardSettings>) => setSettings({ ...settings, ...patch })
+  const savedSettings = lab?.settings ?? DEFAULT_SETTINGS
+  const settingsChanged = JSON.stringify(settings) !== JSON.stringify(savedSettings)
   const refresh = () => void client.invalidateQueries({ queryKey: ['labs'] })
   const save = useMutation({
     mutationFn: async () => {
       if (lab) {
-        await platform.updateLab(lab.id, { name, api_url: url, token: token || undefined, fingerprint: pin, public_host: host })
+        await platform.updateLab(lab.id, { name, api_url: url, token: token || undefined, fingerprint: pin, public_host: host, tags: parseTags(tags), settings })
         return platform.testLab(lab.id)
       }
-      return (await platform.createLab({ name, api_url: url, token, fingerprint: pin, public_host: host })).check
+      const made = await platform.createLab({ name, api_url: url, token, fingerprint: pin, public_host: host, tags: parseTags(tags) })
+      if (settingsChanged) await platform.updateLab(made.lab.id, { settings })
+      return made.check
     },
     onSuccess: (check) => {
       refresh()
@@ -70,7 +91,7 @@ export function LabDialog({ lab, onClose }: { lab?: LabHost; onClose: () => void
     e.preventDefault()
     save.mutate()
   }
-  const dirty = !result && (name !== (lab?.name ?? '') || url !== (lab?.api_url ?? '') || token !== '' || pin !== (lab?.fingerprint ?? '') || host !== (lab?.public_host ?? ''))
+  const dirty = !result && (name !== (lab?.name ?? '') || url !== (lab?.api_url ?? '') || token !== '' || pin !== (lab?.fingerprint ?? '') || host !== (lab?.public_host ?? '') || tags !== (lab?.tags ?? []).join(', ') || settingsChanged)
   const ready = name.trim() !== '' && url.trim() !== '' && (lab !== undefined || token.trim() !== '') && host.trim() !== ''
 
   if (result) {
@@ -117,6 +138,33 @@ export function LabDialog({ lab, onClose }: { lab?: LabHost; onClose: () => void
           <Field label="Public address" hint="The name or IP players connect to. Its instance ports must be reachable.">
             <Input value={host} onChange={(e) => setHost(e.target.value)} required autoComplete="off" placeholder="203.0.113.7" className="font-mono" />
           </Field>
+          <Field label="Tags" hint="What this host can run, for example gpu or windows. A challenge that needs a tag starts only on a host that has it.">
+            <Input value={tags} onChange={(e) => setTags(e.target.value)} autoComplete="off" spellCheck={false} placeholder="gpu, windows" className="font-mono" />
+          </Field>
+          <details className="flex flex-col gap-3 rounded-control border border-line p-3">
+            <summary className="cursor-pointer text-sm font-medium">Placement and guard</summary>
+            <div className="mt-3 flex flex-col gap-3">
+              <Toggle label="Take new players and teams (off drains the host: running instances stay)" checked={settings.placement_enabled} onChange={(v) => set({ placement_enabled: v })} />
+              <Field label="Guard (percent)" hint="At or above this fullness the host refuses new instances; it accepts again 5 points below. Empty is off.">
+                <Input type="number" min={1} max={100} value={settings.guard_pct ?? ''} onChange={(e) => set({ guard_pct: optional(e.target.value) })} className="max-w-32 font-mono" />
+              </Field>
+              <Field label="Memory kept for the machine (MB)" hint="Empty keeps the larger of 4096 MB and a tenth of the memory.">
+                <Input type="number" min={0} value={settings.headroom_mb ?? ''} onChange={(e) => set({ headroom_mb: optional(e.target.value) })} className="max-w-40 font-mono" />
+              </Field>
+              <Field label="Count memory by" hint="Actual reads what the machine uses. Manifest counts what each instance declares, which is safer when instances grow.">
+                <Select className="w-56" value={settings.capacity_basis} onChange={(e) => set({ capacity_basis: e.target.value as LabGuardSettings['capacity_basis'] })}>
+                  <option value="actual">Actual use</option>
+                  <option value="manifest">Declared memory</option>
+                </Select>
+              </Field>
+              <Field label="Critical alert at (percent)" hint="Organizers are alerted when the host stays at or above this.">
+                <Input type="number" min={1} max={100} value={settings.alert_critical_pct} onChange={(e) => set({ alert_critical_pct: Math.trunc(Number(e.target.value)) })} className="max-w-32 font-mono" />
+              </Field>
+              <Field label="Settle time (seconds)" hint="How long a new instance counts at its declared memory. Empty is 20 s for containers, 120 s for machines.">
+                <Input type="number" min={0} max={3600} value={settings.settle_secs ?? ''} onChange={(e) => set({ settle_secs: optional(e.target.value) })} className="max-w-32 font-mono" />
+              </Field>
+            </div>
+          </details>
           {url.trim().startsWith('http://') && <p className="text-sm text-danger">This connection is not encrypted: the token and instance details cross the network in clear text. Use it only on a private network.</p>}
           <ErrorText error={save.error} />
         </ModalBody>

@@ -13,6 +13,8 @@ import { RequireStaff } from './components/organizer/RequireStaff'
 import { LegacyRedirect } from './components/organizer/LegacyRedirect'
 import { Home } from './pages/Home'
 import { NotFound } from './pages/NotFound'
+import { ToastProvider } from './components/notices/Toasts'
+import { NoticeCenter } from './components/notices/NoticeCenter'
 import './index.css'
 
 // Each page loads when it is visited, so the first screen does not pay for the whole app.
@@ -38,6 +40,7 @@ const Tokens = lazy(() => import('./pages/Tokens').then((m) => ({ default: m.Tok
 const EmbedPage = lazy(() => import('./pages/EmbedPage').then((m) => ({ default: m.EmbedPage })))
 const ReportPage = lazy(() => import('./pages/ReportPage').then((m) => ({ default: m.ReportPage })))
 const StagePage = lazy(() => import('./pages/StagePage').then((m) => ({ default: m.StagePage })))
+const Notifications = lazy(() => import('./pages/Notifications').then((m) => ({ default: m.Notifications })))
 const TournamentPage = lazy(() => import('./pages/TournamentPage').then((m) => ({ default: m.TournamentPage })))
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5_000 } } })
@@ -64,48 +67,52 @@ createRoot(document.getElementById('root')!).render(
       <MotionConfig reducedMotion="user">
         <BrowserRouter>
           <ThemeLoader />
-          <Routes>
-            <Route path="/t/:slug/stage" element={<Suspense fallback={null}><StagePage /></Suspense>} />
-            <Route path="/embed/:slug" element={<Suspense fallback={null}><EmbedPage /></Suspense>} />
-            <Route path="/organizer/login" element={<Suspense fallback={null}><OrganizerLogin /></Suspense>} />
-            <Route element={<RequireStaff />}>
-              <Route path="/organizer" element={<OrganizerShell />}>
-                <Route index element={<OrganizerHome />} />
-                <Route path="events" element={<AdminEvents />} />
-                <Route path="events/:id" element={<AdminEvent />} />
-                <Route path="users" element={<AdminUsers />} />
-                <Route path="permissions" element={<AdminPermissions />} />
-                <Route path="ops" element={<Ops />} />
-                <Route path="labs" element={<Labs />} />
-                <Route path="monitor" element={<Monitor />} />
-                <Route path="appearance" element={<Settings />} />
-                <Route path="tokens" element={<Tokens />} />
+          <ToastProvider>
+            <NoticeCenter />
+            <Routes>
+              <Route path="/t/:slug/stage" element={<Suspense fallback={null}><StagePage /></Suspense>} />
+              <Route path="/embed/:slug" element={<Suspense fallback={null}><EmbedPage /></Suspense>} />
+              <Route path="/organizer/login" element={<Suspense fallback={null}><OrganizerLogin /></Suspense>} />
+              <Route element={<RequireStaff />}>
+                <Route path="/organizer" element={<OrganizerShell />}>
+                  <Route index element={<OrganizerHome />} />
+                  <Route path="events" element={<AdminEvents />} />
+                  <Route path="events/:id" element={<AdminEvent />} />
+                  <Route path="users" element={<AdminUsers />} />
+                  <Route path="permissions" element={<AdminPermissions />} />
+                  <Route path="ops" element={<Ops />} />
+                  <Route path="labs" element={<Labs />} />
+                  <Route path="monitor" element={<Monitor />} />
+                  <Route path="appearance" element={<Settings />} />
+                  <Route path="tokens" element={<Tokens />} />
+                  <Route path="*" element={<NotFound />} />
+                </Route>
+              </Route>
+              {/* The addresses the console had before it had its own area. */}
+              {['/admin', '/admin/*', '/monitor', '/settings', '/tokens', '/login'].map((path) => (
+                <Route key={path} path={path} element={<LegacyRedirect />} />
+              ))}
+              <Route element={<Shell />}>
+                {/* Open to visitors: the front page, sign in, a public scoreboard and a team's score report (its code is its key). */}
+                <Route path="/" element={<Home />} />
+                <Route path="/signin" element={<SignIn />} />
+                <Route path="/s/:slug" element={<PublicScoreboard />} />
+                <Route path="/report/:code" element={<ReportPage />} />
+                {/* Everything else needs a session. */}
+                <Route element={<RequireSession />}>
+                  <Route path="/events" element={<Events />} />
+                  <Route path="/e/:slug" element={<EventPage />} />
+                  <Route path="/team" element={<TeamPage />} />
+                  <Route path="/profile" element={<Profile />} />
+                  <Route path="/notifications" element={<Notifications />} />
+                  <Route path="/ladder" element={<Ladder />} />
+                  <Route path="/t/:slug" element={<TournamentPage />} />
+                  <Route path="/t/:slug/match/:matchId" element={<MatchPage />} />
+                </Route>
                 <Route path="*" element={<NotFound />} />
               </Route>
-            </Route>
-            {/* The addresses the console had before it had its own area. */}
-            {['/admin', '/admin/*', '/monitor', '/settings', '/tokens', '/login'].map((path) => (
-              <Route key={path} path={path} element={<LegacyRedirect />} />
-            ))}
-            <Route element={<Shell />}>
-              {/* Open to visitors: the front page, sign in, a public scoreboard and a team's score report (its code is its key). */}
-              <Route path="/" element={<Home />} />
-              <Route path="/signin" element={<SignIn />} />
-              <Route path="/s/:slug" element={<PublicScoreboard />} />
-              <Route path="/report/:code" element={<ReportPage />} />
-              {/* Everything else needs a session. */}
-              <Route element={<RequireSession />}>
-                <Route path="/events" element={<Events />} />
-                <Route path="/e/:slug" element={<EventPage />} />
-                <Route path="/team" element={<TeamPage />} />
-                <Route path="/profile" element={<Profile />} />
-                <Route path="/ladder" element={<Ladder />} />
-                <Route path="/t/:slug" element={<TournamentPage />} />
-                <Route path="/t/:slug/match/:matchId" element={<MatchPage />} />
-              </Route>
-              <Route path="*" element={<NotFound />} />
-            </Route>
-          </Routes>
+            </Routes>
+          </ToastProvider>
         </BrowserRouter>
       </MotionConfig>
     </QueryClientProvider>

@@ -17,14 +17,22 @@ function uptime(secs: number): string {
   return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`
 }
 
-function Job({ name, info }: { name: string; info: RunInfo | null }) {
+function Job({ name, info, idle = 'not run yet' }: { name: string; info: RunInfo | null; idle?: string }) {
   return (
     <tr>
       <td className={`${TD} font-medium`}>{name}</td>
-      <td className={`${TD} text-muted`}>{info ? timeAgo(info.at) : 'not run yet'}</td>
+      <td className={`${TD} text-muted`}>{info ? timeAgo(info.at) : idle}</td>
       <td className={TD}>{info?.error ? <span className="text-danger">{info.error}</span> : (info?.detail ?? '')}</td>
     </tr>
   )
+}
+
+/** Run times are kept in memory, so after a restart the backups already on disk still count. */
+function BackupJob({ info }: { info: RunInfo | null }) {
+  const q = useQuery({ queryKey: ['backups'], queryFn: platform.backups, enabled: info === null })
+  const files = q.data?.backups.length ?? 0
+  const idle = files > 0 ? `not run since the server started (${files} ${files === 1 ? 'backup' : 'backups'} on disk)` : 'not run yet'
+  return <Job name="Backup" info={info} idle={idle} />
 }
 
 function HealthView({ h }: { h: Health }) {
@@ -83,7 +91,7 @@ function HealthView({ h }: { h: Health }) {
         <DataTable caption="Background jobs" head={['Job', 'Last run', 'Result']}>
           <Job name="Instance reaper" info={h.jobs.reaper} />
           <Job name="Maintenance" info={h.jobs.maintenance} />
-          <Job name="Backup" info={h.jobs.backup} />
+          <BackupJob info={h.jobs.backup} />
         </DataTable>
       </section>
 

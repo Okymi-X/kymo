@@ -394,6 +394,31 @@ pub struct AuditPage {
 }
 
 /// Records one moderation action. `actor` is none for actions the platform takes itself.
+/// Records an organizer action. The change is already made, so a failed write is logged and
+/// does not turn the answer into an error.
+pub async fn record(
+    state: &crate::state::AppState,
+    who: &Caller,
+    action: &str,
+    target_kind: &str,
+    target_id: impl ToString,
+    detail: &str,
+) {
+    if let Err(e) = audit(
+        &state.pool,
+        state.now(),
+        Some(who),
+        action,
+        target_kind,
+        target_id,
+        detail,
+    )
+    .await
+    {
+        tracing::warn!("could not record {action} in the audit log: {e:?}");
+    }
+}
+
 pub async fn audit(
     pool: &SqlitePool,
     now: i64,

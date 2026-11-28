@@ -9,12 +9,15 @@ export function eventLink(e: Pick<EventInfo, 'kind' | 'slug'>): string {
   return e.kind === 'jeopardy' ? `/e/${e.slug}` : `/t/${e.slug}`
 }
 
-type CardEvent = Pick<EventInfo, 'name' | 'kind' | 'effective_state'> & Partial<Pick<EventInfo, 'mode' | 'starts_at' | 'ends_at' | 'ended_at'>>
+type CardEvent = Pick<EventInfo, 'name' | 'kind' | 'effective_state'> & Partial<Pick<EventInfo, 'mode' | 'starts_at' | 'ends_at' | 'ended_at' | 'registration_open' | 'registered'>>
 
 /** Every event looks the same wherever it is listed: name and state, what it is, and one line at the
  *  bottom (when it runs by default, or whatever the list needs). Nothing else. */
 export function EventCard({ event, to, footer }: { event: CardEvent; to: string; footer?: ReactNode }) {
   const Icon = event.kind === 'jeopardy' ? Swords : Trophy
+  // Worth saying only while the event is still ahead or running, and not to someone already in.
+  const closed =
+    event.registration_open === false && event.registered !== true && ['registration_open', 'live', 'paused'].includes(event.effective_state)
   const scheduled = event.starts_at !== undefined || event.ends_at !== undefined || event.ended_at !== undefined
   const bottom =
     footer ??
@@ -32,6 +35,7 @@ export function EventCard({ event, to, footer }: { event: CardEvent; to: string;
         <Icon size={14} aria-hidden="true" />
         {event.kind === 'jeopardy' ? 'Jeopardy' : 'Tournament'}
         {event.mode && ` · ${event.mode === 'team' ? 'Teams' : 'Solo'}`}
+        {closed && <span className="ml-auto rounded-full border border-line px-2 py-0.5 text-xs">Registration closed</span>}
       </p>
       <div className="mt-auto flex items-end justify-between gap-3 pt-1">
         {bottom}

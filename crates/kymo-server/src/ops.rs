@@ -3,6 +3,7 @@
 //! `VACUUM INTO`, which copies a consistent view while the server keeps serving requests.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -17,6 +18,7 @@ use crate::{event_store, instance_store, instances, monitor};
 const HEALTH_WINDOW_SECS: i64 = 900;
 const BACKUP_PREFIX: &str = "kymo-";
 const BACKUP_SUFFIX: &str = ".db";
+const PARTIAL_SUFFIX: &str = ".partial";
 
 /// Where scheduled backups go and how many to keep.
 #[derive(Debug, Clone)]
@@ -77,6 +79,14 @@ impl Ops {
                 detail: String::new(),
                 error: Some(e),
             },
+        });
+    }
+
+    fn record_maintenance_error(&self, at: i64, error: String) {
+        self.jobs().maintenance = Some(RunInfo {
+            at,
+            detail: String::new(),
+            error: Some(error),
         });
     }
 
@@ -159,6 +169,25 @@ pub struct BackupFile {
     pub size: u64,
 }
 
+/// Removes backups left half written by a stop or a crash, with their SQLite journals. Run at
+/// start, before the first backup.
+pub async fn remove_partial_backups(config: &BackupConfig) {
+    let Ok(mut entries) = tokio::fs::read_dir(&config.dir).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') && name.contains(PARTIAL_SUFFIX) {
+            match tokio::fs::remove_file(entry.path()).await {
+                Ok(()) => {
+                    tracing::warn!("removed an unfinished backup: {}", entry.path().display())
+                }
+                Err(e) => tracing::warn!("could not remove {}: {e}", entry.path().display()),
+            }
+        }
+    }
+}
+
 /// Backup files in the configured directory, newest first.
 pub async fn list_backups(config: &BackupConfig) -> Result<Vec<BackupFile>, ApiError> {
     let mut found = Vec::new();
@@ -166,7 +195,7 @@ pub async fn list_backups(config: &BackupConfig) -> Result<Vec<BackupFile>, ApiE
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(found),
         Err(e) => {
-            tracing::error!("listing backups: {e}");
+            tracing::error!("listing backups in {}: {e}", config.dir.display());
             return Err(ApiError::Internal);
         }
     };
@@ -208,8 +237,9 @@ async fn write_backup_inner(
     config: &BackupConfig,
     now: i64,
 ) -> Result<BackupFile, ApiError> {
+    let dir = config.dir.display();
     let io = |e: std::io::Error| {
-        tracing::error!("backup: {e}");
+        tracing::error!("backup in {dir}: {e}");
         ApiError::Internal
     };
     create_private_dir(&config.dir).map_err(io)?;
@@ -220,8 +250,20 @@ async fn write_backup_inner(
             "a backup was already written this second".into(),
         ));
     }
-    snapshot_to(&state.pool, &path).await?;
-    restrict_file(&path).map_err(io)?;
+    // Written under a name the listing ignores and renamed once complete, so a backup cut off
+    // by a stop or a full disk never passes for the newest good one.
+    let partial = config.dir.join(format!(".{name}{PARTIAL_SUFFIX}"));
+    let _ = tokio::fs::remove_file(&partial).await;
+    let written = async {
+        snapshot_to(&state.pool, &partial).await?;
+        restrict_file(&partial).map_err(io)?;
+        tokio::fs::rename(&partial, &path).await.map_err(io)
+    }
+    .await;
+    if let Err(e) = written {
+        let _ = tokio::fs::remove_file(&partial).await;
+        return Err(e);
+    }
     let size = tokio::fs::metadata(&path).await.map_err(io)?.len();
     for old in list_backups(config).await?.into_iter().skip(config.keep) {
         let _ = tokio::fs::remove_file(config.dir.join(old.name)).await;
@@ -261,6 +303,7 @@ pub struct CleanupReport {
     pub instances_ended: usize,
     pub log_rows: u64,
     pub expired_sessions: u64,
+    pub notices: u64,
 }
 
 pub async fn cleanup(state: &AppState) -> Result<CleanupReport, ApiError> {
@@ -272,10 +315,15 @@ pub async fn cleanup(state: &AppState) -> Result<CleanupReport, ApiError> {
             .execute(&state.pool)
             .await?
             .rows_affected();
+    let notices = crate::notify::prune(state).await.unwrap_or_else(|e| {
+        tracing::warn!("could not prune notices: {e}");
+        0
+    });
     Ok(CleanupReport {
         instances_ended,
         log_rows,
         expired_sessions,
+        notices,
     })
 }
 
@@ -283,7 +331,15 @@ pub async fn cleanup(state: &AppState) -> Result<CleanupReport, ApiError> {
 pub async fn maintain(state: &AppState) -> Result<(), ApiError> {
     // Heals drift: a restarted gateway, a lab network lost with the container platform.
     crate::vpn::sync_quiet(state).await;
-    let report = cleanup(state).await?;
+    let report = match cleanup(state).await {
+        Ok(report) => report,
+        Err(e) => {
+            state
+                .ops()
+                .record_maintenance_error(state.now(), format!("{e:?}"));
+            return Err(e);
+        }
+    };
     state.ops().record_maintenance(state.now(), &report);
     if let Some(config) = state.backup_config() {
         let newest = list_backups(config).await?.into_iter().next();
@@ -319,12 +375,53 @@ pub async fn database_ok(pool: &SqlitePool) -> bool {
         .is_ok()
 }
 
+/// How long a failed write keeps the health check down: a full disk or a read only file fails
+/// some writes and not reads, so a read alone would stay green.
+const WRITE_FAILURE_SECS: i64 = 120;
+static LAST_WRITE_FAILURE: AtomicI64 = AtomicI64::new(0);
+
+fn wall_clock() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// A database error that means writes cannot succeed: read only, disk full, I/O, cannot open.
+pub fn is_write_failure(err: &sqlx::Error) -> bool {
+    match err {
+        sqlx::Error::Io(_) => true,
+        sqlx::Error::Database(db) => db
+            .code()
+            .and_then(|c| c.parse::<i32>().ok())
+            .is_some_and(|code| matches!(code & 0xff, 8 | 10 | 13 | 14)),
+        _ => false,
+    }
+}
+
+pub fn note_write_failure() {
+    LAST_WRITE_FAILURE.store(wall_clock(), Ordering::Relaxed);
+}
+
+/// Whether the database takes writes: a statement that starts a write transaction and changes
+/// nothing, and no write failed in the last two minutes.
+pub async fn database_writable(pool: &SqlitePool) -> bool {
+    let probe = sqlx::query("UPDATE _sqlx_migrations SET version = version WHERE 0")
+        .execute(pool)
+        .await;
+    if let Err(e) = &probe {
+        tracing::error!("health: the database refuses writes: {e}");
+        return false;
+    }
+    wall_clock() - LAST_WRITE_FAILURE.load(Ordering::Relaxed) > WRITE_FAILURE_SECS
+}
+
 pub async fn report(state: &AppState) -> Result<Value, ApiError> {
     state.monitor().flush().await;
     let now = state.now();
     let pool = &state.pool;
     let started = Instant::now();
     let db_ok = database_ok(pool).await;
+    let writable = db_ok && database_writable(pool).await;
     let ping_ms = started.elapsed().as_millis() as u64;
     let pages: i64 = sqlx::query_scalar("PRAGMA page_count")
         .fetch_one(pool)
@@ -491,6 +588,7 @@ pub async fn report(state: &AppState) -> Result<Value, ApiError> {
     let jobs = state.ops().jobs();
     let reaper_failed = jobs.reaper.as_ref().is_some_and(|j| j.error.is_some());
     let backup_failed = jobs.backup.as_ref().is_some_and(|j| j.error.is_some());
+    let maintenance_failed = jobs.maintenance.as_ref().is_some_and(|j| j.error.is_some());
     let jobs_json = json!({
         "reaper": jobs.reaper,
         "backup": jobs.backup,
@@ -499,6 +597,8 @@ pub async fn report(state: &AppState) -> Result<Value, ApiError> {
     drop(jobs);
 
     let degraded = !db_ok
+        || !writable
+        || maintenance_failed
         || runtime_ok == Some(false)
         || reaper_failed
         || backup_failed
@@ -509,7 +609,7 @@ pub async fn report(state: &AppState) -> Result<Value, ApiError> {
         "time": now,
         "version": env!("CARGO_PKG_VERSION"),
         "uptime_secs": uptime_secs(state),
-        "database": { "ok": db_ok, "ping_ms": ping_ms, "size_bytes": pages * page_size },
+        "database": { "ok": db_ok, "writable": writable, "ping_ms": ping_ms, "size_bytes": pages * page_size },
         "traffic": {
             "window_secs": HEALTH_WINDOW_SECS,
             "requests": requests,

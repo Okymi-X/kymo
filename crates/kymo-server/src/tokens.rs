@@ -139,6 +139,21 @@ type AccessRow = (
 );
 
 /// Looks up a live token. A token of a banned account is treated as invalid.
+/// Whether this live session belongs to a banned account. `access` refuses such a session; this
+/// tells the gate to say why instead of answering "authentication required".
+pub async fn of_banned_account(pool: &SqlitePool, secret: &str) -> bool {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT u.banned FROM token t JOIN user u ON u.id = t.user_id WHERE t.hash = ? AND (t.expires_at IS NULL OR t.expires_at > ?)",
+    )
+    .bind(hash(secret))
+    .bind(now())
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(false)
+}
+
 pub async fn access(pool: &SqlitePool, secret: &str) -> Result<Option<Access>, ApiError> {
     let row: Option<AccessRow> = sqlx::query_as(
         "SELECT t.kind, t.referee, t.scope, t.user_id, u.role, u.banned FROM token t LEFT JOIN user u ON u.id = t.user_id WHERE t.hash = ? AND (t.expires_at IS NULL OR t.expires_at > ?)",

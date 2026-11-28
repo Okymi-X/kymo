@@ -15,6 +15,15 @@ const LINKS: [string, string][] = [
 ]
 
 /** Where the organizer shapes the front page: the default page's texts, or their own HTML and CSS. */
+/** Elements plus attributes: the server's cleaning only ever lowers it, while reformatting
+ *  (quotes, closing tags) leaves it alone. */
+function markupWeight(html: string): number {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  let n = 0
+  for (const el of doc.body.querySelectorAll('*')) n += 1 + el.attributes.length
+  return n
+}
+
 export function HomeEditor() {
   const client = useQueryClient()
   const q = useQuery({ queryKey: ['home'], queryFn: platform.home })
@@ -32,7 +41,15 @@ export function HomeEditor() {
     setDraft(home)
     setDirty(false)
   }
-  const save = useMutation({ mutationFn: () => platform.saveHome(draft), onSuccess: stored })
+  // The server keeps only safe markup: say so when the saved HTML is not what was typed.
+  const [stripped, setStripped] = useState(false)
+  const save = useMutation({
+    mutationFn: () => platform.saveHome(draft),
+    onSuccess: (home) => {
+      setStripped(draft.mode === 'custom' && markupWeight(home.custom_html) < markupWeight(draft.custom_html))
+      stored(home)
+    },
+  })
   const reset = useMutation({ mutationFn: platform.resetHome, onSuccess: stored })
   const custom = draft.mode === 'custom'
   return (
@@ -106,7 +123,10 @@ export function HomeEditor() {
             ))}
             . The sign in and sign up forms themselves stay ours.
           </p>
-          <Field label="HTML">
+          <Field
+            label="HTML"
+            hint={stripped ? 'Saved, but some of it was removed: scripts, event handlers, inline styles and tags that are not allowed. What is shown now is what visitors get.' : undefined}
+          >
             <Textarea value={draft.custom_html} onChange={(e) => set('custom_html', e.target.value)} rows={14} maxLength={100000} spellCheck={false} className="font-mono text-sm" />
           </Field>
           <Field label="CSS">

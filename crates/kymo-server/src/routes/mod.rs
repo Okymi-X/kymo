@@ -8,6 +8,7 @@ mod instances;
 mod integrity;
 mod labs;
 mod monitor;
+mod notices;
 mod ops;
 mod organizer;
 mod permissions;
@@ -43,6 +44,14 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/player-login", post(players::player_login))
         .route("/admin/auth/login", post(organizer::login))
         .route("/me", get(players::me).put(players::update_me))
+        .route("/me/notices", get(notices::list))
+        .route("/me/notices/unread-count", get(notices::unread_count))
+        .route("/me/notices/stream", get(notices::stream))
+        .route("/me/notices/read-all", post(notices::read_all))
+        .route("/me/notices/{id}/read", post(notices::read))
+        .route("/me/notices/{id}", delete(notices::dismiss))
+        .route("/me/banners", get(notices::banners))
+        .route("/admin/events/{id}/notices", post(notices::announce))
         .route("/events", get(events::list))
         .route("/events/{slug}", get(events::show))
         .route(
@@ -209,6 +218,21 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/admin/events/{id}/lab", put(labs::set_event_lab))
         .route("/admin/challenges/{id}/lab", put(labs::set_challenge_lab))
+        .route(
+            "/admin/events/{id}/lab-hosts",
+            get(labs::event_lab_hosts).put(labs::set_event_lab_hosts),
+        )
+        .route(
+            "/admin/events/{id}/assignments/{scorer}",
+            put(labs::set_assignment),
+        )
+        .route(
+            "/admin/challenges/{id}/placement",
+            put(labs::set_challenge_placement),
+        )
+        .route("/admin/labs/{id}/health-history", get(labs::health_history))
+        .route("/events/{slug}/lab-hosts", get(instances::lab_view))
+        .route("/events/{slug}/lab-host", post(instances::lab_switch))
         .route("/admin/vpn", get(vpn::admin_status))
         .route("/admin/vpn/sync", post(vpn::admin_sync))
         .route("/admin/vpn/clients/{user_id}", delete(vpn::admin_revoke))
@@ -424,6 +448,9 @@ pub fn router(state: AppState) -> Router {
             put(admin::set_forfeit),
         );
     Router::new()
+        // Liveness for load balancers and the image healthcheck, outside the sign in gate and the
+        // address bans so a probe is never locked out. The same answer as /api/v1/health.
+        .route("/health", get(ops::live))
         .nest(
             "/api/v1",
             api.fallback(not_found)
@@ -461,15 +488,44 @@ async fn json_errors(response: Response<Body>) -> Response<Body> {
     if !is_error || is_json {
         return response;
     }
+    if status == StatusCode::PAYLOAD_TOO_LARGE {
+        tracing::warn!("refused a request body over the size limit");
+    }
     let message = match status {
-        StatusCode::METHOD_NOT_ALLOWED => "method not allowed",
-        StatusCode::PAYLOAD_TOO_LARGE => "request body is too large",
-        StatusCode::UNSUPPORTED_MEDIA_TYPE => "send the body as application/json",
-        StatusCode::NOT_FOUND => "not found",
-        s if s.is_server_error() => "internal error",
-        _ => "invalid request",
+        StatusCode::METHOD_NOT_ALLOWED => "method not allowed".to_string(),
+        StatusCode::PAYLOAD_TOO_LARGE => "request body is too large".to_string(),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => "send the body as application/json".to_string(),
+        StatusCode::NOT_FOUND => "not found".to_string(),
+        s if s.is_server_error() => "internal error".to_string(),
+        // A JSON body of the wrong shape: axum's text names the field and the expected type.
+        StatusCode::UNPROCESSABLE_ENTITY => {
+            let text = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                .unwrap_or_default();
+            json_problem(&text)
+        }
+        _ => "invalid request".to_string(),
     };
     (status, axum::Json(serde_json::json!({ "error": message }))).into_response()
+}
+
+/// "invalid request: flag: invalid type: integer `5`, expected a string" from axum's rejection
+/// text, without its preamble and its line and column.
+fn json_problem(text: &str) -> String {
+    let detail = text
+        .split_once("target type: ")
+        .map_or(text, |(_, rest)| rest)
+        .trim();
+    let detail = match detail.rfind(" at line ") {
+        Some(i) => &detail[..i],
+        None => detail,
+    };
+    if detail.is_empty() || detail.len() > 300 {
+        "invalid request".to_string()
+    } else {
+        format!("invalid request: {detail}")
+    }
 }
 
 const CSP_BASE: &str =

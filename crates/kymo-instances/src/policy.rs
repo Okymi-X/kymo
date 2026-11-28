@@ -98,7 +98,7 @@ pub enum Denied {
     NotRunning,
     #[error("the instance has expired")]
     Expired,
-    #[error("wait {retry_after_secs} seconds before restarting")]
+    #[error("wait {retry_after_secs} seconds before restarting or starting again")]
     Cooldown { retry_after_secs: i64 },
     #[error("the limit of {max} starts for this challenge is used")]
     StartLimit { max: u32 },
@@ -127,6 +127,17 @@ pub fn authorize(
         Action::Start => {
             if state.is_some_and(InstanceState::is_live) {
                 return Err(Denied::AlreadyRunning);
+            }
+            // Stop then Start is a restart by another name, so the same cooldown applies.
+            if let Some(record) = current {
+                let ready = record
+                    .started_at
+                    .saturating_add(policy.restart_cooldown_secs);
+                if now < ready {
+                    return Err(Denied::Cooldown {
+                        retry_after_secs: ready - now,
+                    });
+                }
             }
             check_budget(policy, usage, true)
         }
@@ -249,6 +260,28 @@ mod tests {
         assert_eq!(
             authorize(&p, Some(&r), u, Action::Stop, 2000),
             Err(Denied::Expired)
+        );
+    }
+
+    #[test]
+    fn stop_then_start_waits_for_the_same_cooldown_as_a_restart() {
+        let p = Policy::default();
+        let stopped = InstanceRecord {
+            state: InstanceState::Stopped,
+            ..running_at(100)
+        };
+        let u = Usage::default();
+        assert_eq!(
+            authorize(&p, Some(&stopped), u, Action::Start, 110),
+            Err(Denied::Cooldown {
+                retry_after_secs: 20
+            })
+        );
+        assert_eq!(authorize(&p, Some(&stopped), u, Action::Start, 130), Ok(()));
+        assert_eq!(
+            authorize(&p, None, u, Action::Start, 0),
+            Ok(()),
+            "a first start never waits"
         );
     }
 

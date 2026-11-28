@@ -12,7 +12,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures_core::Stream;
 use kymo_core::{EventState, can_submit, can_view_challenges};
-use kymo_jeopardy::{Verdict, current_value, score_for_solve};
+use kymo_jeopardy::{Verdict, current_value};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_stream::StreamExt;
@@ -131,7 +131,26 @@ pub async fn list(
     let now = state.now();
     let event_id = play.event.id;
     let board = Board::load(&state.pool, &play.event).await?;
-    let counts = board.counts();
+    // While the board is frozen, solve counts and decayed points stay at the freeze too: a tile
+    // that kept counting would tell everyone that someone scored. The player's own solves
+    // still show, from the live board.
+    let settings = jeopardy_store::settings(&state.pool, event_id).await?;
+    let caller = crate::auth::Caller {
+        user_id: Some(player.id),
+        role: player.role,
+    };
+    let public =
+        match crate::routes::scoreboard::freeze_for(&state, &play.event, &settings, Some(caller))
+            .await?
+        {
+            Some(cutoff) => {
+                let mut frozen = board.clone();
+                frozen.freeze_at(cutoff);
+                frozen
+            }
+            None => board.clone(),
+        };
+    let counts = public.counts();
     let hints = store::hints_of_event(&state.pool, event_id).await?;
     let files = store::attachments_of_event(&state.pool, event_id).await?;
     let unlocked = jeopardy_store::unlocked_hints(&state.pool, play.scorer).await?;
@@ -148,6 +167,10 @@ pub async fn list(
     }
     let codes = crate::code::configs_of_event(&state.pool, event_id).await?;
     let mut challenges = Vec::new();
+    // In a pooled event, the participant's own host (given now if they have none), worked out
+    // once for every challenge that needs no particular tag. A pool that cannot place them yet
+    // (no hosts, all full) shows no host; starting says why.
+    let mut home: Option<Option<i64>> = None;
     for row in store::challenges(&state.pool, event_id).await? {
         if row.state == "draft" || released(&row, now).is_err() {
             continue;
@@ -179,7 +202,7 @@ pub async fn list(
                 .map(|i| jeopardy_store::ITEM_BASE + i.id as u64)
                 .collect();
             let mut per: HashMap<u64, usize> = HashMap::new();
-            for s in board.solves.iter().filter(|s| ids.contains(&s.challenge)) {
+            for s in public.solves.iter().filter(|s| ids.contains(&s.challenge)) {
                 *per.entry(s.participant).or_default() += 1;
             }
             u32::try_from(
@@ -198,7 +221,27 @@ pub async fn list(
             }
             None => None,
         };
-        let host = row.host(play.event.lab_host_id);
+        let host = if !row.requires_instance || !play.event.pooled() {
+            row.host(play.event.lab_host_id)
+        } else if row.lab_host_id.is_none() {
+            // Every challenge without its own pin runs on the participant's one host.
+            match home {
+                Some(h) => h,
+                None => {
+                    let h = crate::placement::host_of(&state, &play.event, play.scorer)
+                        .await
+                        .ok()
+                        .flatten();
+                    home = Some(h);
+                    h
+                }
+            }
+        } else {
+            crate::placement::host_for(&state, &play.event, play.scorer, &row)
+                .await
+                .ok()
+                .flatten()
+        };
         let solved = if dfir {
             all_answered
         } else {
@@ -376,8 +419,8 @@ pub async fn download(
         let text = String::from_utf8_lossy(&data).into_owned();
         data = kymo_jeopardy::template::render(&text, &values).into_bytes();
     }
-    let disposition = HeaderValue::from_str(&format!("attachment; filename=\"{}\"", meta.name))
-        .map_err(|_| ApiError::Internal)?;
+    let disposition =
+        HeaderValue::from_str(&content_disposition(&meta.name)).map_err(|_| ApiError::Internal)?;
     let mime = HeaderValue::from_str(&meta.mime).map_err(|_| ApiError::Internal)?;
     let mut response = data.into_response();
     let headers = response.headers_mut();
@@ -413,6 +456,9 @@ pub async fn submit(
         flag: &body.flag,
     };
     let outcome = submit::run(&state, &play, &challenge, &attempt).await?;
+    // After the submission is recorded and its lock released: a failed stop never fails it.
+    let stopped = outcome.verdict == Verdict::Correct
+        && crate::instances::stop_on_solve(&state, &play, &challenge).await;
     let mut answer = json!({
         "verdict": submit::verdict_str(outcome.verdict),
         "correct": outcome.verdict == Verdict::Correct,
@@ -425,6 +471,9 @@ pub async fn submit(
     }
     if let Some(notice) = outcome.sharing {
         answer["sharing"] = json!(notice);
+    }
+    if stopped {
+        answer["instance_stopped"] = json!(true);
     }
     Ok((StatusCode::OK, Json(answer)))
 }
@@ -474,7 +523,26 @@ pub async fn stream(
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
-/// Points of one solve at the current challenge value.
-pub fn solve_points(scoring: &kymo_jeopardy::Scoring, solved_by: u32, hints_cost: i64) -> i64 {
-    score_for_solve(current_value(scoring, solved_by), &[hints_cost])
+/// `attachment` with an ASCII fallback name and the real name in UTF-8 (RFC 6266 and 5987), so a
+/// browser saves "مرحبا.svg" under its own name.
+pub fn content_disposition(name: &str) -> String {
+    let fallback: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut encoded = String::new();
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_') {
+            encoded.push(b as char);
+        } else {
+            encoded.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
 }

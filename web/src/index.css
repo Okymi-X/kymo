@@ -7,13 +7,13 @@
   --color-surface: #ffffff;
   --color-line: #e5e5e7;
   --color-field: #ffffff;
-  --color-field-line: #c7c7cc;
+  --color-field-line: #8e8e93;
   --color-ink: #1d1d1f;
   --color-muted: #6e6e73;
   --color-accent: #0a6fe0;
-  --color-win: #1f8f3f;
+  --color-win: #17753a;
   --color-danger: #d70015;
-  --color-warning: #a86400;
+  --color-warning: #8a5200;
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
   --shadow-lift: 0 0 0 1px rgb(0 0 0 / 0.04), 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px rgb(0 0 0 / 0.08);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -196,6 +196,18 @@ dialog[open]::backdrop {
   from {
     opacity: 0;
     transform: scale(0.96);
+  }
+}
+
+/* Toasts slide in a little and fade; reduced motion collapses it with every other animation. */
+.toast-in {
+  animation: toast-in 180ms var(--ease-out) both;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
   }
 }
 

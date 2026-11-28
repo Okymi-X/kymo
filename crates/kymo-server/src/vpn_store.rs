@@ -7,7 +7,7 @@ use serde::Serialize;
 use sqlx::{FromRow, SqlitePool};
 
 use crate::error::ApiError;
-use crate::jeopardy_store::Scorer;
+use crate::instance_store::Owner;
 
 pub const SETTING_CA: &str = "vpn_ca";
 pub const SETTING_SERVER: &str = "vpn_server";
@@ -204,14 +204,16 @@ pub struct LabRow {
 pub async fn lab_of(
     pool: &SqlitePool,
     event_id: i64,
-    scorer: Scorer,
+    owner: Owner,
+    hid: i64,
 ) -> Result<Option<LabRow>, ApiError> {
     Ok(sqlx::query_as(
-        "SELECT * FROM vpn_lab WHERE event_id = ? AND scorer_kind = ? AND scorer_id = ?",
+        "SELECT * FROM vpn_lab WHERE event_id = ? AND scorer_kind = ? AND scorer_id = ? AND lab_host_id = ?",
     )
     .bind(event_id)
-    .bind(scorer.kind())
-    .bind(scorer.id())
+    .bind(owner.kind())
+    .bind(owner.id())
+    .bind(hid)
     .fetch_optional(pool)
     .await?)
 }
@@ -255,7 +257,7 @@ pub async fn insert_lab(
     pool: &SqlitePool,
     idx: u32,
     event_id: i64,
-    scorer: Scorer,
+    owner: Owner,
     network: &str,
     hid: i64,
     now: i64,
@@ -263,15 +265,15 @@ pub async fn insert_lab(
     sqlx::query("INSERT INTO vpn_lab (idx, event_id, scorer_kind, scorer_id, network, lab_host_id, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(i64::from(idx))
         .bind(event_id)
-        .bind(scorer.kind())
-        .bind(scorer.id())
+        .bind(owner.kind())
+        .bind(owner.id())
         .bind(network)
         .bind(hid)
         .bind(now)
         .bind(now)
         .execute(pool)
         .await?;
-    lab_of(pool, event_id, scorer)
+    lab_of(pool, event_id, owner, hid)
         .await?
         .ok_or(ApiError::Internal)
 }
@@ -279,16 +281,6 @@ pub async fn insert_lab(
 pub async fn touch_lab(pool: &SqlitePool, id: i64, now: i64) -> Result<(), ApiError> {
     sqlx::query("UPDATE vpn_lab SET last_used_at = ? WHERE id = ?")
         .bind(now)
-        .bind(id)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
-/// Puts a lab on another lab host. Its network name and address range stay the same.
-pub async fn move_lab(pool: &SqlitePool, id: i64, hid: i64) -> Result<(), ApiError> {
-    sqlx::query("UPDATE vpn_lab SET lab_host_id = ? WHERE id = ?")
-        .bind(hid)
         .bind(id)
         .execute(pool)
         .await?;
@@ -309,7 +301,7 @@ pub async fn lab_ips_in_use(pool: &SqlitePool, lab_id: i64) -> Result<BTreeSet<S
     // A run holds its own address and, for a Responder, its Verifier's.
     for column in ["lab_ip", "verifier_ip"] {
         let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT i.{column} FROM instance i JOIN vpn_lab l ON l.event_id = i.event_id AND l.scorer_kind = i.scorer_kind AND l.scorer_id = i.scorer_id WHERE l.id = ? AND i.{column} IS NOT NULL AND i.state IN ('starting', 'running')"
+            "SELECT i.{column} FROM instance i JOIN vpn_lab l ON l.event_id = i.event_id AND l.scorer_kind = i.scorer_kind AND l.scorer_id = i.scorer_id AND l.lab_host_id = COALESCE(i.lab_host_id, 0) WHERE l.id = ? AND i.{column} IS NOT NULL AND i.state IN ('starting', 'running')"
         )))
         .bind(lab_id)
         .fetch_all(pool)
@@ -321,27 +313,83 @@ pub async fn lab_ips_in_use(pool: &SqlitePool, lab_id: i64) -> Result<BTreeSet<S
 
 pub async fn live_instances_in_lab(pool: &SqlitePool, lab: &LabRow) -> Result<i64, ApiError> {
     Ok(sqlx::query_scalar(
-        "SELECT COUNT(*) FROM instance WHERE event_id = ? AND scorer_kind = ? AND scorer_id = ? AND state IN ('starting', 'running')",
+        "SELECT COUNT(*) FROM instance WHERE event_id = ? AND scorer_kind = ? AND scorer_id = ? AND COALESCE(lab_host_id, 0) = ? AND state IN ('starting', 'running')",
     )
     .bind(lab.event_id)
     .bind(&lab.scorer_kind)
     .bind(lab.scorer_id)
+    .bind(lab.lab_host_id)
     .fetch_one(pool)
     .await?)
 }
 
-/// Player accounts that may use a participant's lab: the player, or every member of the team.
-pub async fn lab_members(pool: &SqlitePool, kind: &str, id: i64) -> Result<Vec<i64>, ApiError> {
-    if kind == "team" {
-        Ok(
+/// Player accounts that may use a lab: the player, every member of the team, or for the lab of
+/// the event's shared instances, every player taking part in the event.
+pub async fn lab_members(pool: &SqlitePool, lab: &LabRow) -> Result<Vec<i64>, ApiError> {
+    match lab.scorer_kind.as_str() {
+        "team" => Ok(
             sqlx::query_scalar("SELECT user_id FROM player_team_member WHERE team_id = ?")
-                .bind(id)
+                .bind(lab.scorer_id)
                 .fetch_all(pool)
                 .await?,
+        ),
+        Owner::SHARED => Ok(sqlx::query_scalar(
+            "SELECT user_id FROM event_participant WHERE event_id = ? AND user_id IS NOT NULL \
+             UNION SELECT m.user_id FROM event_participant p JOIN player_team_member m ON m.team_id = p.team_id WHERE p.event_id = ?",
         )
-    } else {
-        Ok(vec![id])
+        .bind(lab.event_id)
+        .bind(lab.event_id)
+        .fetch_all(pool)
+        .await?),
+        _ => Ok(vec![lab.scorer_id]),
     }
+}
+
+/// The users behind a scorer: the player, or every member of the team.
+pub async fn members_of(
+    pool: &SqlitePool,
+    scorer: crate::jeopardy_store::Scorer,
+) -> Result<Vec<i64>, ApiError> {
+    match scorer {
+        crate::jeopardy_store::Scorer::Team(team) => Ok(sqlx::query_scalar(
+            "SELECT user_id FROM player_team_member WHERE team_id = ?",
+        )
+        .bind(team)
+        .fetch_all(pool)
+        .await?),
+        other => Ok(vec![other.id()]),
+    }
+}
+
+/// Revokes one user's client on one host. Returns whether there was one.
+pub async fn remove_client_on(
+    pool: &SqlitePool,
+    user_id: i64,
+    host: i64,
+    now: i64,
+) -> Result<bool, ApiError> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let serial: Option<String> =
+        sqlx::query_scalar("SELECT serial FROM vpn_client WHERE user_id = ? AND lab_host_id = ?")
+            .bind(user_id)
+            .bind(host)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if let Some(serial) = &serial {
+        sqlx::query("INSERT OR IGNORE INTO vpn_revoked (serial, at, lab_host_id) VALUES (?, ?, ?)")
+            .bind(serial)
+            .bind(now)
+            .bind(host)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM vpn_client WHERE user_id = ? AND lab_host_id = ?")
+            .bind(user_id)
+            .bind(host)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(serial.is_some())
 }
 
 pub async fn is_banned(pool: &SqlitePool, user_id: i64) -> Result<bool, ApiError> {
@@ -355,7 +403,7 @@ pub async fn is_banned(pool: &SqlitePool, user_id: i64) -> Result<bool, ApiError
 /// The address given to the most recent instance of a lab, whatever became of it.
 pub async fn last_lab_ip(pool: &SqlitePool, lab_id: i64) -> Result<Option<String>, ApiError> {
     Ok(sqlx::query_scalar(
-        "SELECT i.lab_ip FROM instance i JOIN vpn_lab l ON l.event_id = i.event_id AND l.scorer_kind = i.scorer_kind AND l.scorer_id = i.scorer_id WHERE l.id = ? AND i.lab_ip IS NOT NULL ORDER BY i.id DESC LIMIT 1",
+        "SELECT i.lab_ip FROM instance i JOIN vpn_lab l ON l.event_id = i.event_id AND l.scorer_kind = i.scorer_kind AND l.scorer_id = i.scorer_id AND l.lab_host_id = COALESCE(i.lab_host_id, 0) WHERE l.id = ? AND i.lab_ip IS NOT NULL ORDER BY i.id DESC LIMIT 1",
     )
     .bind(lab_id)
     .fetch_optional(pool)

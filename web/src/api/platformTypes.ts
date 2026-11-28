@@ -111,6 +111,18 @@ export interface EventInfo {
   /** Starts plus restarts a participant gets on a challenge here, until its own override applies. */
   max_starts: number
   created_at: number
+  /** How participants are spread over the event's lab hosts: one host, the least full, or fill each in turn. */
+  placement: Placement
+  /** For `fill_first`: how full a host gets before the next one takes players. */
+  fill_threshold_pct: number
+  /** One instance per participant, or one per shareable challenge that participants join. */
+  instance_mode: InstanceMode
+  /** Whether players may move to another VPN of the event themselves. */
+  host_switching: boolean
+  /** Instances a player who has started nothing is expected to run, for placement. */
+  expected_instances_per_player: number
+  /** Stop a participant's instance once they finished its challenge. */
+  stop_on_solve: boolean
   /** Only on the single event response. */
   registered?: boolean
   /** An organizer removed this player (or their team) from the event: off the board, no more play. */
@@ -243,6 +255,8 @@ export interface SubmitResult {
   flags_total?: number
   /** Set when the flag submitted was generated for somebody else. */
   sharing?: { status: 'warning' | 'reported' | 'disqualified' | 'banned'; strikes: number; warnings: number }
+  /** The solve stopped the player's instance (the event stops instances on solve). */
+  instance_stopped?: boolean
 }
 
 export interface HintUnlock {
@@ -277,8 +291,12 @@ export interface InstanceView {
   failure?: 'start_failed' | 'never_ready' | 'exited' | null
   host?: string | null
   port?: number | null
+  /** What the address is (ssh, http), when the lab host named it. */
+  port_name?: string | null
   /** The other published services of a machine that offers several, by name. */
   services?: { name: string; port: number }[]
+  /** Unix time before which a restart, or a new start after a stop, is refused. */
+  restart_after?: number
   /** Where the machine and, for a Responder, its Verifier can be reached. */
   endpoints?: InstanceEndpoint[]
   started_at?: number
@@ -286,7 +304,14 @@ export interface InstanceView {
   remaining_secs?: number
   starts_used: number
   starts_max: number
+  /** The event's shared instance: every player uses it, so it has no stop or restart. */
+  shared?: boolean
+  /** With no instance yet: whether starting most likely gives the shared one. */
+  may_share?: boolean
 }
+
+/** What a board counts in: one unit per flag, per DFIR answer, per coding or Responder challenge. */
+export type UnitLabel = 'flags' | 'answers'
 
 export interface BoardRow {
   rank: number
@@ -295,8 +320,10 @@ export interface BoardRow {
   name: string
   avatar_seed: string
   points: number
-  solves: number
+  /** Units done: flags found and DFIR questions answered, out of `Scoreboard.total`. */
+  done: number
   last_solve_at: number | null
+  /** With the matrix: the challenges with every unit done. */
   solved?: number[] | null
 }
 
@@ -304,18 +331,25 @@ export interface Scoreboard {
   event_id: number
   mode: string
   public: boolean
+  /** Units of the released, visible challenges. */
+  total: number
+  unit: UnitLabel
   rows: BoardRow[]
   challenges?: { id: number; title: string; category_id: number }[] | null
   /** Set while the board is frozen: the moment it shows. */
   frozen_at?: number | null
 }
 
-export interface SolveLine {
+/** One started challenge: units done out of its own, and the points earned on it so far. */
+export interface ChallengeProgress {
   challenge_id: number
   title: string
-  at: number
-  hints_cost: number
+  done: number
+  total: number
   points: number
+  hints_cost: number
+  /** When the latest unit was done. */
+  at: number
 }
 
 export interface Progress {
@@ -324,9 +358,10 @@ export interface Progress {
   name: string
   rank: number | null
   points: number
-  solved_count: number
-  total_challenges: number
-  solves: SolveLine[]
+  done: number
+  total: number
+  unit: UnitLabel
+  challenges: ChallengeProgress[]
 }
 
 export interface MemberProgress {
@@ -334,7 +369,7 @@ export interface MemberProgress {
   username: string
   display_name: string
   points: number
-  solves: { challenge_id: number; title: string; at: number; points: number }[]
+  challenges: ChallengeProgress[]
 }
 
 export interface TeamProgress {
@@ -453,6 +488,12 @@ export interface AdminChallenge {
   /** The flags of a dynamic or multi flag challenge; empty for a plain static flag. */
   flags: AdminFlag[]
   lab_host_id: number | null
+  /** A tag the lab host must have to run it (vm, windows ...). */
+  requires_tag: string | null
+  /** A shared event may share its instance. */
+  shareable: boolean
+  /** Participants on one shared instance before a replica starts; null is no limit. */
+  max_users_per_instance: number | null
   /** The challenge players must solve before this one opens for them; null means none. */
   requires_challenge_id: number | null
   solves: number
@@ -460,7 +501,7 @@ export interface AdminChallenge {
   attachments: AdminAttachment[]
 }
 
-export type ChallengeBody = Omit<AdminChallenge, 'id' | 'event_id' | 'created_at' | 'lab_host_id' | 'solves' | 'hints' | 'attachments' | 'state' | 'kind' | 'flag' | 'flag_mode' | 'multi_flag' | 'responder' | 'flags'> & {
+export type ChallengeBody = Omit<AdminChallenge, 'id' | 'event_id' | 'created_at' | 'lab_host_id' | 'requires_tag' | 'shareable' | 'max_users_per_instance' | 'solves' | 'hints' | 'attachments' | 'state' | 'kind' | 'flag' | 'flag_mode' | 'multi_flag' | 'responder' | 'flags'> & {
   flag?: FlagSpec
   kind?: 'flag' | 'dfir' | 'code'
   flag_mode?: 'static' | 'dynamic'
@@ -884,6 +925,8 @@ export interface PublicEvent {
 export interface EventRules {
   title: string
   body: string
+  /** Added by the platform when the event sanctions flag sharing: both sides are sanctioned. */
+  fair_play?: string | null
 }
 
 /** Whether the player's tunnel is up right now. `has_profile` is false until they download one. */
@@ -967,6 +1010,7 @@ export interface InstanceListItem {
   machine?: boolean
   services?: { name: string; port: number }[]
   remaining_secs: number
+  shared?: boolean
 }
 
 export interface ScoreSeries {
@@ -1004,6 +1048,126 @@ export interface LabHost {
   /** Events set to run their instances here. */
   events: number
   live_instances: number
+  /** What it can run (docker, vm, windows ...), matched against a challenge's tag. */
+  tags: string[]
+  settings: LabGuardSettings
+  /** The machine as it last reported itself. */
+  health: LabHostHealth
+}
+
+/** How a host is protected, as an organizer sets it. */
+export interface LabGuardSettings {
+  /** Off drains the host: no new players, running instances stay. */
+  placement_enabled: boolean
+  /** At or above it the host takes no new instance; null is off. */
+  guard_pct: number | null
+  /** Memory kept for the machine itself; null is the larger of 4 GiB and 10 percent. */
+  headroom_mb: number | null
+  capacity_basis: 'actual' | 'manifest'
+  alert_critical_pct: number
+  /** How long a new instance counts at its manifest memory; null is 20 s for containers, 120 s for machines. */
+  settle_secs: number | null
+}
+
+export interface LabHostHealth {
+  mem_total_mb: number | null
+  mem_used_mb: number | null
+  memory_starting_mb: number | null
+  disk_total_mb: number | null
+  disk_free_mb: number | null
+  cpu_pct: number | null
+  running: number | null
+  starting: number | null
+  max_instances: number | null
+  fullness: number | null
+  guard_active: boolean
+  /** No memory reported: fullness comes from the instance count. */
+  estimated: boolean
+}
+
+export type Placement = 'single' | 'load_balance' | 'fill_first'
+export type InstanceMode = 'dedicated' | 'shared'
+
+/** One host of an event, with how full it is. */
+export interface EventHost {
+  id: number
+  name: string
+  tags: string[]
+  enabled: boolean
+  placement_enabled: boolean
+  healthy: boolean
+  guard_pct: number | null
+  guard_active: boolean
+  fullness: number
+  /** With placed players who run nothing yet counted at their expected load. */
+  percent: number
+  estimated: boolean
+  participants: number
+  eligible: boolean
+}
+
+export interface EventLabHosts {
+  event_id: number
+  placement: Placement
+  fill_threshold_pct: number
+  instance_mode: InstanceMode
+  host_switching: boolean
+  expected_instances_per_player: number
+  stop_on_solve: boolean
+  /** Tournaments never share. */
+  shared_allowed: boolean
+  hosts: EventHost[]
+  assignments: { scorer: string; lab_host_id: number; used: boolean }[]
+}
+
+export interface EventLabHostsBody {
+  placement: Placement
+  lab_hosts: number[]
+  fill_threshold_pct: number
+  instance_mode: InstanceMode
+  host_switching: boolean
+  expected_instances_per_player: number
+  stop_on_solve: boolean
+}
+
+/** What a player sees of the event's VPNs. */
+export type PlayerVpns =
+  | { pooled: false }
+  | {
+      pooled: true
+      current: number | null
+      can_switch: boolean
+      switch_note: string | null
+      /** A team switches as a whole, by its captain. */
+      team: boolean
+      hosts: { id: number; name: string; tags: string[]; percent: number; available: boolean; mine: boolean }[]
+    }
+
+export interface HealthPoint {
+  at: number
+  reachable: boolean
+  mem_used_mb: number | null
+  mem_total_mb: number | null
+  cpu_pct: number | null
+  disk_free_mb: number | null
+  disk_total_mb: number | null
+  running: number | null
+  starting: number | null
+  fullness: number | null
+  guard_active: boolean
+}
+
+export interface HealthHistory {
+  lab_host_id: number
+  name: string
+  from: number
+  to: number
+  step: number
+  guard_pct: number | null
+  alert_critical_pct: number
+  points: HealthPoint[]
+  markers: { at: number; kind: 'guard_on' | 'guard_off' | 'down' | 'up' }[]
+  health: LabHostHealth
 }
 
 export interface LabHealth {
@@ -1098,6 +1262,8 @@ export interface LabBody {
   fingerprint?: string
   public_host?: string
   enabled?: boolean
+  tags?: string[]
+  settings?: LabGuardSettings
 }
 
 /** One question of a DFIR challenge. */

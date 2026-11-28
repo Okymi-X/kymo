@@ -1077,6 +1077,9 @@ async fn a_cheater_can_be_disqualified_from_one_event_without_losing_the_account
     let (bob, bob_id) = player(&c.w.app, "bob").await;
     c.register(&alice).await;
     c.register(&bob).await;
+    // Carol is the one whose flag Bob copies: the giver is sanctioned too, Alice stays clean.
+    let (carol, carol_id) = player(&c.w.app, "carol").await;
+    c.register(&carol).await;
     c.set_state("live").await;
     c.seed_run(alice_id, id, "running", &[("flag", "KYMO{box_aaaa1111}")])
         .await;
@@ -1087,7 +1090,7 @@ async fn a_cheater_can_be_disqualified_from_one_event_without_losing_the_account
     let id2 = second_made["id"].as_i64().unwrap();
     c.admin("POST", &format!("/admin/challenges/{id2}/publish"), None)
         .await;
-    c.seed_run(alice_id, id2, "running", &[("flag", "KYMO{box_cccc3333}")])
+    c.seed_run(carol_id, id2, "running", &[("flag", "KYMO{box_cccc3333}")])
         .await;
     c.seed_run(bob_id, id2, "running", &[("flag", "KYMO{box_dddd4444}")])
         .await;
@@ -1169,7 +1172,12 @@ async fn a_cheater_can_be_disqualified_from_one_event_without_losing_the_account
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{list}");
-    let row = &list["players"][0];
+    let row = list["players"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["username"] == "bob")
+        .unwrap();
     assert_eq!(
         (
             row["username"].as_str(),
@@ -1195,6 +1203,11 @@ async fn a_cheater_can_be_disqualified_from_one_event_without_losing_the_account
     let forgive = format!("/admin/events/{}/strikes/{bob_id}", c.event_id);
     assert_eq!(
         c.admin("DELETE", &forgive, None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let forgive_carol = format!("/admin/events/{}/strikes/{carol_id}", c.event_id);
+    assert_eq!(
+        c.admin("DELETE", &forgive_carol, None).await.0,
         StatusCode::NO_CONTENT
     );
     let (_, list) = c
@@ -1239,4 +1252,104 @@ async fn a_cheater_can_be_disqualified_from_one_event_without_losing_the_account
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn sharing_a_flag_sanctions_the_giver_and_the_user() {
+    let c = Ctx::new().await;
+    let (_, made) = create(&c, dynamic_body(json!({}))).await;
+    let id = made["id"].as_i64().unwrap();
+    c.admin("POST", &format!("/admin/challenges/{id}/publish"), None)
+        .await;
+    let (alice, alice_id) = player(&c.w.app, "alice").await;
+    let (bob, bob_id) = player(&c.w.app, "bob").await;
+    c.register(&alice).await;
+    c.register(&bob).await;
+    c.set_state("live").await;
+    c.seed_run(alice_id, id, "running", &[("flag", "KYMO{box_aaaa1111}")])
+        .await;
+    c.seed_run(bob_id, id, "running", &[("flag", "KYMO{box_bbbb2222}")])
+        .await;
+    let strikes = |user: i64| {
+        let c = &c;
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sharing_strike WHERE user_id = ?")
+                .bind(user)
+                .fetch_one(&c.state.pool)
+                .await
+                .unwrap()
+        }
+    };
+    let notices = |token: String| {
+        let c = &c;
+        async move {
+            let (s, b) = call(&c.w.app, "GET", "/api/v1/me/notices", Some(&token), None).await;
+            assert_eq!(s, StatusCode::OK, "{b}");
+            b.to_string()
+        }
+    };
+
+    // Bob uses the flag made for Alice: both get a strike and a warning, neither is named.
+    let (_, first) = c.submit(&bob, id, "KYMO{box_aaaa1111}").await;
+    assert_eq!(first["sharing"]["status"], "warning", "{first}");
+    assert_eq!((strikes(alice_id).await, strikes(bob_id).await), (1, 1));
+    for (token, other) in [(alice.clone(), "bob"), (bob.clone(), "alice")] {
+        let seen = notices(token).await;
+        assert!(seen.contains("flag_sharing_warning"), "{seen}");
+        assert!(!seen.contains(other), "the notice names nobody: {seen}");
+    }
+    // The audit has an entry for each side, with the other side's id.
+    let (_, page) = c
+        .admin("GET", "/admin/monitor/audit?action=flag_shared", None)
+        .await;
+    let entries = page["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2, "{page}");
+    let details: Vec<&str> = entries
+        .iter()
+        .map(|e| e["detail"].as_str().unwrap())
+        .collect();
+    assert!(
+        details
+            .iter()
+            .any(|d| d.contains("role=sender") && d.contains(&format!("other=user {bob_id}"))),
+        "{details:?}"
+    );
+    assert!(
+        details
+            .iter()
+            .any(|d| d.contains("role=receiver") && d.contains(&format!("other=user {alice_id}"))),
+        "{details:?}"
+    );
+
+    // The rules say both sides are sanctioned.
+    let (_, rules) = call(
+        &c.w.app,
+        "GET",
+        &format!("/api/v1/events/{}/rules", c.slug),
+        Some(&alice),
+        None,
+    )
+    .await;
+    assert!(
+        rules["fair_play"]
+            .as_str()
+            .is_some_and(|t| t.contains("both are sanctioned")),
+        "{rules}"
+    );
+
+    // Past the warnings, both are sanctioned.
+    let (_, second) = c.submit(&bob, id, "KYMO{box_aaaa1111}").await;
+    assert_eq!(second["sharing"]["status"], "banned", "{second}");
+    let (_, bans) = c.admin("GET", "/admin/monitor/bans", None).await;
+    let banned: Vec<String> = bans["bans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["lifted_at"].is_null())
+        .map(|b| b["subject"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(
+        banned.contains(&alice_id.to_string()) && banned.contains(&bob_id.to_string()),
+        "{bans}"
+    );
 }
