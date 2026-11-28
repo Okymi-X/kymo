@@ -81,6 +81,9 @@ impl LabVpn {
     /// never reads half of one.
     pub fn write_files(&self, files: &VpnFiles) -> Result<(), String> {
         let dir = &self.config.dir;
+        // OpenVPN refuses to start without its client config directory, and it has no file yet
+        // before the first player downloads a profile.
+        std::fs::create_dir_all(dir.join("ccd")).map_err(|e| format!("ccd: {e}"))?;
         let mut ccd = BTreeSet::new();
         for (path, file) in &files.files {
             let target = if let Some(name) = path.strip_prefix("ccd/") {
@@ -115,6 +118,17 @@ impl LabVpn {
 
     pub async fn ensure(&self) -> Result<(), GatewayError> {
         self.gateway.ensure_running(&self.config).await
+    }
+
+    /// At start: takes back the gateway a previous run left behind, or starts it again, so a
+    /// restarted lab host does not report its gateway as never started until the platform's next
+    /// sync. Only once the platform has written the gateway's config: without it the container
+    /// would loop on a missing file. True when the gateway was resumed.
+    pub async fn resume(&self) -> Result<bool, GatewayError> {
+        if !self.config.dir.join("server.conf").is_file() {
+            return Ok(false);
+        }
+        self.ensure().await.map(|()| true)
     }
 
     pub async fn status(&self) -> Result<GatewayState, GatewayError> {
@@ -262,6 +276,25 @@ mod tests {
         v.write_files(&files(&[("ccd/u1", "x")])).unwrap();
         assert!(dir.path().join("ccd/u1").exists());
         assert!(!dir.path().join("ccd/u2").exists());
+    }
+
+    #[tokio::test]
+    async fn a_restart_resumes_the_gateway_only_once_the_platform_configured_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = vpn(dir.path());
+        assert!(!v.resume().await.unwrap());
+        assert!(!v.status().await.unwrap().running);
+        v.write_files(&files(&[("server.conf", "a")])).unwrap();
+        assert!(v.resume().await.unwrap());
+        assert!(v.status().await.unwrap().running);
+    }
+
+    #[test]
+    fn the_client_directory_exists_before_any_player_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = vpn(dir.path());
+        v.write_files(&files(&[("server.conf", "a")])).unwrap();
+        assert!(dir.path().join("ccd").is_dir());
     }
 
     #[test]

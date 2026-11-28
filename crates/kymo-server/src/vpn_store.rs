@@ -235,9 +235,14 @@ pub async fn labs_on(pool: &SqlitePool, hid: i64) -> Result<Vec<LabRow>, ApiErro
 }
 
 /// Every host that has a lab or a player on it, this server's own (0) first.
+/// The lab hosts whose gateway must run: those with labs or profiles, and those an open VPN
+/// event runs on, so the gateway is up before the first player downloads a profile.
 pub async fn hosts_in_use(pool: &SqlitePool) -> Result<Vec<i64>, ApiError> {
     Ok(sqlx::query_scalar(
-        "SELECT lab_host_id FROM vpn_lab UNION SELECT lab_host_id FROM vpn_client ORDER BY 1",
+        "SELECT lab_host_id FROM vpn_lab UNION SELECT lab_host_id FROM vpn_client \
+         UNION SELECT e.lab_host_id FROM event e WHERE e.network_mode = 'vpn' AND e.lab_host_id IS NOT NULL AND e.state NOT IN ('ended', 'archived') \
+         UNION SELECT c.lab_host_id FROM challenge c JOIN event e ON e.id = c.event_id WHERE e.network_mode = 'vpn' AND c.lab_host_id IS NOT NULL AND e.state NOT IN ('ended', 'archived') \
+         ORDER BY 1",
     )
     .fetch_all(pool)
     .await?)

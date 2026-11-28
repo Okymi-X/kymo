@@ -667,6 +667,13 @@ async fn run(s: Settings) -> Result<(), String> {
             }
         );
     }
+    if let Some(vpn) = lab.vpn() {
+        match vpn.resume().await {
+            Ok(true) => tracing::info!("VPN gateway resumed"),
+            Ok(false) => tracing::info!("VPN gateway waits for the platform's first sync"),
+            Err(e) => tracing::warn!("VPN gateway could not be resumed yet: {e}"),
+        }
+    }
     lab.load().await;
     lab.spawn_reaper();
     lab.prepare_images();

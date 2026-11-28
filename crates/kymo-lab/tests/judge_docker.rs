@@ -49,12 +49,18 @@ async fn run(source: &str, input: &str, expected: &str, ms: u32, mb: u32) -> Jud
         .unwrap()
 }
 
+/// These tests time hostile programs and count leftover containers, so they run one at a
+/// time: in parallel, one test's memory hog slows another's fork bomb past its bound and one
+/// test's live container reads as another's leftover.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 macro_rules! need_docker {
     () => {
         if !available() {
             eprintln!("skipped: Docker or {IMAGE} is not available");
             return;
         }
+        let _one = ONE_AT_A_TIME.lock().await;
     };
 }
 
@@ -194,9 +200,7 @@ async fn no_container_is_left_behind() {
 
 #[tokio::test]
 async fn the_program_is_isolated_from_the_host_and_cannot_run_what_it_writes() {
-    if !available() {
-        return;
-    }
+    need_docker!();
     let src = r##"import os, subprocess, ctypes
 libc = ctypes.CDLL(None, use_errno=True)
 def denied(nr, *a):

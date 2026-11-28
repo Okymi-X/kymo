@@ -171,6 +171,11 @@ export function InstancePanel({ slug, challengeId, open, vpn = false, labHost = 
                   <span className="w-14 text-muted">{svc.name}</span>
                   <code className="rounded-control border border-line bg-bg px-2 py-1 font-mono text-xs">{`${view.host}:${svc.port}`}</code>
                   <CopyButton text={`${view.host}:${svc.port}`} />
+                  {(svc.name === 'http' || svc.name === 'https') && (
+                    <a href={`${svc.name}://${view.host}:${svc.port}`} target="_blank" rel="noreferrer" className="inline-flex min-h-8 items-center gap-1.5 rounded-control border border-line px-2.5 text-xs text-accent hover:bg-bg">
+                      <ExternalLink size={13} aria-hidden="true" /> Open
+                    </a>
+                  )}
                 </li>
               ))}
             </ul>
