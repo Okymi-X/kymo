@@ -2163,3 +2163,79 @@ async fn a_machine_without_a_vpn_lists_its_forwarded_ports_and_one_on_a_vpn_is_a
     assert!(shown["port"].is_null(), "{shown}");
     assert_eq!(shown["services"], json!([]));
 }
+
+#[tokio::test]
+async fn players_are_handed_over_when_their_lab_host_is_switched_off_or_goes_down() {
+    let (a, b) = (lab_host().await, lab_host().await);
+    let c = Ctx::new(roomy()).await;
+    let ha = c.lab("Lab A", &a, &[]).await;
+    let hb = c.lab("Lab B", &b, &[]).await;
+    let id = c.challenge(json!({})).await;
+    c.lab_hosts(json!({ "placement": "load_balance", "lab_hosts": [ha, hb] }))
+        .await;
+    let (alice, alice_id) = c.joined("alice").await;
+    let (bob, bob_id) = c.joined("bob").await;
+    c.set_state("live").await;
+    assert_eq!(c.assigned(alice_id).await, Some(ha));
+    assert_eq!(c.assigned(bob_id).await, Some(hb));
+    assert_eq!(c.act(&alice, "POST", id, "").await.0, StatusCode::CREATED);
+    assert_eq!(c.act(&bob, "POST", id, "").await.0, StatusCode::CREATED);
+
+    // Lab A is switched off: alice's running instance is left alone, and she moves once it ends.
+    c.admin(
+        "PUT",
+        &format!("/admin/labs/{ha}"),
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    kymo_server::placement::failover_sweep(&c.state)
+        .await
+        .unwrap();
+    assert_eq!(c.assigned(alice_id).await, Some(ha), "still running there");
+    assert_eq!(a.runtime.running(), 1);
+    assert_eq!(c.act(&alice, "DELETE", id, "").await.0, StatusCode::OK);
+    kymo_server::placement::failover_sweep(&c.state)
+        .await
+        .unwrap();
+    assert_eq!(c.assigned(alice_id).await, Some(hb), "handed over to Lab B");
+    let notices: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notice WHERE user_id = ? AND kind = 'host_switched'",
+    )
+    .bind(alice_id)
+    .fetch_one(&c.state.pool)
+    .await
+    .unwrap();
+    assert_eq!(notices, 1, "she is told to download her new profile");
+
+    // Lab A back on; Lab B goes down: bob's run is lost with it, the start is not counted, and
+    // he lands on Lab A.
+    c.admin(
+        "PUT",
+        &format!("/admin/labs/{ha}"),
+        Some(json!({ "enabled": true })),
+    )
+    .await;
+    sqlx::query("UPDATE lab_host SET last_error = 'connection refused' WHERE id = ?")
+        .bind(hb)
+        .execute(&c.state.pool)
+        .await
+        .unwrap();
+    kymo_server::placement::failover_sweep(&c.state)
+        .await
+        .unwrap();
+    assert_eq!(c.assigned(bob_id).await, Some(ha));
+    let (state, failure): (String, Option<String>) = sqlx::query_as(
+        "SELECT state, failure FROM instance WHERE scorer_kind = 'user' AND scorer_id = ? ORDER BY id DESC LIMIT 1",
+    )
+    .bind(bob_id)
+    .fetch_one(&c.state.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (state.as_str(), failure.as_deref()),
+        ("failed", Some("host_lost"))
+    );
+    c.set_time_forward(31);
+    assert_eq!(c.act(&bob, "POST", id, "").await.0, StatusCode::CREATED);
+    assert_eq!(a.runtime.running(), 1, "bob's new run is on Lab A");
+}

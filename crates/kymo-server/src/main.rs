@@ -239,6 +239,9 @@ fn spawn_reaper(state: AppState) {
             if let Err(e) = instances::reap(&state).await {
                 tracing::warn!("instance reaper failed: {e:?}");
             }
+            if let Err(e) = kymo_server::placement::failover_sweep(&state).await {
+                tracing::warn!("lab host failover failed: {e:?}");
+            }
         }
     });
 }

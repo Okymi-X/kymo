@@ -219,13 +219,26 @@ pub async fn list_bans(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, ApiError> {
     let now = state.now();
+    // A user ban stores the account id; staff need the name to know who it is.
+    let names: std::collections::HashMap<String, String> = sqlx::query_as::<_, (String, String)>(
+        "SELECT CAST(u.id AS TEXT), u.username FROM user u \
+         WHERE CAST(u.id AS TEXT) IN (SELECT subject FROM ban WHERE kind = 'user')",
+    )
+    .fetch_all(&state.pool)
+    .await?
+    .into_iter()
+    .collect();
     let bans: Vec<Value> = store::bans(&state.pool)
         .await?
         .into_iter()
         .map(|b| {
             let active = b.lifted_at.is_none() && kymo_monitor::is_active(b.expires_at, now);
+            let username = (b.kind == "user")
+                .then(|| names.get(&b.subject).cloned())
+                .flatten();
             let mut value = serde_json::to_value(&b).unwrap_or(Value::Null);
             value["active"] = json!(active);
+            value["username"] = json!(username);
             value
         })
         .collect();

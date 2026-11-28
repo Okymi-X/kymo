@@ -568,6 +568,13 @@ async fn banning_a_user_ends_their_sessions_and_staff_cannot_be_banned() {
         .await;
     assert_eq!(login.status, StatusCode::FORBIDDEN);
 
+    // The list names the account, not only its number.
+    let bans = w
+        .call("GET", "/admin/monitor/bans", Some(&admin), None, None)
+        .await;
+    assert_eq!(bans.body["bans"][0]["subject"], id.to_string());
+    assert_eq!(bans.body["bans"][0]["username"], "troll");
+
     let ban_id = made.body["id"].as_i64().unwrap();
     w.call(
         "DELETE",

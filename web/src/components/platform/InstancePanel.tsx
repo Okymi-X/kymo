@@ -11,6 +11,7 @@ const failureText: Record<string, string> = {
   start_failed: 'The instance could not be started. Try again; if it keeps failing, tell an organizer.',
   never_ready: 'It started but never answered, so it was stopped. Try again.',
   exited: 'Your instance stopped unexpectedly. Start a new one.',
+  host_lost: 'The server running your instance went down, so you were moved to another one. Download your new VPN profile, reconnect and start again: this start was not counted.',
 }
 
 /** Shown on a private-network challenge when the player has no profile yet. */

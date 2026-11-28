@@ -590,6 +590,27 @@ test('the audit log is searchable, filterable by what was recorded, and paged', 
   await expect(page.getByLabel('Per page')).toHaveValue('25')
 })
 
+test('the monitor keeps its tab and filters across a refresh', async ({ page }) => {
+  await organizer(page)
+  await page.goto('/organizer/monitor')
+  await page.getByRole('tab', { name: 'Bans' }).click()
+  await expect(page).toHaveURL(/tab=bans/)
+  await page.reload()
+  await expect(page.getByRole('tab', { name: 'Bans' })).toHaveAttribute('aria-selected', 'true')
+
+  await page.getByRole('tab', { name: 'Audit' }).click()
+  await page.getByLabel('Per page').selectOption('50')
+  await page.getByRole('searchbox', { name: 'Search' }).fill('lab')
+  await page.reload()
+  await expect(page.getByRole('tab', { name: 'Audit' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByLabel('Per page')).toHaveValue('50')
+  await expect(page.getByRole('searchbox', { name: 'Search' })).toHaveValue('lab')
+
+  // Another tab starts with its own filters, and Live is the plain address.
+  await page.getByRole('tab', { name: 'Live' }).click()
+  await expect(page).toHaveURL(/\/organizer\/monitor$/)
+})
+
 test('the lab host is chosen when the event is created, with what each host is already doing', async ({ page, request }) => {
   const login = await request.post('/api/v1/auth/login', { data: { password: PASSWORD } })
   const headers = { authorization: `Bearer ${((await login.json()) as { token: string }).token}` }

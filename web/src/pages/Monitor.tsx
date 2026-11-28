@@ -20,6 +20,31 @@ import { timeAgo } from '../lib/time'
 import { usePageTitle } from '../lib/usePageTitle'
 
 type View = 'live' | 'alerts' | 'lab-hosts' | 'traffic' | 'rules' | 'bans' | 'audit'
+const VIEWS: readonly View[] = ['live', 'alerts', 'lab-hosts', 'traffic', 'rules', 'bans', 'audit']
+
+/**
+ * A value kept in the address, so a refresh (or a shared link) opens the page as it was. The
+ * history entry is replaced, not added: Back still leaves the page. Empty values leave the URL.
+ */
+function useUrlState(name: string, fallback: string): [string, (next: string) => void] {
+  const [params, setParams] = useSearchParams()
+  const value = params.get(name) ?? fallback
+  const set = (next: string) => {
+    // From the live address, not React Router's snapshot: two changes in one handler (a page
+    // size, then page 1) must both stick.
+    const out = new URLSearchParams(window.location.search)
+    if (next === '' || next === fallback) out.delete(name)
+    else out.set(name, next)
+    setParams(out, { replace: true })
+  }
+  return [value, set]
+}
+
+function useUrlNumber(name: string, fallback: number): [number, (next: number) => void] {
+  const [raw, set] = useUrlState(name, String(fallback))
+  const n = Number(raw)
+  return [Number.isFinite(n) ? n : fallback, (next) => set(String(next))]
+}
 
 /** What the request log is narrowed to when a graph or a list sends you there. */
 interface Focus {
@@ -59,12 +84,12 @@ function Top({ title, rows }: { title: string; rows: { key: string; count: numbe
 }
 
 function Traffic({ focus, onClear }: { focus: Focus | null; onClear: () => void }) {
-  const [minutes, setMinutes] = useState(60)
+  const [minutes, setMinutes] = useUrlNumber('minutes', 60)
   const summary = useQuery({ queryKey: ['monitor-summary', minutes], queryFn: () => platform.monitorSummary(minutes), refetchInterval: 20_000 })
-  const [ip, setIp] = useState('')
-  const [route, setRoute] = useState('')
-  const [status, setStatus] = useState('')
-  const [page, setPage] = useState(1)
+  const [ip, setIp] = useUrlState('ip', '')
+  const [route, setRoute] = useUrlState('route', '')
+  const [status, setStatus] = useUrlState('status', '')
+  const [page, setPage] = useUrlNumber('page', 1)
   const log = useQuery({
     queryKey: ['monitor-requests', ip, route, status, page, focus],
     queryFn: () =>
@@ -368,7 +393,14 @@ function Bans({ canEdit }: { canEdit: boolean }) {
           {bans.map((b) => (
             <tr key={b.id}>
               <td className={`${TD} font-mono text-xs`}>
-                {b.kind === 'ip' ? b.subject : `user #${b.subject}`}
+                {b.kind === 'ip' ? (
+                  b.subject
+                ) : (
+                  <>
+                    <span className="font-sans font-medium text-ink">{b.username ?? 'deleted account'}</span>
+                    <span className="ml-1.5 text-muted">#{b.subject}</span>
+                  </>
+                )}
                 {b.auto && <span className="ml-2 font-sans text-muted">automatic</span>}
               </td>
               <td className={TD}>{b.reason}</td>
@@ -427,10 +459,10 @@ function SharingUndo({
 }
 
 function Audit() {
-  const [action, setAction] = useState('')
-  const [search, setSearch] = useState('')
-  const [size, setSize] = useState(25)
-  const [page, setPage] = useState(1)
+  const [action, setAction] = useUrlState('action', '')
+  const [search, setSearch] = useUrlState('q', '')
+  const [size, setSize] = useUrlNumber('size', 25)
+  const [page, setPage] = useUrlNumber('page', 1)
   // Wait for a pause in typing before asking, so a search does not query on every key.
   const term = useDeferredValue(search.trim())
   const q = useQuery({
@@ -551,21 +583,36 @@ function Audit() {
   )
 }
 
+function parseFocus(raw: string): Focus | null {
+  if (!raw) return null
+  try {
+    const f = JSON.parse(raw) as Focus
+    return typeof f === 'object' && f !== null && typeof f.label === 'string' ? f : null
+  } catch {
+    return null
+  }
+}
+
 function Body() {
-  const [params] = useSearchParams()
-  // An alert about a lab host links here with ?tab=lab-hosts.
-  const [view, setView] = useState<View>(params.get('tab') === 'lab-hosts' ? 'lab-hosts' : 'live')
-  const [focus, setFocus] = useState<Focus | null>(null)
-  const [alertId, setAlertId] = useState<number | null>(null)
+  // The tab, the open alert and the traffic focus live in the address (?tab=bans&alert=3), so a
+  // refresh comes back to them; an alert about a lab host links here with ?tab=lab-hosts.
+  const [, setParams] = useSearchParams()
+  const [tab] = useUrlState('tab', 'live')
+  const view: View = (VIEWS as readonly string[]).includes(tab) ? (tab as View) : 'live'
+  // Each tab has its own filters: leaving one drops its filters from the address.
+  const setView = (next: View) => setParams(next === 'live' ? {} : { tab: next }, { replace: true })
+  const [alertRaw, setAlertRaw] = useUrlState('alert', '')
+  const alertId = alertRaw === '' || Number.isNaN(Number(alertRaw)) ? null : Number(alertRaw)
+  const setAlertId = (id: number | null) => setAlertRaw(id === null ? '' : String(id))
+  const [focusRaw, setFocusRaw] = useUrlState('focus', '')
+  const focus = parseFocus(focusRaw)
+  const setFocus = (next: Focus | null) => setFocusRaw(next ? JSON.stringify(next) : '')
   const admin = useIsAdmin()
   const who = useWho()
   const openAlerts = useOpenAlerts(true)
   // Monitors may change rules and bans too (they hold the moderation permission).
   const canEdit = admin || who?.role === 'monitor'
-  const look = (next: Focus) => {
-    setFocus(next)
-    setView('traffic')
-  }
+  const look = (next: Focus) => setParams({ tab: 'traffic', focus: JSON.stringify(next) }, { replace: true })
   const clock = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
   const tabs: TabItem<View>[] = [
     { id: 'live', label: 'Live' },

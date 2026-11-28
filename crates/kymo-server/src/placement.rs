@@ -7,6 +7,12 @@
 //! moves them. Every start uses the assigned host. A challenge that needs a tag the host lacks is
 //! refused there, so tagged challenges belong on hosts every player can reach.
 //!
+//! Failover: a participant whose host was switched off or stopped answering is handed over to
+//! an eligible host the next time the platform looks them up, even after they used it. A host
+//! that is down takes their runs with it (marked failed, so the start is not spent); a host that
+//! was only switched off keeps them running, and the handover waits until they are stopped.
+//! The old VPN profile is revoked and the player told to download the new one.
+//!
 //! Eligible hosts are in the event's set, switched on and enabled for placement, answering, not
 //! at their guard. `load_balance` takes the least full (ties to fewer assigned players),
 //! `fill_first` the first in the organizer's order below the event's threshold, or the least full
@@ -321,7 +327,7 @@ pub async fn host_of(
         return Ok(None);
     }
     match assignment(state, event.id, scorer).await? {
-        Some(a) if a.used => Ok(Some(a.lab_host_id)),
+        Some(a) if a.used => failover(state, event, scorer, a.lab_host_id).await,
         Some(a) => {
             let hosts = pool(state, event).await?;
             let still_fine = hosts.iter().any(|h| h.id == a.lab_host_id && h.eligible);
@@ -341,6 +347,85 @@ pub async fn host_of(
         }
         None => place(state, event, scorer).await.map(Some),
     }
+}
+
+/// Hands a participant over from a host that was switched off or is down. Kept where it is when
+/// the host is fine (a full or drained host keeps its players), when no other host can take
+/// them, or while they still run something on a host that was only switched off.
+async fn failover(
+    state: &AppState,
+    event: &EventRow,
+    scorer: Scorer,
+    current: i64,
+) -> Result<Option<i64>, ApiError> {
+    let hosts = pool(state, event).await?;
+    let here = hosts.iter().find(|h| h.id == current);
+    let down = here.is_none_or(|h| !h.healthy);
+    let off = here.is_some_and(|h| !h.enabled);
+    if !(down || off) {
+        return Ok(Some(current));
+    }
+    let choices: Vec<Choice> = hosts
+        .iter()
+        .filter(|h| h.id != current)
+        .map(PoolHost::as_choice)
+        .collect();
+    let fill = u32::try_from(event.fill_threshold_pct).unwrap_or(80);
+    let Some(target) = choose(&event.placement, fill, &choices) else {
+        return Ok(Some(current));
+    };
+    if down {
+        // Whatever ran there is gone with the host.
+        let lost: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM instance WHERE event_id = ? AND scorer_kind = ? AND scorer_id = ? AND lab_host_id = ? AND state IN ('starting', 'running')",
+        )
+        .bind(event.id)
+        .bind(scorer.kind())
+        .bind(scorer.id())
+        .bind(current)
+        .fetch_all(&state.pool)
+        .await?;
+        for id in lost {
+            crate::instance_store::mark_failed(&state.pool, id, state.now(), "host_lost").await?;
+        }
+    } else if live_runs(state, event.id, scorer).await? > 0 {
+        return Ok(Some(current));
+    }
+    match switch(state, event, scorer, target, Mover::Failover).await {
+        Ok(()) => Ok(assignment(state, event.id, scorer)
+            .await?
+            .map(|a| a.lab_host_id)
+            .or(Some(current))),
+        Err(e) => {
+            tracing::warn!("failover of {scorer:?} in event {}: {e:?}", event.id);
+            Ok(Some(current))
+        }
+    }
+}
+
+/// Hands over every participant of a running event whose host was switched off or is down, so
+/// they are told at once rather than at their next page load. Run by the reaper.
+pub async fn failover_sweep(state: &AppState) -> Result<(), ApiError> {
+    let stranded: Vec<(i64, String, i64, i64)> = sqlx::query_as(
+        "SELECT a.event_id, a.scorer_kind, a.scorer_id, a.lab_host_id FROM event_host_assignment a \
+         JOIN lab_host h ON h.id = a.lab_host_id JOIN event e ON e.id = a.event_id \
+         WHERE a.used = 1 AND (h.enabled = 0 OR h.last_error IS NOT NULL) \
+         AND e.state NOT IN ('ended', 'archived')",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    for (event_id, kind, id, host) in stranded {
+        let scorer = if kind == "team" {
+            Scorer::Team(id)
+        } else {
+            Scorer::User(id)
+        };
+        let event = event_store::by_id(&state.pool, event_id).await?;
+        if event.pooled() {
+            failover(state, &event, scorer, host).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether a challenge's own host pin applies: always with one host, and in an aggregated event
@@ -481,6 +566,8 @@ pub enum Mover<'a> {
         user_id: Option<i64>,
         role: &'a str,
     },
+    /// The platform, handing the participant over from a host that was switched off or is down.
+    Failover,
 }
 
 fn switch_detail(event_id: i64, scorer: Scorer) -> String {
@@ -540,7 +627,7 @@ pub async fn switch(
             .iter()
             .find(|h| h.id == target)
             .ok_or_else(|| ApiError::BadRequest("that VPN is not part of this event".into()))?;
-        if matches!(by, Mover::Participant { .. }) && !host.eligible {
+        if matches!(by, Mover::Participant { .. } | Mover::Failover) && !host.eligible {
             return Err(ApiError::Conflict(format!(
                 "the VPN {} is full or not taking players right now",
                 host.name
@@ -550,6 +637,14 @@ pub async fn switch(
             return Err(ApiError::Conflict(BUSY.into()));
         }
         let old = assignment(state, event.id, scorer).await?;
+        // Another request handed them over first, or their host came back.
+        if matches!(by, Mover::Failover)
+            && old
+                .as_ref()
+                .is_none_or(|a| hosts.iter().any(|h| h.id == a.lab_host_id && h.eligible))
+        {
+            return Ok(());
+        }
         if old.as_ref().is_some_and(|a| a.lab_host_id == target) {
             return Ok(());
         }
@@ -593,6 +688,7 @@ pub async fn switch(
     let (actor, role, ip) = match by {
         Mover::Participant { user_id, ip } => (Some(user_id), "player", Some(ip)),
         Mover::Organizer { user_id, role } => (user_id, role, None),
+        Mover::Failover => (None, "system", None),
     };
     let _ = crate::monitor_store::audit_from(
         &state.pool,

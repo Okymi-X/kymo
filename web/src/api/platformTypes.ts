@@ -288,7 +288,7 @@ export interface InstanceView {
   /** A machine on the private network: every port is open on the address, so there is no port to show. */
   machine?: boolean
   /** Why the last run failed, when it did. */
-  failure?: 'start_failed' | 'never_ready' | 'exited' | null
+  failure?: 'start_failed' | 'never_ready' | 'exited' | 'host_lost' | null
   host?: string | null
   port?: number | null
   /** What the address is (ssh, http), when the lab host named it. */
@@ -707,6 +707,8 @@ export interface Ban {
   lifted_at: number | null
   lifted_by: number | null
   active: boolean
+  /** The account's name for a user ban; null for an address or a deleted account. */
+  username?: string | null
 }
 
 export interface AuditEntry {
