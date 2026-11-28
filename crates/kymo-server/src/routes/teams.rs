@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::auth::{Account, Player, needs};
 use crate::error::ApiError;
 use crate::event_store::{self, EventRow};
+use crate::notify::{NoticeSpec, Recipients, Severity, notify};
 use crate::state::AppState;
 use crate::team_store::{self, TeamOut, TeamRow};
 use crate::text::clean_name;
@@ -114,6 +115,14 @@ pub async fn join(
     team_store::add_member(&state.pool, team.id, player.id, state.now()).await?;
     // A new member may now reach the team's lab.
     crate::vpn::sync_quiet(&state).await;
+    notify(
+        &state,
+        Recipients::Team(team.id).except(player.id),
+        NoticeSpec::new("team_joined", Severity::Info)
+            .link("/team")
+            .param("team", team.name.as_str()),
+    )
+    .await;
     Ok(Json(team_store::view(&state.pool, team, player.id).await?))
 }
 
@@ -123,10 +132,19 @@ pub async fn leave(
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     let _guard = state.write_lock.lock().await;
-    member_team(&state, &player, id).await?;
+    let team = member_team(&state, &player, id).await?;
     roster_allows(&state, id, can_leave).await?;
     team_store::remove_member(&state.pool, id, player.id).await?;
     crate::vpn::sync_quiet(&state).await;
+    notify(
+        &state,
+        Recipients::Team(id),
+        NoticeSpec::new("team_left", Severity::Info)
+            .link("/team")
+            .param("team", team.name.as_str()),
+    )
+    .await;
+    captain_changed(&state, &team).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -165,5 +183,38 @@ pub async fn kick(
     roster_allows(&state, id, can_leave).await?;
     team_store::remove_member(&state.pool, id, user_id).await?;
     crate::vpn::sync_quiet(&state).await;
+    notify(
+        &state,
+        Recipients::User(user_id),
+        NoticeSpec::new("team_kicked", Severity::Warning)
+            .link("/team")
+            .param("team", team.name.as_str()),
+    )
+    .await;
+    notify(
+        &state,
+        Recipients::Team(id).except(player.id),
+        NoticeSpec::new("team_left", Severity::Info)
+            .link("/team")
+            .param("team", team.name.as_str()),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Tells a team that its captain changed, when the owner who left was replaced by an heir.
+async fn captain_changed(state: &AppState, before: &TeamRow) {
+    let Ok(now) = team_store::by_id(&state.pool, before.id).await else {
+        return;
+    };
+    if now.owner_user_id != before.owner_user_id {
+        notify(
+            state,
+            Recipients::Team(now.id),
+            NoticeSpec::new("team_captain_changed", Severity::Info)
+                .link("/team")
+                .param("team", now.name.as_str()),
+        )
+        .await;
+    }
 }

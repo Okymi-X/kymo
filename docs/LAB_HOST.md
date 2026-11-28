@@ -207,6 +207,18 @@ How it behaves:
 - **Time limits and restarts.** The lab host enforces the machine's time limit itself. Machines survive a restart of the `kymo-lab` service and are found again.
 - **Limits today.** The first disk of an image is used; one machine is one instance (no private network between several); CPU is the number of cores given to the guest, not a hard share of the host.
 
+### Several lab hosts for one event, and the guard
+
+An event can spread players over several lab hosts (the event's Lab hosts and instances panel). Each player or team keeps one host, and its VPN, from the moment they join. Settings per lab host, on the lab hosts page:
+
+- **Tags**: what the host can run (for example `gpu`); a challenge with a required tag starts only on a host that has it.
+- **Take new players**: off drains the host; running instances stay.
+- **Guard**: a fullness percent at which the host refuses new instances; it accepts again 5 points below. Fullness is the highest of instance slots, memory and disk. The host itself enforces it, under its own lock, so a burst of starts never overshoots.
+- **Memory kept for the machine**: default the larger of 4096 MB and 10 percent. **Count memory by**: actual use (read from the kernel) or declared memory (the manifests). **Settle time**: a new instance counts at its declared memory for 20 s (containers) or 120 s (machines) by default.
+- **Critical alert**: organizers with the Monitor permission are alerted at this fullness (default 95), when a host is down, and when every host of an event is full.
+
+Nothing changes on the lab host's side: the settings travel with each start request. Under 1024 MB of free disk the host starts nothing. A lab host older than this version keeps working; its fullness is estimated from its instance count.
+
 ### How the platform and the lab host cooperate
 
 - **The platform builds the name** of every instance (`kymo-c<challenge>-<u|t><owner>-<random>`) and records the run in its database *before* asking the lab host to start it. The lab host validates the name (characters, prefix, not in use) and the request, and refuses anything else.

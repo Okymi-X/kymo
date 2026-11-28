@@ -86,7 +86,9 @@ export function displayText(a: LabArtifact): string {
 
 /** Flag names a challenge uses that the manifest does not deliver, so there is nowhere to put them. */
 export function undeliveredFlags(names: string[], artifact: LabArtifact | undefined): string[] {
-  if (!artifact?.flags || artifact.flags.length === 0) return []
+  // No list at all is an older lab host that does not say: assume it works. An empty list is a
+  // manifest that injects nothing, so no flag reaches the instance.
+  if (!artifact?.flags) return []
   return names.filter((n) => n.trim() !== '' && !artifact.flags?.includes(n.trim()))
 }
 

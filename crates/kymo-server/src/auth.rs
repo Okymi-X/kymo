@@ -214,10 +214,14 @@ impl FromRequestParts<AppState> for SessionAdmin {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         let access = access_of(parts, state).await?;
-        if access.session && state.can(access.role(), Permission::ManageSettings).await? {
+        if !state.can(access.role(), Permission::ManageSettings).await? {
+            Err(ApiError::Forbidden)
+        } else if access.session {
             Ok(SessionAdmin)
         } else {
-            Err(ApiError::Unauthorized)
+            Err(ApiError::Denied(
+                "an API token cannot manage tokens or webhooks: sign in as the organizer".into(),
+            ))
         }
     }
 }

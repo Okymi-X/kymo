@@ -45,12 +45,17 @@ export function Modal({ label, onClose, children, width = '28rem', dirty = false
   useEffect(() => {
     const dialog = ref.current
     if (!dialog) return
+    // Closing gives focus back to whatever opened the dialog.
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     dialog.showModal()
     lockScroll()
     // Focus the first field, so typing starts at once; otherwise leave the browser's choice.
     const first = dialog.querySelector<HTMLElement>('[data-autofocus], [autofocus], [data-modal-body] :is(input, textarea, select):not([type="hidden"]):not([disabled])')
     first?.focus()
-    return unlockScroll
+    return () => {
+      unlockScroll()
+      if (opener?.isConnected) opener.focus()
+    }
   }, [])
 
   const requestClose = () => (dirty ? setConfirming(true) : onClose())

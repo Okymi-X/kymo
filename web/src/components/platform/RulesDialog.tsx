@@ -40,6 +40,7 @@ export function RulesDialog({ slug, onClose }: { slug: string; onClose: () => vo
         {q.isPending && <Loading />}
         <ErrorText error={q.error} />
         {q.data && <RulesText text={q.data.body} />}
+        {q.data?.fair_play && <p className="mt-3 border-t border-line pt-3 text-sm font-medium">{q.data.fair_play}</p>}
       </ModalBody>
       <ModalFooter>
         <Button variant="primary" onClick={onClose}>

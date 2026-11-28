@@ -73,7 +73,7 @@ impl Default for Home {
 
 fn line(label: &str, value: &mut String, max: usize, required: bool) -> Result<(), ApiError> {
     *value = value.trim().to_owned();
-    if value.chars().count() > max || value.chars().any(is_hidden_char) {
+    if value.chars().count() > max || crate::text::screened(value).any(is_hidden_char) {
         return Err(ApiError::BadRequest(format!(
             "{label} must be at most {max} characters, on one line"
         )));
@@ -86,8 +86,7 @@ fn line(label: &str, value: &mut String, max: usize, required: bool) -> Result<(
 
 fn paragraph(label: &str, value: &mut String) -> Result<(), ApiError> {
     *value = value.trim().to_owned();
-    let hidden = value
-        .chars()
+    let hidden = crate::text::screened(value)
         .any(|c| is_hidden_char(c) && c != '\n' && c != '\r' && c != '\t');
     if value.chars().count() > MAX_PARAGRAPH || hidden {
         return Err(ApiError::BadRequest(format!(

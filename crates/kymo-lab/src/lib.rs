@@ -6,6 +6,7 @@
 //! [`client::RemoteRuntime`] makes a lab host look like any other `InstanceRuntime`.
 
 pub mod client;
+pub mod guard;
 pub mod inject;
 pub mod judge;
 pub mod manifest;
@@ -14,6 +15,8 @@ pub mod protocol;
 #[cfg(feature = "server")]
 pub mod ssh;
 
+#[cfg(feature = "server")]
+pub mod capacity;
 #[cfg(feature = "server")]
 pub mod server;
 #[cfg(feature = "server")]

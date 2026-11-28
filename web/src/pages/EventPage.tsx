@@ -12,6 +12,7 @@ import { MyProgress } from '../components/platform/MyProgress'
 import { RulesButton } from '../components/platform/RulesButton'
 import { MyInstances } from '../components/platform/MyInstances'
 import { VpnPanel } from '../components/platform/VpnPanel'
+import { LabServerPanel } from '../components/platform/LabServerPanel'
 import { Scoreboard } from '../components/platform/Scoreboard'
 import { EventCountdown } from '../components/platform/EventCountdown'
 import { Tabs, type TabItem } from '../components/Tabs'
@@ -108,7 +109,7 @@ function Registration({ event }: { event: EventInfo }) {
       <Panel className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-1">
           <p>
-            <span className="font-medium text-win">You are registered</span>
+            <span role="status" className="font-medium text-win">You are registered</span>
             {event.mode === 'team' && team ? ` as team ${team.name}.` : '.'}
           </p>
           {event.mode === 'team' && event.roster_locked && (
@@ -127,8 +128,10 @@ function Registration({ event }: { event: EventInfo }) {
   if (!status.open) {
     return (
       <Panel>
-        <p className="font-medium">Registration is not open for this event.</p>
-        <p className="text-sm text-muted">{status.reason}</p>
+        <p className="font-medium">{event.registration_policy === 'manual' ? 'Organizers register players for this event.' : 'You cannot register for this event right now.'}</p>
+        <p className="text-sm text-muted">
+          {event.registration_policy === 'manual' ? 'Ask an organizer to add you. Once they do, the challenges appear here.' : status.reason}
+        </p>
       </Panel>
     )
   }
@@ -163,10 +166,15 @@ export function EventPage() {
   const who = useWho()
   const [params, setParams] = useSearchParams()
   usePageTitle(q.data?.name)
+  // In an event spread over several lab hosts, the player's own host decides their VPN profile.
+  const pooledAndIn = q.data !== undefined && q.data.placement !== 'single' && q.data.registered === true
+  const lab = useQuery({ queryKey: ['player-vpns', slug], queryFn: () => platform.playerVpns(slug), enabled: pooledAndIn, refetchInterval: 30_000 })
   if (q.isPending) return <Loading />
   if (q.error || !q.data) return <NotFound />
   const event = q.data
   if (event.kind === 'tournament') return <Navigate to={`/t/${event.slug}`} replace />
+  const pooled = event.placement !== 'single'
+  const labHost = pooled ? (lab.data?.pooled ? lab.data.current : null) : event.lab_host_id
 
   const tabs: TabItem<View>[] = [
     { id: 'challenges', label: 'Challenges' },
@@ -192,7 +200,8 @@ export function EventPage() {
         <Schedule e={event} />
       </div>
       {live !== 'archived' && <Registration event={event} />}
-      {event.network_mode === 'vpn' && event.registered && <VpnPanel labHost={event.lab_host_id} />}
+      {pooled && event.registered && <LabServerPanel slug={event.slug} lab={lab} />}
+      {event.network_mode === 'vpn' && event.registered && <VpnPanel labHost={labHost} event={event.slug} />}
       {event.registered && <MyInstances slug={event.slug} />}
       <Tabs<View> items={tabs} value={view} label="Event" onChange={(v) => setParams({ view: v }, { replace: true })}>
         {view === 'challenges' &&
@@ -200,7 +209,7 @@ export function EventPage() {
             live === 'draft' || live === 'registration_open' ? (
               <Empty>The challenges open when the event starts.</Empty>
             ) : (
-              <ChallengeBoard slug={event.slug} vpn={event.network_mode === 'vpn'} labHost={event.lab_host_id} />
+              <ChallengeBoard slug={event.slug} vpn={event.network_mode === 'vpn'} labHost={labHost} />
             )
           ) : !who ? (
             <Empty>Sign in and register to see the challenges.</Empty>

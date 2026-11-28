@@ -10,6 +10,7 @@ pub mod limit;
 pub mod scoring;
 pub mod similarity;
 pub mod template;
+pub mod units;
 
 pub use board::{
     BoardConfig, Challenge, DuplicatePolicy, MemberBreakdown, MemberSolve, Participant, Row, Solve,

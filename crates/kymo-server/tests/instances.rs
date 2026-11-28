@@ -945,6 +945,19 @@ struct LabHost {
 /// A real lab host (the same server `kymo-lab` runs) on loopback, with a manifest for the test
 /// challenge's image.
 async fn lab_host() -> LabHost {
+    lab_host_on(kymo_lab::capacity::MachineSource::Fixed(
+        kymo_lab::capacity::Machine {
+            mem_total_mb: 64 * 1024,
+            mem_available_mb: 60 * 1024,
+            disk_total_mb: 100_000,
+            disk_free_mb: 90_000,
+        },
+    ))
+    .await
+}
+
+/// A lab host whose machine reads as given, so a test decides how full it is.
+async fn lab_host_on(machine: kymo_lab::capacity::MachineSource) -> LabHost {
     let manifest: kymo_lab::Manifest = serde_json::from_value(json!({
         "artifact": "registry.example.org/ctf/web-1:1.0",
         "port": 8000,
@@ -954,6 +967,7 @@ async fn lab_host() -> LabHost {
     .unwrap();
     let mut cfg = LabConfig::new("test-lab", LAB_TOKEN);
     cfg.manifests = vec![manifest];
+    cfg.machine = machine;
     let runtime = PortRuntime::new();
     let lab = Lab::new(cfg, runtime.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1604,4 +1618,548 @@ async fn operations_degrade_when_a_live_event_depends_on_a_lab_host_that_is_off_
     let (_, health) = c.admin("GET", "/admin/ops/health", None).await;
     assert_eq!(health["status"], "ok", "{health}");
     assert_eq!(health["labs"][0]["live_events"], 0);
+}
+
+// ---- Several lab hosts for one event: placement, the guard, shared instances ----
+
+fn machine(mem_mb: u64) -> kymo_lab::capacity::MachineSource {
+    kymo_lab::capacity::MachineSource::Fixed(kymo_lab::capacity::Machine {
+        mem_total_mb: mem_mb,
+        mem_available_mb: mem_mb,
+        disk_total_mb: 100_000,
+        disk_free_mb: 90_000,
+    })
+}
+
+fn guard_settings(guard: Option<i64>, placement_enabled: bool) -> Value {
+    json!({
+        "placement_enabled": placement_enabled,
+        "guard_pct": guard,
+        "headroom_mb": 0,
+        "capacity_basis": "actual",
+        "alert_critical_pct": 95,
+        "settle_secs": null,
+    })
+}
+
+impl Ctx {
+    async fn lab(&self, name: &str, lab: &LabHost, tags: &[&str]) -> i64 {
+        let (status, added) = self
+            .admin(
+                "POST",
+                "/admin/labs",
+                Some(json!({ "name": name, "api_url": lab.url, "token": LAB_TOKEN, "public_host": "127.0.0.1", "tags": tags })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{added}");
+        added["lab"]["id"].as_i64().unwrap()
+    }
+
+    async fn settings(&self, id: i64, settings: Value) {
+        let (status, body) = self
+            .admin(
+                "PUT",
+                &format!("/admin/labs/{id}"),
+                Some(json!({ "settings": settings })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        kymo_server::labs::refresh_health(&self.state).await;
+    }
+
+    async fn lab_hosts(&self, body: Value) -> (StatusCode, Value) {
+        self.admin(
+            "PUT",
+            &format!("/admin/events/{}/lab-hosts", self.event_id),
+            Some(body),
+        )
+        .await
+    }
+
+    async fn assigned(&self, user: i64) -> Option<i64> {
+        sqlx::query_scalar(
+            "SELECT lab_host_id FROM event_host_assignment WHERE event_id = ? AND scorer_kind = 'user' AND scorer_id = ?",
+        )
+        .bind(self.event_id)
+        .bind(user)
+        .fetch_optional(&self.state.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn joined(&self, name: &str) -> (String, i64) {
+        let (token, id) = player(&self.w.app, name).await;
+        self.register(&token).await;
+        (token, id)
+    }
+
+    async fn player_view(&self, token: &str) -> Value {
+        let (status, body) = call(
+            &self.w.app,
+            "GET",
+            &format!("/api/v1/events/{}/lab-hosts", self.slug),
+            Some(token),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+
+    async fn switch_to(&self, token: &str, host: i64) -> (StatusCode, Value) {
+        call(
+            &self.w.app,
+            "POST",
+            &format!("/api/v1/events/{}/lab-host", self.slug),
+            Some(token),
+            Some(json!({ "lab_host_id": host })),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn load_balance_spreads_players_at_join_and_fill_first_fills_in_order() {
+    let (a, b) = (
+        lab_host_on(machine(1024)).await,
+        lab_host_on(machine(1024)).await,
+    );
+    let c = Ctx::new(roomy()).await;
+    let ha = c.lab("Lab A", &a, &["docker"]).await;
+    let hb = c.lab("Lab B", &b, &["docker"]).await;
+    for h in [ha, hb] {
+        c.settings(h, guard_settings(Some(100), true)).await;
+    }
+    c.challenge(json!({})).await;
+    let (status, body) = c
+        .lab_hosts(json!({ "placement": "load_balance", "lab_hosts": [ha, hb] }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, alice) = c.joined("alice").await;
+    let (_, bob) = c.joined("bob").await;
+    assert_eq!(
+        c.assigned(alice).await,
+        Some(ha),
+        "a tie goes to the first host"
+    );
+    assert_eq!(
+        c.assigned(bob).await,
+        Some(hb),
+        "alice counts at the event's instance memory, so bob gets the emptier host"
+    );
+
+    // Fill first, threshold 50: 256 MiB per placed player on 1024 MiB.
+    let c = Ctx::new(roomy()).await;
+    let ha = c.lab("Lab A", &a, &[]).await;
+    let hb = c.lab("Lab B", &b, &[]).await;
+    for h in [ha, hb] {
+        c.settings(h, guard_settings(Some(100), true)).await;
+    }
+    c.challenge(json!({})).await;
+    let (status, body) = c
+        .lab_hosts(
+            json!({ "placement": "fill_first", "fill_threshold_pct": 50, "lab_hosts": [ha, hb] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut placed = Vec::new();
+    for name in ["player1", "player2", "player3"] {
+        let (_, id) = c.joined(name).await;
+        placed.push(c.assigned(id).await.unwrap());
+    }
+    assert_eq!(placed, vec![ha, ha, hb]);
+}
+
+#[tokio::test]
+async fn an_unused_assignment_moves_silently_and_a_used_one_stays() {
+    let (a, b) = (lab_host().await, lab_host().await);
+    let c = Ctx::new(roomy()).await;
+    let ha = c.lab("Lab A", &a, &[]).await;
+    let hb = c.lab("Lab B", &b, &[]).await;
+    let id = c.challenge(json!({})).await;
+    c.lab_hosts(json!({ "placement": "load_balance", "lab_hosts": [ha, hb] }))
+        .await;
+    let (alice, alice_id) = c.joined("alice").await;
+    assert_eq!(c.assigned(alice_id).await, Some(ha));
+
+    // Lab A is drained before alice used it: she is moved without a word.
+    c.settings(ha, guard_settings(Some(90), false)).await;
+    let view = c.player_view(&alice).await;
+    assert_eq!(view["current"], hb, "{view}");
+    assert!(
+        !view.to_string().contains("lab host"),
+        "players are told about VPNs, never lab hosts"
+    );
+
+    c.set_state("live").await;
+    let (status, started) = c.act(&alice, "POST", id, "").await;
+    assert_eq!(status, StatusCode::CREATED, "{started}");
+    assert_eq!(b.runtime.running(), 1, "the start used her assigned host");
+
+    // Used now: draining Lab B no longer moves her.
+    c.settings(ha, guard_settings(Some(90), true)).await;
+    c.settings(hb, guard_settings(Some(90), false)).await;
+    assert_eq!(c.player_view(&alice).await["current"], hb);
+}
+
+#[tokio::test]
+async fn a_switch_needs_no_running_instance_and_revokes_the_old_vpn_client() {
+    let (a, b) = (lab_host().await, lab_host().await);
+    let c = Ctx::new(roomy()).await;
+    let ha = c.lab("Lab A", &a, &[]).await;
+    let hb = c.lab("Lab B", &b, &[]).await;
+    let id = c.challenge(json!({})).await;
+    c.lab_hosts(json!({ "placement": "load_balance", "lab_hosts": [ha, hb] }))
+        .await;
+    let (alice, alice_id) = c.joined("alice").await;
+    c.set_state("live").await;
+    assert_eq!(c.act(&alice, "POST", id, "").await.0, StatusCode::CREATED);
+    sqlx::query("INSERT INTO vpn_client (user_id, lab_host_id, idx, serial, issued_at, expires_at) VALUES (?, ?, 1, 'serial-a', 0, 9999999999)")
+        .bind(alice_id)
+        .bind(ha)
+        .execute(&c.state.pool)
+        .await
+        .unwrap();
+
+    let (status, body) = c.switch_to(&alice, hb).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body.to_string()
+            .contains("You have running instances on this VPN"),
+        "{body}"
+    );
+
+    assert_eq!(c.act(&alice, "DELETE", id, "").await.0, StatusCode::OK);
+    let (status, view) = c.switch_to(&alice, hb).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["current"], hb);
+    let left: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM vpn_client WHERE user_id = ? AND lab_host_id = ?")
+            .bind(alice_id)
+            .bind(ha)
+            .fetch_one(&c.state.pool)
+            .await
+            .unwrap();
+    let revoked: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM vpn_revoked WHERE serial = 'serial-a'")
+            .fetch_one(&c.state.pool)
+            .await
+            .unwrap();
+    assert_eq!((left, revoked), (0, 1), "one active profile at a time");
+
+    // The next start runs on the new host, once the restart cooldown has passed.
+    c.set_time_forward(31);
+    assert_eq!(c.act(&alice, "POST", id, "").await.0, StatusCode::CREATED);
+    assert_eq!((a.runtime.running(), b.runtime.running()), (0, 1));
+
+    // Switching off per event.
+    c.act(&alice, "DELETE", id, "").await;
+    c.set_state("paused").await;
+    let (status, body) = c
+        .lab_hosts(
+            json!({ "placement": "load_balance", "lab_hosts": [ha, hb], "host_switching": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(c.switch_to(&alice, ha).await.0, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn the_lab_host_set_cannot_change_while_instances_run() {
+    let (a, b) = (lab_host().await, lab_host().await);
+    let c = Ctx::new(roomy()).await;
+    let ha = c.lab("Lab A", &a, &[]).await;
+    let hb = c.lab("Lab B", &b, &[]).await;
+    let id = c.challenge(json!({})).await;
+    c.lab_hosts(json!({ "placement": "load_balance", "lab_hosts": [ha] }))
+        .await;
+    let alice = c.live_player("alice").await;
+    c.set_state("live").await;
+    assert_eq!(c.act(&alice, "POST", id, "").await.0, StatusCode::CREATED);
+    for body in [
+        json!({ "placement": "load_balance", "lab_hosts": [ha, hb] }),
+        json!({ "placement": "fill_first", "lab_hosts": [ha] }),
+        json!({ "placement": "load_balance", "lab_hosts": [ha], "instance_mode": "shared" }),
+    ] {
+        let (status, reply) = c.lab_hosts(body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    }
+    // Settings that leave the hosts alone still change.
+    let (status, reply) = c
+        .lab_hosts(
+            json!({ "placement": "load_balance", "lab_hosts": [ha], "fill_threshold_pct": 70 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    // This server alone works only with single.
+    let (status, _) = c
+        .lab_hosts(json!({ "placement": "load_balance", "lab_hosts": [] }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_host_without_the_challenges_tag_refuses_it_with_a_clear_message() {
+    let a = lab_host().await;
+    let c = Ctx::new(roomy()).await;
+    let ha = c.lab("Lab A", &a, &["docker"]).await;
+    let id = c.challenge(json!({})).await;
+    let (status, body) = c
+        .admin(
+            "PUT",
+            &format!("/admin/challenges/{id}/placement"),
+            Some(json!({ "requires_tag": "windows" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    c.lab_hosts(json!({ "placement": "load_balance", "lab_hosts": [ha] }))
+        .await;
+    let alice = c.live_player("alice").await;
+    c.set_state("live").await;
+    let (status, body) = c.act(&alice, "POST", id, "").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.to_string().contains("can run windows"), "{body}");
+    assert_eq!(a.runtime.running(), 0);
+}
+
+#[tokio::test]
+async fn the_guard_refuses_new_starts_keeps_running_ones_and_tells_the_organizers_once() {
+    // Room for five instances of 256 MiB at a guard of 100.
+    let a = lab_host_on(machine(5 * 256)).await;
+    let c = Ctx::new(roomy()).await;
+    let ha = c.lab("Lab A", &a, &[]).await;
+    c.settings(ha, guard_settings(Some(100), true)).await;
+    let id = c.challenge(json!({})).await;
+    assert_eq!(c.use_lab(Some(ha)).await.0, StatusCode::OK);
+    let mut players = Vec::new();
+    for i in 0..6 {
+        players.push(c.live_player(&format!("player{i}")).await);
+    }
+    c.set_state("live").await;
+    for p in &players[..5] {
+        let (status, body) = c.act(p, "POST", id, "").await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    let (status, body) = c.act(&players[5], "POST", id, "").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(
+        body["error"], "All VPNs are full right now. Try again in a few minutes.",
+        "{body}"
+    );
+    assert_eq!(
+        a.runtime.running(),
+        5,
+        "running instances are never touched"
+    );
+
+    kymo_server::labs::refresh_health(&c.state).await;
+    kymo_server::labs::refresh_health(&c.state).await;
+    let warnings: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM audit WHERE action = 'lab_host_warning'")
+            .fetch_one(&c.state.pool)
+            .await
+            .unwrap();
+    assert_eq!(warnings, 1, "one alert per condition");
+
+    // The pre-check refuses at once now that the host said it is at its guard.
+    let (status, _) = c.act(&players[5], "POST", id, "").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+
+    // Health samples are kept and returned.
+    let (status, history) = c
+        .admin("GET", &format!("/admin/labs/{ha}/health-history"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    assert!(
+        !history["points"].as_array().unwrap().is_empty(),
+        "{history}"
+    );
+    assert_eq!(history["guard_pct"], 100);
+}
+
+#[tokio::test]
+async fn an_older_host_without_memory_numbers_still_places_and_runs() {
+    let a = lab_host_on(kymo_lab::capacity::MachineSource::None).await;
+    let c = Ctx::new(roomy()).await;
+    let ha = c.lab("Lab A", &a, &[]).await;
+    let id = c.challenge(json!({})).await;
+    c.lab_hosts(json!({ "placement": "load_balance", "lab_hosts": [ha] }))
+        .await;
+    let alice = c.live_player("alice").await;
+    c.set_state("live").await;
+    let (_, pool) = c
+        .admin(
+            "GET",
+            &format!("/admin/events/{}/lab-hosts", c.event_id),
+            None,
+        )
+        .await;
+    assert_eq!(pool["hosts"][0]["estimated"], true, "{pool}");
+    assert_eq!(c.act(&alice, "POST", id, "").await.0, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn a_shared_instance_is_booted_once_joined_by_others_and_removed_by_the_last_leave() {
+    let a = lab_host().await;
+    let c = Ctx::new(roomy()).await;
+    let ha = c.lab("Lab A", &a, &[]).await;
+    let id = c.challenge(json!({})).await;
+    let (status, body) = c
+        .admin(
+            "PUT",
+            &format!("/admin/challenges/{id}/placement"),
+            Some(json!({ "shareable": true, "max_users_per_instance": 2 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(c.use_lab(Some(ha)).await.0, StatusCode::OK);
+    let (status, body) = c
+        .lab_hosts(json!({ "placement": "single", "instance_mode": "shared" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let alice = c.live_player("alice").await;
+    let bob = c.live_player("bob").await;
+    let carol = c.live_player("carol").await;
+    c.set_state("live").await;
+
+    let (_, first) = c.act(&alice, "POST", id, "").await;
+    let (_, second) = c.act(&bob, "POST", id, "").await;
+    assert_eq!(first["id"], second["id"], "bob joined alice's instance");
+    assert_eq!(a.runtime.running(), 1);
+    let (_, third) = c.act(&carol, "POST", id, "").await;
+    assert_ne!(
+        third["id"], first["id"],
+        "two per instance: carol gets a replica"
+    );
+    assert_eq!(a.runtime.running(), 2);
+
+    assert_eq!(c.act(&alice, "DELETE", id, "").await.0, StatusCode::OK);
+    assert_eq!(a.runtime.running(), 2, "bob still uses it");
+    assert_eq!(c.act(&bob, "DELETE", id, "").await.0, StatusCode::OK);
+    assert_eq!(a.runtime.running(), 1, "the last leave removed it");
+    assert_eq!(
+        c.act(&carol, "POST", id, "/restart").await.0,
+        StatusCode::CONFLICT
+    );
+}
+
+#[tokio::test]
+async fn shared_instances_need_a_static_flag() {
+    let c = Ctx::new(roomy()).await;
+    let id = c.challenge(json!({})).await;
+    // A flag made for each participant.
+    sqlx::query("UPDATE challenge SET flag_mode = 'dynamic' WHERE id = ?")
+        .bind(id)
+        .execute(&c.state.pool)
+        .await
+        .unwrap();
+    let (status, body) = c
+        .admin(
+            "PUT",
+            &format!("/admin/challenges/{id}/placement"),
+            Some(json!({ "shareable": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.to_string()
+            .contains("shared instances need a static flag"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_valid_flag_stops_the_players_instance_unless_the_event_keeps_it() {
+    let c = Ctx::new(Policy {
+        max_concurrent: 2,
+        ..roomy()
+    })
+    .await;
+    let id = c.challenge(json!({})).await;
+    let kept = c.challenge(json!({ "title": "Kept" })).await;
+    let alice = c.live_player("alice").await;
+    c.set_state("live").await;
+    let submit = |challenge: i64, flag: &'static str| {
+        let c = &c;
+        let alice = alice.clone();
+        async move {
+            call(
+                &c.w.app,
+                "POST",
+                &format!("/api/v1/events/{}/challenges/{challenge}/submit", c.slug),
+                Some(&alice),
+                Some(json!({ "flag": flag })),
+            )
+            .await
+        }
+    };
+
+    let (status, started) = c.act(&alice, "POST", id, "").await;
+    assert_eq!(status, StatusCode::CREATED, "{started}");
+    assert_eq!(c.fake.running_count(), 1);
+    // A wrong flag leaves it running.
+    let (_, wrong) = submit(id, "KYMO{nope}").await;
+    assert_eq!(wrong["correct"], false, "{wrong}");
+    assert_eq!(c.fake.running_count(), 1);
+    // The right one solves it and the instance is gone, the same way a player stop ends it.
+    let (status, solved) = submit(id, FLAG).await;
+    assert_eq!(status, StatusCode::OK, "{solved}");
+    assert_eq!(solved["correct"], true);
+    assert_eq!(solved["instance_stopped"], true, "{solved}");
+    assert_eq!(c.fake.running_count(), 0);
+    let (_, now) = c.act(&alice, "GET", id, "").await;
+    assert_eq!(now["state"], "stopped", "{now}");
+
+    // An event that keeps solved instances leaves them running.
+    sqlx::query("UPDATE event SET stop_on_solve = 0 WHERE id = ?")
+        .bind(c.event_id)
+        .execute(&c.state.pool)
+        .await
+        .unwrap();
+    let (status, _) = c.act(&alice, "POST", kept, "").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, solved) = submit(kept, FLAG).await;
+    assert_eq!(solved["correct"], true, "{solved}");
+    assert!(solved.get("instance_stopped").is_none(), "{solved}");
+    assert_eq!(c.fake.running_count(), 1);
+}
+
+#[tokio::test]
+async fn a_machine_without_a_vpn_lists_its_forwarded_ports_and_one_on_a_vpn_is_a_bare_address() {
+    let c = Ctx::new(roomy()).await;
+    c.fake.set_extras(
+        vec![kymo_instances::ExtraPort {
+            name: "https".into(),
+            guest: 443,
+            host: 41198,
+        }],
+        None,
+    );
+    let id = c.challenge(json!({})).await;
+    let alice = c.live_player("alice").await;
+    c.set_state("live").await;
+    let (status, started) = c.act(&alice, "POST", id, "").await;
+    assert_eq!(status, StatusCode::CREATED, "{started}");
+    let port = started["port"].as_i64().unwrap();
+    let mark = |sql: &'static str| {
+        let c = &c;
+        async move { sqlx::query(sql).execute(&c.state.pool).await.unwrap() }
+    };
+
+    // Published ports: the forwarded ones are the only way in, so the player gets them all.
+    mark("UPDATE instance SET machine = 1").await;
+    let (_, shown) = c.act(&alice, "GET", id, "").await;
+    assert_eq!(shown["machine"], true, "{shown}");
+    assert_eq!(shown["port"], port, "{shown}");
+    assert_eq!(
+        shown["services"],
+        json!([{ "name": "https", "port": 41198 }])
+    );
+
+    // On the player's lab network every port is open: the address alone, the player scans it.
+    mark("UPDATE instance SET lab_ip = '10.77.0.5'").await;
+    let (_, shown) = c.act(&alice, "GET", id, "").await;
+    assert_eq!(shown["host"], "10.77.0.5", "{shown}");
+    assert!(shown["port"].is_null(), "{shown}");
+    assert_eq!(shown["services"], json!([]));
 }

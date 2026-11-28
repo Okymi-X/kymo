@@ -101,7 +101,7 @@ export function DefaultHome({ home }: { home: HomeContent }) {
       <section className="flex flex-col items-start gap-5 py-4 sm:py-8">
         {signedIn ? (
           <>
-            <h1 className="text-3xl font-semibold leading-tight tracking-[-0.03em] sm:text-4xl">
+            <h1 className="max-w-full text-3xl font-semibold leading-tight tracking-[-0.03em] [overflow-wrap:anywhere] sm:text-4xl">
               {home.welcome}
               {who?.username ? `, ${who.username}` : ''}
             </h1>

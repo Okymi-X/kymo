@@ -48,9 +48,27 @@ pub struct EventRow {
     /// applies. The same default for a Jeopardy event or a tournament.
     pub max_starts: i64,
     pub created_at: i64,
+    /// How participants are spread over the event's lab hosts: `single`, `load_balance` or
+    /// `fill_first`.
+    pub placement: String,
+    /// For `fill_first`: how full a host gets before the next one takes players.
+    pub fill_threshold_pct: i64,
+    /// `dedicated` or `shared`.
+    pub instance_mode: String,
+    /// Whether participants may move to another host of the event themselves.
+    pub host_switching: bool,
+    /// Instances a player who has started nothing yet is expected to run, for placement.
+    pub expected_instances_per_player: i64,
+    /// Stop a participant's instance once they have finished its challenge.
+    pub stop_on_solve: bool,
 }
 
 impl EventRow {
+    /// True when the event spreads its participants over several lab hosts.
+    pub fn pooled(&self) -> bool {
+        self.placement != "single"
+    }
+
     pub fn schedule(&self) -> EventSchedule {
         EventSchedule {
             registration_opens: self.registration_opens,
@@ -133,6 +151,12 @@ pub struct EventOut {
     pub lab_host_id: Option<i64>,
     pub max_starts: i64,
     pub created_at: i64,
+    pub placement: String,
+    pub fill_threshold_pct: i64,
+    pub instance_mode: String,
+    pub host_switching: bool,
+    pub expected_instances_per_player: i64,
+    pub stop_on_solve: bool,
 }
 
 impl EventOut {
@@ -176,6 +200,12 @@ impl EventOut {
             lab_host_id: row.lab_host_id,
             max_starts: row.max_starts,
             created_at: row.created_at,
+            placement: row.placement,
+            fill_threshold_pct: row.fill_threshold_pct,
+            instance_mode: row.instance_mode,
+            host_switching: row.host_switching,
+            expected_instances_per_player: row.expected_instances_per_player,
+            stop_on_solve: row.stop_on_solve,
         })
     }
 }
@@ -246,13 +276,11 @@ impl EventFields {
         {
             return bad("team sizes are 1 to 50 and the minimum cannot exceed the maximum");
         }
-        if self.description.chars().count() > MAX_DESCRIPTION
-            || self
-                .description
-                .chars()
-                .any(|c| crate::text::is_hidden_char(c) && c != '\n')
-        {
-            return bad("the description is at most 2000 characters of plain text");
+        if let Some(found) = crate::text::first_hidden(&self.description, &['\n']) {
+            return Err(crate::text::hidden_error("the description", &found));
+        }
+        if self.description.chars().count() > MAX_DESCRIPTION {
+            return bad("the description is at most 2000 characters");
         }
         Ok(())
     }
@@ -427,6 +455,21 @@ pub async fn list(pool: &SqlitePool, public: bool) -> Result<Vec<EventRow>, ApiE
     Ok(sqlx::query_as(sql).fetch_all(pool).await?)
 }
 
+/// Whether another event has this name, ignoring case, so two events cannot pass for one.
+pub async fn name_taken(
+    pool: &SqlitePool,
+    name: &str,
+    except: Option<i64>,
+) -> Result<bool, ApiError> {
+    let rows: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM event")
+        .fetch_all(pool)
+        .await?;
+    let wanted = name.to_lowercase();
+    Ok(rows
+        .iter()
+        .any(|(id, n)| Some(*id) != except && n.to_lowercase() == wanted))
+}
+
 pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ApiError> {
     sqlx::query("DELETE FROM event WHERE id = ?")
         .bind(id)
@@ -590,6 +633,76 @@ pub async fn set_lab_host(
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// How an event uses its lab hosts, as one validated write.
+pub struct LabHosts<'a> {
+    pub placement: &'a str,
+    pub fill_threshold_pct: i64,
+    pub instance_mode: &'a str,
+    pub host_switching: bool,
+    pub expected_instances_per_player: i64,
+    pub stop_on_solve: bool,
+    /// In order: `fill_first` fills the first one first. Empty for `single`.
+    pub hosts: &'a [i64],
+}
+
+pub const PLACEMENTS: [&str; 3] = ["single", "load_balance", "fill_first"];
+pub const INSTANCE_MODES: [&str; 2] = ["dedicated", "shared"];
+
+/// Writes the host set and its settings. For an aggregated event the event's own lab host
+/// becomes the first of the set, so what reads `lab_host_id` alone (code judging, the readiness
+/// list) still finds a host. Assignments to hosts that left the set are dropped.
+pub async fn set_lab_hosts(pool: &SqlitePool, id: i64, lab: &LabHosts<'_>) -> Result<(), ApiError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE event SET placement = ?, fill_threshold_pct = ?, instance_mode = ?, host_switching = ?, expected_instances_per_player = ?, stop_on_solve = ? WHERE id = ?")
+        .bind(lab.placement)
+        .bind(lab.fill_threshold_pct)
+        .bind(lab.instance_mode)
+        .bind(lab.host_switching)
+        .bind(lab.expected_instances_per_player)
+        .bind(lab.stop_on_solve)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM event_lab_host WHERE event_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    for (position, host) in lab.hosts.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO event_lab_host (event_id, lab_host_id, position) VALUES (?, ?, ?)",
+        )
+        .bind(id)
+        .bind(host)
+        .bind(i64::try_from(position).unwrap_or(i64::MAX))
+        .execute(&mut *tx)
+        .await?;
+    }
+    if let Some(first) = lab.hosts.first() {
+        sqlx::query("UPDATE event SET lab_host_id = ? WHERE id = ?")
+            .bind(first)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("DELETE FROM event_host_assignment WHERE event_id = ? AND lab_host_id NOT IN (SELECT lab_host_id FROM event_lab_host WHERE event_id = ?)")
+        .bind(id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The event's pool of lab hosts, in order.
+pub async fn lab_pool(pool: &SqlitePool, id: i64) -> Result<Vec<i64>, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT lab_host_id FROM event_lab_host WHERE event_id = ? ORDER BY position",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?)
 }
 
 /// Someone who could be added to an event: an account in a solo event, a team in a team event.

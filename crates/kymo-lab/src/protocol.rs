@@ -59,6 +59,9 @@ pub struct CreateRequest {
     /// says, or keeps it for the Verifier. Absent for an ordinary instance.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flags: Vec<RunFlag>,
+    /// How the platform wants the host guarded. Absent (an older platform) starts no guard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission: Option<crate::guard::Admission>,
 }
 
 /// A private lab network (made with `PUT /v1/vpn/labs/{network}`) and the instance's place in it.
@@ -141,6 +144,35 @@ pub struct HealthInfo {
     /// True when the lab host refuses to publish ports: every instance must sit on a lab network.
     #[serde(default)]
     pub vpn_only: bool,
+    /// The machine and the guard. All optional: an older lab host sends none of them, and the
+    /// platform then measures it by its instance count alone.
+    #[serde(default)]
+    pub mem_total_mb: Option<u64>,
+    /// Real use: total minus `MemAvailable`.
+    #[serde(default)]
+    pub mem_used_mb: Option<u64>,
+    /// Manifest memory of instances accepted but not settled yet.
+    #[serde(default)]
+    pub memory_starting_mb: Option<u64>,
+    /// Manifest memory of every instance here.
+    #[serde(default)]
+    pub memory_reserved_mb: Option<u64>,
+    #[serde(default)]
+    pub disk_total_mb: Option<u64>,
+    #[serde(default)]
+    pub disk_free_mb: Option<u64>,
+    /// Busy percentage since the previous health answer.
+    #[serde(default)]
+    pub cpu_load: Option<u32>,
+    /// Instances accepted and not settled yet, out of `running`.
+    #[serde(default)]
+    pub starting: Option<usize>,
+    /// 0 to 100, by the guard settings the platform last sent.
+    #[serde(default)]
+    pub fullness: Option<u32>,
+    /// The host takes no new instance until it is 5 points below its guard.
+    #[serde(default)]
+    pub guard_active: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

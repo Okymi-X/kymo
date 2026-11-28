@@ -22,6 +22,31 @@ pub struct LabHostRow {
     pub vpn_host: Option<String>,
     pub vpn_port: Option<i64>,
     pub vpn_only: bool,
+    /// What it can run, comma separated, lower case (`docker,vm,windows`).
+    pub tags: String,
+    /// Off drains the host: no new players, running instances stay.
+    pub placement_enabled: bool,
+    /// At or above it the host takes no new instance; none switches the guard off.
+    pub guard_pct: Option<i64>,
+    /// Memory kept for the machine itself; none is the larger of 4 GiB and 10 percent.
+    pub headroom_mb: Option<i64>,
+    /// `actual` or `manifest`.
+    pub capacity_basis: String,
+    pub alert_critical_pct: i64,
+    pub settle_secs: Option<i64>,
+    pub mem_total_mb: Option<i64>,
+    pub mem_used_mb: Option<i64>,
+    pub memory_starting_mb: Option<i64>,
+    pub memory_reserved_mb: Option<i64>,
+    pub disk_total_mb: Option<i64>,
+    pub disk_free_mb: Option<i64>,
+    pub cpu_pct: Option<i64>,
+    pub running: Option<i64>,
+    pub starting: Option<i64>,
+    pub max_instances: Option<i64>,
+    /// As the lab host computed it at the last check; none from an older lab host.
+    pub fullness: Option<i64>,
+    pub guard_active: bool,
 }
 
 /// A lab host as the admin API shows it: everything except the token.
@@ -43,6 +68,10 @@ pub struct LabHostOut {
     pub events: i64,
     /// Instances running here right now.
     pub live_instances: i64,
+    pub tags: Vec<String>,
+    pub settings: GuardSettings,
+    /// The machine as it last reported itself, if it did.
+    pub health: HealthOut,
 }
 
 #[derive(Debug, Serialize)]
@@ -53,9 +82,98 @@ pub struct LabVpnOut {
     pub only: bool,
 }
 
+/// How the host is protected, as an organizer sets it.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct GuardSettings {
+    pub placement_enabled: bool,
+    pub guard_pct: Option<i64>,
+    pub headroom_mb: Option<i64>,
+    pub capacity_basis: String,
+    pub alert_critical_pct: i64,
+    pub settle_secs: Option<i64>,
+}
+
+/// The last health report, for pages and placement.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, Default)]
+pub struct HealthOut {
+    pub mem_total_mb: Option<i64>,
+    pub mem_used_mb: Option<i64>,
+    pub memory_starting_mb: Option<i64>,
+    pub disk_total_mb: Option<i64>,
+    pub disk_free_mb: Option<i64>,
+    pub cpu_pct: Option<i64>,
+    pub running: Option<i64>,
+    pub starting: Option<i64>,
+    pub max_instances: Option<i64>,
+    pub fullness: Option<i64>,
+    pub guard_active: bool,
+    /// True when the host reports no memory: fullness is estimated from its instance count.
+    pub estimated: bool,
+}
+
 impl LabHostRow {
+    pub fn tag_list(&self) -> Vec<String> {
+        self.tags
+            .split(',')
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    pub fn has_tag(&self, tag: &str) -> bool {
+        self.tags.split(',').any(|t| t == tag)
+    }
+
+    pub fn health(&self) -> HealthOut {
+        HealthOut {
+            mem_total_mb: self.mem_total_mb,
+            mem_used_mb: self.mem_used_mb,
+            memory_starting_mb: self.memory_starting_mb,
+            disk_total_mb: self.disk_total_mb,
+            disk_free_mb: self.disk_free_mb,
+            cpu_pct: self.cpu_pct,
+            running: self.running,
+            starting: self.starting,
+            max_instances: self.max_instances,
+            fullness: self.fullness,
+            guard_active: self.guard_active,
+            estimated: self.mem_total_mb.is_none(),
+        }
+    }
+
+    pub fn settings(&self) -> GuardSettings {
+        GuardSettings {
+            placement_enabled: self.placement_enabled,
+            guard_pct: self.guard_pct,
+            headroom_mb: self.headroom_mb,
+            capacity_basis: self.capacity_basis.clone(),
+            alert_critical_pct: self.alert_critical_pct,
+            settle_secs: self.settle_secs,
+        }
+    }
+
+    /// What the lab host is told to enforce with every start.
+    pub fn admission(&self) -> kymo_lab::guard::Admission {
+        kymo_lab::guard::Admission {
+            guard_pct: self.guard_pct.and_then(|g| u32::try_from(g).ok()),
+            headroom_mb: self.headroom_mb.and_then(|h| u64::try_from(h).ok()),
+            basis: if self.capacity_basis == "manifest" {
+                kymo_lab::guard::Basis::Manifest
+            } else {
+                kymo_lab::guard::Basis::Actual
+            },
+            settle_secs: self.settle_secs.and_then(|s| u32::try_from(s).ok()),
+        }
+    }
+
     pub fn out(self, events: i64, live_instances: i64) -> LabHostOut {
+        let tags = self.tag_list();
+        let settings = self.settings();
+        let health = self.health();
         LabHostOut {
+            tags,
+            settings,
+            health,
             id: self.id,
             name: self.name,
             api_url: self.api_url,
@@ -87,6 +205,8 @@ pub struct LabFields {
     pub fingerprint: Option<String>,
     pub public_host: Option<String>,
     pub enabled: Option<bool>,
+    pub tags: Option<Vec<String>>,
+    pub settings: Option<GuardSettings>,
 }
 
 pub fn check_name(name: &str) -> Result<String, ApiError> {
@@ -103,6 +223,72 @@ pub fn check_name(name: &str) -> Result<String, ApiError> {
                 .into(),
         ))
     }
+}
+
+/// Tags as stored: lower case, sorted, without repeats. Each is 1 to 24 letters, digits, `-` or
+/// `_`; at most 12.
+pub fn check_tags(tags: &[String]) -> Result<String, ApiError> {
+    let mut out: Vec<String> = Vec::new();
+    for tag in tags {
+        let tag = check_tag(tag)?;
+        if !out.contains(&tag) {
+            out.push(tag);
+        }
+    }
+    if out.len() > 12 {
+        return Err(ApiError::BadRequest(
+            "a lab host has at most 12 tags".into(),
+        ));
+    }
+    out.sort();
+    Ok(out.join(","))
+}
+
+/// One capability tag, normalised to lower case.
+pub fn check_tag(tag: &str) -> Result<String, ApiError> {
+    let tag = tag.trim().to_ascii_lowercase();
+    let ok = (1..=24).contains(&tag.len())
+        && tag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if ok {
+        Ok(tag)
+    } else {
+        Err(ApiError::BadRequest(
+            "a tag is 1 to 24 letters, digits, dashes or underscores, such as docker, vm or windows"
+                .into(),
+        ))
+    }
+}
+
+/// Guard settings within their ranges.
+pub fn check_settings(g: &GuardSettings) -> Result<GuardSettings, ApiError> {
+    if g.guard_pct.is_some_and(|p| !(1..=100).contains(&p)) {
+        return Err(ApiError::BadRequest(
+            "the guard is 1 to 100 percent, or off".into(),
+        ));
+    }
+    if g.headroom_mb.is_some_and(|h| h < 0) {
+        return Err(ApiError::BadRequest(
+            "the headroom cannot be negative".into(),
+        ));
+    }
+    if !["actual", "manifest"].contains(&g.capacity_basis.as_str()) {
+        return Err(ApiError::BadRequest(
+            "the capacity basis is actual or manifest".into(),
+        ));
+    }
+    if !(1..=100).contains(&g.alert_critical_pct) {
+        return Err(ApiError::BadRequest(
+            "the critical alert is 1 to 100 percent".into(),
+        ));
+    }
+    if g.settle_secs.is_some_and(|s| !(0..=3600).contains(&s)) {
+        return Err(ApiError::BadRequest(
+            "the settle time is 0 to 3600 seconds".into(),
+        ));
+    }
+    Ok(g.clone())
 }
 
 pub fn check_url(url: &str) -> Result<String, ApiError> {
@@ -181,8 +367,9 @@ pub async fn get(pool: &SqlitePool, id: i64) -> Result<LabHostRow, ApiError> {
 
 pub async fn counts(pool: &SqlitePool, id: i64) -> Result<(i64, i64), ApiError> {
     let events: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM event WHERE lab_host_id = ? OR id IN (SELECT event_id FROM challenge WHERE lab_host_id = ?)",
+        "SELECT COUNT(*) FROM event WHERE lab_host_id = ? OR id IN (SELECT event_id FROM challenge WHERE lab_host_id = ?) OR id IN (SELECT event_id FROM event_lab_host WHERE lab_host_id = ?)",
     )
+    .bind(id)
     .bind(id)
     .bind(id)
     .fetch_one(pool)
@@ -267,13 +454,28 @@ pub async fn update(pool: &SqlitePool, id: i64, fields: &LabFields) -> Result<()
         None => current.public_host.clone(),
     };
     let enabled = fields.enabled.unwrap_or(current.enabled);
-    sqlx::query("UPDATE lab_host SET name = ?, api_url = ?, token = ?, fingerprint = ?, public_host = ?, enabled = ? WHERE id = ?")
+    let tags = match &fields.tags {
+        Some(t) => check_tags(t)?,
+        None => current.tags.clone(),
+    };
+    let settings = match &fields.settings {
+        Some(g) => check_settings(g)?,
+        None => current.settings(),
+    };
+    sqlx::query("UPDATE lab_host SET name = ?, api_url = ?, token = ?, fingerprint = ?, public_host = ?, enabled = ?, tags = ?, placement_enabled = ?, guard_pct = ?, headroom_mb = ?, capacity_basis = ?, alert_critical_pct = ?, settle_secs = ? WHERE id = ?")
         .bind(name)
         .bind(url)
         .bind(token)
         .bind(fingerprint)
         .bind(host)
         .bind(enabled)
+        .bind(tags)
+        .bind(settings.placement_enabled)
+        .bind(settings.guard_pct)
+        .bind(settings.headroom_mb)
+        .bind(&settings.capacity_basis)
+        .bind(settings.alert_critical_pct)
+        .bind(settings.settle_secs)
         .bind(id)
         .execute(pool)
         .await?;
@@ -341,6 +543,52 @@ pub async fn record_vpn(
         .bind(vpn.map(|v| v.host.as_str()))
         .bind(vpn.map(|v| i64::from(v.port)))
         .bind(vpn.is_some() && only)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Remembers what the lab host said about its machine, load and guard. A host too old to report
+/// them keeps none, and is measured by its instance count. A host with no tags yet gets the
+/// runtimes it reports (`docker`, `vm`) as a start.
+pub async fn record_health(
+    pool: &SqlitePool,
+    id: i64,
+    health: &kymo_lab::HealthInfo,
+) -> Result<(), ApiError> {
+    let n = |v: Option<u64>| v.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
+    let count = |v: usize| i64::try_from(v).unwrap_or(i64::MAX);
+    let fullness = health.fullness.map(i64::from).or_else(|| {
+        // An older host: its instance slots are all there is to go by.
+        (health.max_instances > 0).then(|| {
+            i64::try_from(
+                (health.running * 100)
+                    .div_ceil(health.max_instances)
+                    .min(100),
+            )
+            .unwrap_or(100)
+        })
+    });
+    sqlx::query("UPDATE lab_host SET mem_total_mb = ?, mem_used_mb = ?, memory_starting_mb = ?, memory_reserved_mb = ?, disk_total_mb = ?, disk_free_mb = ?, cpu_pct = ?, running = ?, starting = ?, max_instances = ?, fullness = ?, guard_active = ? WHERE id = ?")
+        .bind(n(health.mem_total_mb))
+        .bind(n(health.mem_used_mb))
+        .bind(n(health.memory_starting_mb))
+        .bind(n(health.memory_reserved_mb))
+        .bind(n(health.disk_total_mb))
+        .bind(n(health.disk_free_mb))
+        .bind(health.cpu_load.map(i64::from))
+        .bind(count(health.running))
+        .bind(health.starting.map(count))
+        .bind(count(health.max_instances))
+        .bind(fullness)
+        .bind(health.guard_active)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    let tags = check_tags(&health.runtimes)?;
+    sqlx::query("UPDATE lab_host SET tags = ? WHERE id = ? AND tags = ''")
+        .bind(tags)
         .bind(id)
         .execute(pool)
         .await?;

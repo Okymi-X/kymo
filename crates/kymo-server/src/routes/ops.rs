@@ -24,7 +24,7 @@ pub const BUNDLE_BODY_LIMIT: usize = 256 * 1024 * 1024;
 
 /// Liveness for load balancers: no details, no authentication.
 pub async fn live(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
-    if ops::database_ok(&state.pool).await {
+    if ops::database_ok(&state.pool).await && ops::database_writable(&state.pool).await {
         (StatusCode::OK, Json(json!({ "status": "ok" })))
     } else {
         (

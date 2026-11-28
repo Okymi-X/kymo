@@ -82,10 +82,22 @@ pub async fn owner_of_value(
     challenge_id: i64,
     value: &str,
 ) -> Result<Option<(String, i64)>, ApiError> {
+    Ok(owner_and_user(pool, challenge_id, value)
+        .await?
+        .map(|(kind, id, _)| (kind, id)))
+}
+
+/// Who a flag was generated for, and the user behind it: the one who started the run that made
+/// it, or for a challenge that starts nothing the player (the captain for a team).
+pub async fn owner_and_user(
+    pool: &SqlitePool,
+    challenge_id: i64,
+    value: &str,
+) -> Result<Option<(String, i64, Option<i64>)>, ApiError> {
     Ok(sqlx::query_as(
-        "SELECT i.scorer_kind, i.scorer_id FROM instance_flag f JOIN instance i ON i.id = f.instance_id WHERE i.challenge_id = ? AND f.value = ? \
+        "SELECT i.scorer_kind, i.scorer_id, i.user_id FROM instance_flag f JOIN instance i ON i.id = f.instance_id WHERE i.challenge_id = ? AND f.value = ? \
          UNION ALL \
-         SELECT scorer_kind, scorer_id FROM participant_flag WHERE challenge_id = ? AND value = ? LIMIT 1",
+         SELECT scorer_kind, scorer_id, CASE scorer_kind WHEN 'user' THEN scorer_id ELSE (SELECT user_id FROM player_team_member WHERE team_id = participant_flag.scorer_id AND role = 'owner' LIMIT 1) END FROM participant_flag WHERE challenge_id = ? AND value = ? LIMIT 1",
     )
     .bind(challenge_id)
     .bind(value)

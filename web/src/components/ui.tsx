@@ -2,6 +2,7 @@ import { Search } from 'lucide-react'
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
+  KeyboardEvent,
   ReactNode,
   SelectHTMLAttributes,
   TextareaHTMLAttributes,
@@ -110,16 +111,46 @@ interface SegmentedProps<T extends string> {
   onChange: (value: T) => void
 }
 
+/**
+ * Arrow keys, Home and End for a radio group, as the ARIA pattern expects: the group is one tab
+ * stop and the arrows choose and move focus together.
+ */
+export function radioKeys<T>(e: KeyboardEvent<HTMLElement>, values: T[], value: T, onChange: (value: T) => void) {
+  const at = values.indexOf(value)
+  const last = values.length - 1
+  const next =
+    e.key === 'ArrowRight' || e.key === 'ArrowDown'
+      ? at >= last ? 0 : at + 1
+      : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+        ? at <= 0 ? last : at - 1
+        : e.key === 'Home'
+          ? 0
+          : e.key === 'End'
+            ? last
+            : null
+  if (next === null || values.length === 0) return
+  e.preventDefault()
+  onChange(values[next])
+  const radios = e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')
+  requestAnimationFrame(() => radios[next]?.focus())
+}
+
 /** A single choice among a few options, shown as one pill with a sliding highlight. */
 export function Segmented<T extends string>({ label, value, options, onChange }: SegmentedProps<T>) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex max-w-full gap-0.5 self-start overflow-x-auto rounded-control border border-field-line bg-field p-0.5">
+    <div
+      role="radiogroup"
+      aria-label={label}
+      onKeyDown={(e) => radioKeys(e, options.map((o) => o.value), value, onChange)}
+      className="inline-flex max-w-full gap-0.5 self-start overflow-x-auto rounded-control border border-field-line bg-field p-0.5"
+    >
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
           role="radio"
           aria-checked={value === o.value}
+          tabIndex={value === o.value ? 0 : -1}
           onClick={() => onChange(o.value)}
           className={`h-9 shrink-0 whitespace-nowrap rounded-[calc(var(--radius-control)-2px)] px-3.5 text-sm font-medium transition-[background-color,color,box-shadow] duration-150 ${value === o.value ? 'bg-ink text-bg shadow-[var(--shadow-card)]' : 'text-muted hover:text-ink'}`}
         >

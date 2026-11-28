@@ -59,13 +59,62 @@ impl TryFrom<UserRow> for UserOut {
     }
 }
 
+/// Names that read as the platform or its staff.
+const RESERVED_USERNAMES: &[&str] = &[
+    "admin",
+    "administrator",
+    "root",
+    "system",
+    "kymo",
+    "staff",
+    "organizer",
+    "organiser",
+    "moderator",
+    "support",
+    "official",
+];
+
+/// Refuses a display name that is another account's username, which would let a player pass for
+/// that account on the scoreboard.
+pub async fn check_display_name_free(
+    pool: &SqlitePool,
+    user_id: i64,
+    name: &str,
+) -> Result<(), ApiError> {
+    let other: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM user WHERE username = ? COLLATE NOCASE AND id <> ?")
+            .bind(name)
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?;
+    if other.is_some()
+        || RESERVED_USERNAMES
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(name))
+    {
+        return Err(ApiError::Conflict(
+            "that display name is another account's username, choose another".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn check_username(raw: &str) -> Result<&str, ApiError> {
     let len = raw.chars().count();
     let ok = (MIN_USERNAME..=MAX_USERNAME).contains(&len)
-        && !raw.chars().any(is_hidden_char)
+        && !crate::text::screened(raw).any(is_hidden_char)
         && raw
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if ok
+        && RESERVED_USERNAMES
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(raw))
+    {
+        return Err(ApiError::BadRequest(
+            "that username is reserved, because players would take it for staff".into(),
+        ));
+    }
     if ok {
         Ok(raw)
     } else {
@@ -79,9 +128,7 @@ pub fn check_username(raw: &str) -> Result<&str, ApiError> {
 pub fn check_email(raw: &str) -> Result<String, ApiError> {
     let email = raw.trim().to_lowercase();
     let valid = email.len() <= MAX_EMAIL
-        && !email
-            .chars()
-            .any(|c| is_hidden_char(c) || c.is_whitespace())
+        && !crate::text::screened(&email).any(|c| is_hidden_char(c) || c.is_whitespace())
         && email.split_once('@').is_some_and(|(local, domain)| {
             !local.is_empty()
                 && !domain.contains('@')
@@ -100,25 +147,28 @@ pub fn check_email(raw: &str) -> Result<String, ApiError> {
 
 pub fn check_display_name(raw: &str) -> Result<String, ApiError> {
     let name = raw.trim();
-    if name.is_empty()
-        || name.chars().count() > MAX_DISPLAY_NAME
-        || name.chars().any(is_hidden_char)
-    {
+    if let Some(found) = crate::text::first_hidden(name, &[]) {
+        return Err(crate::text::hidden_error("the display name", &found));
+    }
+    if name.is_empty() || name.chars().count() > MAX_DISPLAY_NAME {
         return Err(ApiError::BadRequest(format!(
-            "the display name is 1 to {MAX_DISPLAY_NAME} characters of plain text"
+            "the display name is 1 to {MAX_DISPLAY_NAME} characters"
         )));
     }
     Ok(name.to_owned())
 }
 
 pub fn check_bio(raw: &str) -> Result<String, ApiError> {
-    let bio = raw.trim();
-    if bio.chars().count() > MAX_BIO || bio.chars().any(|c| is_hidden_char(c) && c != '\n') {
+    let bio = crate::text::normalize_lines(raw.trim());
+    if let Some(found) = crate::text::first_hidden(&bio, &['\n']) {
+        return Err(crate::text::hidden_error("the bio", &found));
+    }
+    if bio.chars().count() > MAX_BIO {
         return Err(ApiError::BadRequest(format!(
-            "the bio is at most {MAX_BIO} characters of plain text"
+            "the bio is at most {MAX_BIO} characters"
         )));
     }
-    Ok(bio.to_owned())
+    Ok(bio)
 }
 
 pub async fn registration_open(pool: &SqlitePool) -> Result<bool, ApiError> {
@@ -140,7 +190,9 @@ pub async fn contact(pool: &SqlitePool) -> Result<String, ApiError> {
 
 pub async fn set_contact(pool: &SqlitePool, raw: &str) -> Result<String, ApiError> {
     let text = raw.trim();
-    if text.chars().count() > MAX_CONTACT || text.chars().any(|c| is_hidden_char(c) || c == '\n') {
+    if text.chars().count() > MAX_CONTACT
+        || crate::text::screened(text).any(|c| is_hidden_char(c) || c == '\n')
+    {
         return Err(ApiError::BadRequest(format!(
             "the contact line is at most {MAX_CONTACT} characters of plain text on one line"
         )));

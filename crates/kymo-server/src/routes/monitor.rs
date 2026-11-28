@@ -255,7 +255,9 @@ async fn apply_ban(
     let subject = parse_subject(kind, subject_raw)
         .ok_or_else(|| bad("subject is an IP address, or a user id"))?;
     let reason = reason.trim();
-    if reason.is_empty() || reason.chars().count() > 200 || reason.chars().any(text::is_hidden_char)
+    if reason.is_empty()
+        || reason.chars().count() > 200
+        || crate::text::screened(reason).any(text::is_hidden_char)
     {
         return Err(bad("give a reason of at most 200 characters"));
     }
@@ -316,6 +318,9 @@ async fn apply_ban(
     reload(state).await?;
     if kind == BanKind::User {
         crate::vpn::sync_quiet(state).await;
+        if let Ok(user_id) = subject.parse::<i64>() {
+            crate::notify::hooks::account_ban(state, user_id, true).await;
+        }
     }
     Ok(id)
 }
@@ -370,6 +375,9 @@ pub async fn lift_ban(
     reload(&state).await?;
     if ban.kind == "user" {
         crate::vpn::sync_quiet(&state).await;
+        if let Ok(user_id) = ban.subject.parse::<i64>() {
+            crate::notify::hooks::account_ban(&state, user_id, false).await;
+        }
     }
     Ok(Json(json!(store::ban_by_id(&state.pool, id).await?)))
 }
@@ -478,7 +486,9 @@ pub async fn dismiss_alert(
     Json(body): Json<DismissBody>,
 ) -> Result<Json<alerts::AlertOut>, ApiError> {
     let note = body.note.trim();
-    if note.chars().count() > 300 || note.chars().any(|c| text::is_hidden_char(c) && c != '\n') {
+    if note.chars().count() > 300
+        || crate::text::screened(note).any(|c| text::is_hidden_char(c) && c != '\n')
+    {
         return Err(bad("the note is at most 300 characters"));
     }
     let alert = alerts::alert_by_id(&state.pool, id).await?;

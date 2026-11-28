@@ -58,6 +58,12 @@ export interface Draft {
   machine: boolean
   /** The lab host this challenge runs on; empty follows the event. */
   labHost: string
+  /** A tag the lab host must have (vm, windows ...); empty for any host. */
+  requiresTag: string
+  /** A shared event may share its instance. Off by default: a box that keeps state or gives root must not be shared. */
+  shareable: boolean
+  /** Participants on one shared instance before a replica starts; empty is no limit. */
+  maxUsers: string
   /** The id of the challenge to solve before this one opens; empty means none. */
   requires: string
   image: string
@@ -98,6 +104,9 @@ export const blank = (category: number): Draft => ({
   requiresInstance: false,
   machine: false,
   labHost: '',
+  requiresTag: '',
+  shareable: false,
+  maxUsers: '',
   requires: '',
   image: '',
   port: '8000',
@@ -145,6 +154,9 @@ export function fromChallenge(c: AdminChallenge): Draft {
     responder: c.responder ?? false,
     requiresInstance: c.requires_instance,
     labHost: c.lab_host_id === null ? '' : String(c.lab_host_id),
+    requiresTag: c.requires_tag ?? '',
+    shareable: c.shareable ?? false,
+    maxUsers: c.max_users_per_instance === null || c.max_users_per_instance === undefined ? '' : String(c.max_users_per_instance),
     requires: c.requires_challenge_id === null ? '' : String(c.requires_challenge_id),
     image: cfg?.image ?? '',
     port: String(cfg?.port ?? 8000),
@@ -324,4 +336,11 @@ export function applyResponder(d: Draft, on: boolean): Draft {
     flagMode: 'dynamic',
     rows: resizeRows(d.rows, 1, d.suffix).map((r) => (r.value === '' ? { ...r, name: 'flag', value: d.prefix, closing: r.closing || d.suffix } : r)),
   }
+}
+
+/** Why the challenge cannot be marked shareable, or null when it can. Mirrors the server's check. */
+export function notShareable(d: Pick<Draft, 'responder' | 'flagMode'>): string | null {
+  if (d.responder) return 'A Responder is always dedicated: every player fixes their own machine.'
+  if (d.flagMode === 'dynamic') return 'Shared instances need a static flag.'
+  return null
 }

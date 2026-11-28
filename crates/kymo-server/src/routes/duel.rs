@@ -217,6 +217,7 @@ pub async fn finalize(
     )
     .await?;
     let t = db::get(&state.pool, id).await?;
+    crate::notify::hooks::match_outcome(&state, &t, match_id).await;
     Ok(Json(
         duel::view(&state, &t, &event, match_id, None, true).await?,
     ))

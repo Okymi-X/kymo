@@ -500,6 +500,7 @@ async fn the_wire_format_is_the_documented_one() {
         meta: BTreeMap::new(),
         lab: None,
         flags: Vec::new(),
+        admission: None,
     };
     let response = http()
         .post(format!("{}/v1/instances", f.url))
@@ -879,4 +880,95 @@ fn rand_suffix() -> u32 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .subsec_nanos()
+}
+
+fn guarded(f: &Fixture, guard: u32) -> RemoteRuntime {
+    client(f).with_admission(kymo_lab::guard::Admission {
+        guard_pct: Some(guard),
+        headroom_mb: Some(0),
+        ..Default::default()
+    })
+}
+
+fn small_machine(mem_mb: u64) -> LabConfig {
+    let mut cfg = config();
+    cfg.machine = kymo_lab::capacity::MachineSource::Fixed(kymo_lab::capacity::Machine {
+        mem_total_mb: mem_mb,
+        mem_available_mb: mem_mb,
+        disk_total_mb: 100_000,
+        disk_free_mb: 90_000,
+    });
+    cfg
+}
+
+#[tokio::test]
+async fn twenty_simultaneous_starts_on_room_for_five_accept_exactly_five() {
+    // Five instances of 256 MiB fill 1280 MiB: the sixth would pass a guard of 100 percent.
+    let f = start(small_machine(5 * 256)).await;
+    let remote = Arc::new(guarded(&f, 100));
+    let mut tasks = Vec::new();
+    for i in 0..20 {
+        let remote = Arc::clone(&remote);
+        tasks.push(tokio::spawn(async move {
+            remote
+                .start(&request(&i.to_string(), &format!("kymo-burst-{i}")))
+                .await
+        }));
+    }
+    let mut accepted = 0;
+    let mut refused = Vec::new();
+    for t in tasks {
+        match t.await.unwrap() {
+            Ok(_) => accepted += 1,
+            Err(e) => refused.push(e.to_string()),
+        }
+    }
+    assert_eq!(accepted, 5, "{refused:?}");
+    assert!(
+        refused.iter().all(|e| e.contains("the lab host is full")),
+        "{refused:?}"
+    );
+    assert_eq!(f.runtime.running_count(), 5);
+}
+
+#[tokio::test]
+async fn the_guard_stops_new_starts_keeps_running_ones_and_resumes_below_the_band() {
+    // 10 slots of 256 MiB; a guard of 80 takes 8 and then refuses.
+    let f = start(small_machine(10 * 256)).await;
+    let remote = guarded(&f, 80);
+    for i in 0..8 {
+        remote
+            .start(&request(&i.to_string(), &format!("kymo-g-{i}")))
+            .await
+            .unwrap();
+    }
+    let refused = remote.start(&request("8", "kymo-g-8")).await.unwrap_err();
+    assert!(refused.to_string().contains("80%"), "{refused}");
+    assert_eq!(f.runtime.running_count(), 8, "nothing running was touched");
+    let health = remote.health().await.unwrap();
+    assert!(health.guard_active, "{health:?}");
+    assert_eq!(health.fullness, Some(80));
+    assert_eq!(health.starting, Some(8), "all still in their settle window");
+
+    // Past the settle window the manifests no longer count: real use (none here) decides,
+    // so the host is far below the band and the guard lets go.
+    f.clock.fetch_add(60, Ordering::SeqCst);
+    let health = remote.health().await.unwrap();
+    assert_eq!(health.memory_starting_mb, Some(0));
+    assert!(!health.guard_active, "{health:?}");
+    remote.start(&request("9", "kymo-g-9")).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_host_without_a_guard_or_a_machine_reading_still_starts_as_before() {
+    let mut cfg = config();
+    cfg.machine = kymo_lab::capacity::MachineSource::None;
+    let f = start(cfg).await;
+    client(&f)
+        .start(&request("1", "kymo-plain-1"))
+        .await
+        .unwrap();
+    let health = client(&f).health().await.unwrap();
+    assert_eq!(health.mem_total_mb, None);
+    assert!(!health.guard_active);
 }

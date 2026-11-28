@@ -117,11 +117,16 @@ fn parse_mode(raw: &str) -> Result<Mode, ApiError> {
 }
 
 pub async fn create(
-    _: Require<needs::ManageEvents>,
+    who: Require<needs::ManageEvents>,
     State(state): State<AppState>,
     Json(body): Json<CreateBody>,
 ) -> Result<(StatusCode, Json<EventOut>), ApiError> {
     let name = clean_name(&body.name, MAX_NAME)?;
+    if event_store::name_taken(&state.pool, &name, None).await? {
+        return Err(ApiError::Conflict(format!(
+            "an event named {name} already exists"
+        )));
+    }
     let slug = slugify(&name);
     if slug.is_empty() {
         return Err(ApiError::BadRequest(
@@ -132,7 +137,7 @@ pub async fn create(
         kind: parse_kind(&body.kind)?,
         mode: parse_mode(&body.mode)?,
         name,
-        description: body.description.trim().to_owned(),
+        description: crate::text::normalize_lines(body.description.trim()),
         registration_opens: body.registration_opens,
         registration_closes: body.registration_closes,
         starts_at: body.starts_at,
@@ -158,6 +163,15 @@ pub async fn create(
     let id = event_store::insert(&mut tx, &fields, &slug, state.now()).await?;
     tx.commit().await?;
     let row = event_store::by_id(&state.pool, id).await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "event_create",
+        "event",
+        id,
+        &format!("{} ({})", row.name, row.kind),
+    )
+    .await;
     Ok((StatusCode::CREATED, Json(out(&state, row)?)))
 }
 
@@ -183,7 +197,7 @@ pub struct UpdateBody {
 }
 
 pub async fn update(
-    _: Require<needs::ManageEvents>,
+    who: Require<needs::ManageEvents>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(body): Json<UpdateBody>,
@@ -198,9 +212,15 @@ pub async fn update(
     let mut fields = EventFields::from(&row);
     if let Some(name) = &body.name {
         fields.name = clean_name(name, MAX_NAME)?;
+        if event_store::name_taken(&state.pool, &fields.name, Some(id)).await? {
+            return Err(ApiError::Conflict(format!(
+                "an event named {} already exists",
+                fields.name
+            )));
+        }
     }
     if let Some(description) = body.description {
-        fields.description = description.trim().to_owned();
+        fields.description = crate::text::normalize_lines(description.trim());
     }
     if let Some(mode) = &body.mode {
         let mode = parse_mode(mode)?;
@@ -239,6 +259,7 @@ pub async fn update(
         .execute(&state.pool)
         .await?;
     let row = event_store::by_id(&state.pool, id).await?;
+    crate::monitor_store::record(&state, &who.0, "event_update", "event", id, &row.name).await;
     Ok(Json(out(&state, row)?))
 }
 
@@ -285,6 +306,7 @@ pub async fn set_state(
     )
     .await?;
     let row = event_store::by_id(&state.pool, id).await?;
+    crate::notify::hooks::event_state(&state, &row, was, next).await;
     Ok(Json(out(&state, row)?))
 }
 
@@ -353,7 +375,7 @@ pub async fn set_max_starts(
 }
 
 pub async fn remove(
-    _: Require<needs::ManageEvents>,
+    who: Require<needs::ManageEvents>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
@@ -373,6 +395,15 @@ pub async fn remove(
         ));
     }
     event_store::delete(&state.pool, id).await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "event_delete",
+        "event",
+        id,
+        &format!("{} ({})", row.name, row.slug),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -470,6 +501,16 @@ pub async fn add_participant(
         &detail,
     )
     .await?;
+    drop(_guard);
+    let scorer = match (body.user_id, body.team_id) {
+        (Some(u), None) => scorer_of(Some(u), None),
+        (None, Some(t)) => scorer_of(None, Some(t)),
+        _ => None,
+    };
+    if let Some(scorer) = scorer {
+        crate::placement::assign_on_join(&state, &row, scorer).await;
+        crate::notify::hooks::participant(&state, "participant_added", &row, scorer).await;
+    }
     state.notify(&row.slug);
     Ok((
         StatusCode::CREATED,
@@ -500,6 +541,10 @@ pub async fn remove_participant(
         ),
     )
     .await?;
+    drop(_guard);
+    if let Some(scorer) = scorer_of(gone.user_id, gone.team_id) {
+        crate::notify::hooks::participant(&state, "participant_removed", &row, scorer).await;
+    }
     state.notify(&row.slug);
     Ok(Json(event_store::participants(&state.pool, id).await?))
 }
@@ -561,6 +606,11 @@ pub async fn register(
         }
     }
     event_store::register(&state.pool, row.id, user_id, team_id, state.now()).await?;
+    drop(_guard);
+    // Placement takes the write lock itself.
+    if let Some(scorer) = scorer_of(user_id, team_id) {
+        crate::placement::assign_on_join(&state, &row, scorer).await;
+    }
     Ok((
         StatusCode::CREATED,
         Json(json!({ "event_id": row.id, "registered": true })),
@@ -579,4 +629,12 @@ pub async fn unregister(
     let (user_id, team_id) = registrant(&state, &player, &row).await?;
     event_store::unregister(&state.pool, row.id, user_id, team_id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn scorer_of(user_id: Option<i64>, team_id: Option<i64>) -> Option<crate::jeopardy_store::Scorer> {
+    match (user_id, team_id) {
+        (_, Some(t)) => Some(crate::jeopardy_store::Scorer::Team(t)),
+        (Some(u), None) => Some(crate::jeopardy_store::Scorer::User(u)),
+        _ => None,
+    }
 }

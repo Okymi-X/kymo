@@ -108,11 +108,12 @@ fn no_gateway() -> kymo_vpn::GatewayError {
 
 fn key(row: &LabHostRow) -> String {
     format!(
-        "{}|{}|{}|{}",
+        "{}|{}|{}|{}|{:?}",
         row.api_url,
         row.token,
         row.fingerprint.as_deref().unwrap_or(""),
-        row.public_host
+        row.public_host,
+        row.admission()
     )
 }
 
@@ -133,7 +134,8 @@ impl LabRegistry {
                 row.fingerprint.as_deref(),
                 &row.public_host,
             )
-            .map_err(|e| ApiError::Unavailable(format!("lab host {}: {e}", row.name)))?,
+            .map_err(|e| ApiError::Unavailable(format!("lab host {}: {e}", row.name)))?
+            .with_admission(row.admission()),
         );
         clients.insert(row.id, (key, Arc::clone(&client)));
         Ok(client)
@@ -242,22 +244,54 @@ pub async fn require_flag_support(state: &AppState, id: i64) -> Result<(), ApiEr
     }
 }
 
-/// Asks every enabled lab host how it is and remembers the answer, so the admin pages show it
-/// without calling out themselves. Called by the reaper.
+/// Asks every enabled lab host how it is and remembers the answer, so the admin pages and
+/// placement have it without calling out themselves. Called by the reaper.
 pub async fn refresh_health(state: &AppState) {
     let Ok(rows) = lab_store::enabled(&state.pool).await else {
         return;
     };
     for row in rows {
-        let Ok(client) = state.labs().client(&row) else {
-            continue;
-        };
-        let health = client.health().await;
-        let error = health.as_ref().err().map(|e| e.to_string());
-        let _ = lab_store::record_check(&state.pool, row.id, state.now(), error.as_deref()).await;
-        if let Ok(h) = &health {
-            let _ = lab_store::record_vpn(&state.pool, row.id, h.vpn.as_ref(), h.vpn_only).await;
+        check_row(state, &row).await;
+    }
+    // Fold old samples about every ten minutes.
+    static LAST_CLEANUP: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    let now = state.now();
+    let last = LAST_CLEANUP.load(std::sync::atomic::Ordering::Relaxed);
+    if now - last >= 600 {
+        LAST_CLEANUP.store(now, std::sync::atomic::Ordering::Relaxed);
+        if let Err(e) = crate::lab_health::cleanup(&state.pool, now).await {
+            tracing::warn!("lab host sample cleanup: {e:?}");
         }
+    }
+}
+
+/// Checks one lab host now, after its guard refused a start, so placement sees it at once.
+pub async fn refresh_one(state: &AppState, id: i64) -> Result<(), ApiError> {
+    let row = lab_store::get(&state.pool, id).await?;
+    check_row(state, &row).await;
+    Ok(())
+}
+
+async fn check_row(state: &AppState, row: &LabHostRow) {
+    let Ok(client) = state.labs().client(row) else {
+        return;
+    };
+    let health = client.health().await;
+    let error = health.as_ref().err().map(|e| e.to_string());
+    let _ = lab_store::record_check(&state.pool, row.id, state.now(), error.as_deref()).await;
+    if let Ok(h) = &health {
+        let _ = lab_store::record_vpn(&state.pool, row.id, h.vpn.as_ref(), h.vpn_only).await;
+        let _ = lab_store::record_health(&state.pool, row.id, h).await;
+    }
+    if let Err(e) = crate::lab_health::after_check(state, row, health.as_ref().ok()).await {
+        tracing::warn!("lab host {} health record: {e:?}", row.id);
+    }
+}
+
+/// Every VPN of an event is full: the organizers hear of it (once per condition).
+pub async fn all_hosts_full(state: &AppState, event: &crate::event_store::EventRow) {
+    if let Err(e) = crate::lab_health::all_hosts_full(state, event).await {
+        tracing::warn!("all_hosts_full alert for event {}: {e:?}", event.id);
     }
 }
 

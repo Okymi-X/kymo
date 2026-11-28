@@ -13,6 +13,14 @@ use tracing_subscriber::EnvFilter;
 
 const MIN_PASSWORD: usize = 12;
 
+const USAGE: &str = "usage: kymo-server [command]
+
+  (none)                       run the platform (configured by KYMO_* variables, see docs/OPERATIONS.md)
+  seed-demo                    add the demo events and sample accounts, then exit
+  restore <backup.db> [--force]  replace the database with a backup; the server must be stopped
+  --version                    print the version
+  --help                       print this text";
+
 #[tokio::main]
 async fn main() -> ExitCode {
     tracing_subscriber::fmt()
@@ -29,8 +37,18 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("restore") {
-        return restore(&args[1..]).await;
+    match args.first().map(String::as_str) {
+        None | Some("seed-demo") => {}
+        Some("restore") => return restore(&args[1..]).await,
+        Some("help" | "--help" | "-h") => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        Some("--version" | "-V") => {
+            println!("kymo-server {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Some(other) => return Err(format!("unknown command {other}\n\n{USAGE}")),
     }
     let seed_only = args.first().map(String::as_str) == Some("seed-demo");
     let password =
@@ -43,9 +61,19 @@ async fn run() -> Result<(), String> {
     let db_url = env::var("KYMO_DATABASE_URL").unwrap_or_else(|_| "sqlite://kymo.db".into());
     let addr = env::var("KYMO_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into());
 
+    if !db_url.starts_with("sqlite:") {
+        return Err(format!(
+            "KYMO_DATABASE_URL must be a sqlite URL such as sqlite://kymo.db, not {db_url}"
+        ));
+    }
+    // Held while the server runs, so `restore` cannot swap the file under it.
+    let _lock = match restore_db::path_of_url(&db_url) {
+        Ok(path) if !seed_only => Some(restore_db::lock(&path)?),
+        _ => None,
+    };
     let pool = db::connect(&db_url)
         .await
-        .map_err(|e| format!("database: {e}"))?;
+        .map_err(|e| db_error(&db_url, &e))?;
     if seed_only {
         let state = AppState::new(pool, &password).map_err(|e| format!("password hashing: {e}"))?;
         let report = kymo_server::demo_platform::seed_all(&state)
@@ -65,7 +93,9 @@ async fn run() -> Result<(), String> {
     }
     let mut state = AppState::new(pool, &password).map_err(|e| format!("password hashing: {e}"))?;
     if let Ok(dir) = env::var("KYMO_BACKUP_DIR") {
-        state = state.with_backups(backup_config(dir)?);
+        let config = backup_config(dir)?;
+        ops::remove_partial_backups(&config).await;
+        state = state.with_backups(config);
     }
     state = state.with_trusted_proxy(env::var("KYMO_TRUST_PROXY").as_deref() == Ok("1"));
     spawn_maintenance(state.clone());
@@ -117,11 +147,53 @@ async fn run() -> Result<(), String> {
         listener,
         router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
+    .with_graceful_shutdown(shutdown_signal())
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    tracing::info!("kymo stopped");
+    Ok(())
+}
+
+/// Ctrl-C, or SIGTERM from systemd and `docker stop`. Installing the handler also matters when
+/// the server is PID 1 in a container, where an unhandled SIGTERM is ignored.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    let term = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(e) => {
+                tracing::warn!("cannot listen for SIGTERM: {e}");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => tracing::info!("interrupted, shutting down"),
+        () = term => tracing::info!("SIGTERM received, shutting down"),
+    }
+}
+
+/// A database that cannot be opened, with the path and the likely cause.
+fn db_error(url: &str, e: &sqlx::Error) -> String {
+    let Ok(path) = restore_db::path_of_url(url) else {
+        return format!("database {url}: {e}");
+    };
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let hint = if !parent.exists() {
+        format!(" (the directory {} does not exist)", parent.display())
+    } else if std::fs::metadata(parent).is_ok_and(|m| m.permissions().readonly()) {
+        format!(" (the directory {} is not writable)", parent.display())
+    } else {
+        String::new()
+    };
+    format!("database {}: {e}{hint}", path.display())
 }
 
 /// A platform that runs no containers itself: every instance goes to a lab host.

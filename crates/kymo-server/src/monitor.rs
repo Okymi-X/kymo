@@ -8,7 +8,8 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
 use axum::extract::{MatchedPath, OriginalUri, Request, State};
-use axum::http::header::{AUTHORIZATION, USER_AGENT};
+use axum::http::StatusCode;
+use axum::http::header::{AUTHORIZATION, RETRY_AFTER, USER_AGENT};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use kymo_core::Permission;
@@ -182,6 +183,11 @@ async fn gate(
 ) -> Result<(), ApiError> {
     if let Err(e) = ensure_loaded(state).await {
         tracing::warn!("monitor could not load its rules: {e:?}");
+        return Ok(());
+    }
+    // A liveness probe is never refused: an address ban there would make a healthy server look
+    // down to its load balancer.
+    if method == "GET" && route.ends_with("/health") {
         return Ok(());
     }
     let monitor = state.monitor();
@@ -377,6 +383,17 @@ pub async fn layer(State(state): State<AppState>, request: Request, next: Next) 
         Some(error) => error.into_response(),
         None => next.run(request).await,
     };
+    if response.status() == StatusCode::TOO_MANY_REQUESTS
+        && let Some(id) = user_id
+    {
+        let retry = response
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(1);
+        crate::notify::rate_limited(&state, id, retry).await;
+    }
 
     if !route.starts_with(MONITOR_PREFIX) && route != HEALTH_ROUTE {
         state.monitor().record(

@@ -2,6 +2,7 @@ import { ChevronDown, LogOut, Swords, User as UserIcon, UsersRound } from 'lucid
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { api, session, useCanMonitor, useIsAdmin, useWho } from '../api/client'
+import { ConfirmDialog } from './ConfirmDialog'
 import { useOpenAlerts } from './monitor/useOpenAlerts'
 
 const ITEM = 'flex w-full items-center gap-2.5 rounded-[calc(var(--radius-control)-2px)] px-3 py-2 text-left text-sm hover:bg-line/60 focus:bg-line/60 focus:outline-none'
@@ -14,6 +15,7 @@ export function AccountMenu() {
   const staff = admin || monitor || who?.role === 'referee'
   const openAlerts = useOpenAlerts(monitor)
   const [open, setOpen] = useState(false)
+  const [confirmSignOut, setConfirmSignOut] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
 
@@ -33,6 +35,7 @@ export function AccountMenu() {
   const onKeyDown = (e: KeyboardEvent) => {
     const items = [...(root.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
     const index = items.indexOf(document.activeElement as HTMLElement)
+    if (!open) return
     if (e.key === 'Escape') {
       setOpen(false)
       root.current?.querySelector<HTMLElement>('button[aria-haspopup]')?.focus()
@@ -40,11 +43,17 @@ export function AccountMenu() {
       e.preventDefault()
       const step = e.key === 'ArrowDown' ? 1 : -1
       items[(index + step + items.length) % items.length]?.focus()
+    } else if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault()
+      items[e.key === 'Home' ? 0 : items.length - 1]?.focus()
+    } else if (e.key === 'Tab') {
+      // A menu is not a tab stop of its own: Tab leaves it, closed.
+      setOpen(false)
     }
   }
 
   const signOut = () => {
-    setOpen(false)
+    setConfirmSignOut(false)
     void api.logout().catch(() => undefined)
     session.clear()
     navigate('/')
@@ -89,10 +98,27 @@ export function AccountMenu() {
             </>
           )}
           <div className="my-1 border-t border-line" />
-          <button role="menuitem" type="button" className={ITEM} onClick={signOut}>
+          <button
+            role="menuitem"
+            type="button"
+            className={ITEM}
+            onClick={() => {
+              setOpen(false)
+              setConfirmSignOut(true)
+            }}
+          >
             <LogOut size={16} aria-hidden="true" /> Sign out
           </button>
         </div>
+      )}
+      {confirmSignOut && (
+        <ConfirmDialog
+          title="Sign out?"
+          message="You will need your password to sign in again on this device."
+          confirmLabel="Sign out"
+          onConfirm={signOut}
+          onClose={() => setConfirmSignOut(false)}
+        />
       )}
     </div>
   )

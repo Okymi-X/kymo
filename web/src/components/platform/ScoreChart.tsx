@@ -51,13 +51,15 @@ export function ScoreChart({ slug }: { slug: string }) {
   if (q.isPending || !data || series.length === 0) return null
 
   const height = chartHeight(width)
-  const plotW = width - MARGIN.left - MARGIN.right
+  const yTicks = niceTicks(Math.max(...series.map((s) => s.points)), 4)
+  const yMax = yTicks[yTicks.length - 1]
+  // Room for the widest score label (11px mono is about 7px a digit), so 10000 is not clipped.
+  const left = Math.max(MARGIN.left, 16 + String(yMax).length * 7)
+  const plotW = width - left - MARGIN.right
   const plotH = height - MARGIN.top - MARGIN.bottom
   const [t0, t1] = paddedRange(data.from, data.to)
   const span = t1 - t0
-  const yTicks = niceTicks(Math.max(...series.map((s) => s.points)), 4)
-  const yMax = yTicks[yTicks.length - 1]
-  const x = (t: number) => MARGIN.left + ((t - t0) / span) * plotW
+  const x = (t: number) => left + ((t - t0) / span) * plotW
   const y = (v: number) => MARGIN.top + plotH - (v / yMax) * plotH
   const visible = series.filter((s) => !hidden.has(s.participant_id))
   const xTicks = timeTicks(t0, t1, width < 480 ? 4 : 8)
@@ -65,7 +67,7 @@ export function ScoreChart({ slug }: { slug: string }) {
   const timeFromPointer = (e: PointerEvent<SVGSVGElement>) => {
     const box = e.currentTarget.getBoundingClientRect()
     const px = ((e.clientX - box.left) / box.width) * width
-    return Math.min(Math.max(t0 + ((px - MARGIN.left) / plotW) * span, t0), t1)
+    return Math.min(Math.max(t0 + ((px - left) / plotW) * span, t0), t1)
   }
   const onKey = (e: KeyboardEvent<SVGSVGElement>) => {
     const stepT = span / 40
@@ -114,8 +116,8 @@ export function ScoreChart({ slug }: { slug: string }) {
           <g aria-hidden="true">
             {yTicks.map((v) => (
               <g key={v}>
-                <line x1={MARGIN.left} x2={width - MARGIN.right} y1={y(v)} y2={y(v)} stroke="var(--color-line)" strokeWidth={1} />
-                <text x={MARGIN.left - 8} y={y(v)} dy="0.32em" textAnchor="end" className="fill-muted font-mono text-[11px] tabular-nums">
+                <line x1={left} x2={width - MARGIN.right} y1={y(v)} y2={y(v)} stroke="var(--color-line)" strokeWidth={1} />
+                <text x={left - 8} y={y(v)} dy="0.32em" textAnchor="end" className="fill-muted font-mono text-[11px] tabular-nums">
                   {v}
                 </text>
               </g>

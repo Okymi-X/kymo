@@ -33,7 +33,7 @@ function NoTeam() {
           <h2 className="text-lg font-semibold tracking-tight">Create a team</h2>
           <p className="text-sm text-muted">You become the owner and get an invite code to share.</p>
           <Field label="Team name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />
+            <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={32} />
           </Field>
           <ErrorText error={create.error} />
           <Button type="submit" variant="primary" disabled={!name.trim() || create.isPending}>

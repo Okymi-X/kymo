@@ -16,7 +16,7 @@ use kymo_vpn::{
 };
 
 use crate::error::ApiError;
-use crate::jeopardy_store::Scorer;
+use crate::instance_store::Owner;
 use crate::state::AppState;
 use crate::vpn_store::{
     self as store, ClientRow, LabRow, SETTING_CA, SETTING_CRL_COUNT, SETTING_CRL_NUMBER,
@@ -154,11 +154,13 @@ pub async fn setup_for(state: &AppState, hid: i64) -> Result<VpnSetup, ApiError>
     })
 }
 
-/// Whether every lab host that one of the event's challenges has chosen for itself can run `mode`.
+/// Whether every lab host that one of the event's challenges has chosen for itself, and every
+/// host of the event's pool, can run `mode`.
 pub async fn check_overrides(state: &AppState, event_id: i64, mode: &str) -> Result<(), ApiError> {
     let hosts: Vec<i64> = sqlx::query_scalar(
-        "SELECT DISTINCT lab_host_id FROM challenge WHERE event_id = ? AND lab_host_id IS NOT NULL",
+        "SELECT lab_host_id FROM challenge WHERE event_id = ? AND lab_host_id IS NOT NULL UNION SELECT lab_host_id FROM event_lab_host WHERE event_id = ?",
     )
+    .bind(event_id)
     .bind(event_id)
     .fetch_all(&state.pool)
     .await?;
@@ -338,32 +340,20 @@ async fn write_crl(state: &AppState, setup: &VpnSetup, ca: &Ca, hid: i64) -> Res
 
 // ---------- labs ----------
 
-/// The lab of a participant, made (network, gateway attachment) when it does not exist yet.
+/// The lab of a participant (or of the event's shared instances) on one host, made (network,
+/// gateway attachment) when it does not exist yet. A participant spread over several hosts of a
+/// pool has one lab on each.
 pub async fn lab_for(
     state: &AppState,
     event_id: i64,
-    scorer: Scorer,
+    owner: Owner,
     hid: i64,
 ) -> Result<LabRow, ApiError> {
     let setup = setup_for(state, hid).await?;
     let setup = &setup;
     let now = state.now();
-    let lab = match store::lab_of(&state.pool, event_id, scorer).await? {
-        Some(mut lab) => {
-            // The event moved to another lab host (or the old one was removed): the lab follows,
-            // otherwise the new host would not know the player may reach it.
-            if lab.lab_host_id != hid {
-                if store::live_instances_in_lab(&state.pool, &lab).await? > 0 {
-                    return Err(ApiError::Conflict(
-                        "your instances are still running on another lab host: stop them first"
-                            .into(),
-                    ));
-                }
-                store::move_lab(&state.pool, lab.id, hid).await?;
-                lab.lab_host_id = hid;
-            }
-            lab
-        }
+    let lab = match store::lab_of(&state.pool, event_id, owner, hid).await? {
+        Some(lab) => lab,
         None => {
             let used = store::used_lab_indices(&state.pool).await?;
             let idx = setup.labs.next_free(&used).map_err(|_| {
@@ -373,7 +363,7 @@ pub async fn lab_for(
                 &state.pool,
                 idx,
                 event_id,
-                scorer,
+                owner,
                 &format!("kymo-lab-{idx}"),
                 hid,
                 now,
@@ -525,6 +515,18 @@ pub async fn issue_profile(state: &AppState, user_id: i64, hid: i64) -> Result<P
 }
 
 /// Takes a player off the VPN everywhere: their certificates are revoked and sessions end.
+/// Revokes a user's client on one host only, after a move to another host.
+pub async fn revoke_client_on(state: &AppState, user_id: i64, host: i64) -> Result<bool, ApiError> {
+    let had = store::remove_client_on(&state.pool, user_id, host, state.now()).await?;
+    if had
+        && setup(state).is_ok()
+        && let Err(e) = sync_host(state, host).await
+    {
+        tracing::warn!("vpn sync of host {host} failed: {e:?}");
+    }
+    Ok(had)
+}
+
 pub async fn revoke_client(state: &AppState, user_id: i64) -> Result<bool, ApiError> {
     setup(state)?;
     let hosts = store::remove_client(&state.pool, user_id, state.now()).await?;
@@ -639,7 +641,7 @@ pub async fn sync_host(state: &AppState, hid: i64) -> Result<SyncReport, ApiErro
     let mut allows = Vec::new();
     for lab in &labs {
         let subnet = lab_subnet(setup, lab)?;
-        for user_id in store::lab_members(&state.pool, &lab.scorer_kind, lab.scorer_id).await? {
+        for user_id in store::lab_members(&state.pool, lab).await? {
             if let Some(client) = desired.get(&user_id) {
                 let idx = u32::try_from(client.idx).map_err(|_| ApiError::Internal)?;
                 if let Some(ip) = setup.tunnel.client(idx) {

@@ -72,14 +72,28 @@ pub async fn list_categories(
 }
 
 pub async fn create_category(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(event_id): Path<i64>,
     Json(body): Json<CategoryBody>,
 ) -> Result<(StatusCode, Json<CategoryRow>), ApiError> {
     authoring_event(&state, event_id).await?;
     let name = clean_name(&body.name, MAX_CATEGORY_NAME)?;
+    if store::category_name_taken(&state.pool, event_id, &name, None).await? {
+        return Err(ApiError::Conflict(
+            "this event already has a category with that name".into(),
+        ));
+    }
     let id = store::category_insert(&state.pool, event_id, &name, body.position).await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "category_create",
+        "category",
+        id,
+        &format!("event={event_id} name={name}"),
+    )
+    .await;
     Ok((
         StatusCode::CREATED,
         Json(store::category_by_id(&state.pool, id).await?),
@@ -93,7 +107,7 @@ pub struct CategoryPatch {
 }
 
 pub async fn update_category(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(body): Json<CategoryPatch>,
@@ -103,6 +117,11 @@ pub async fn update_category(
         Some(name) => clean_name(name, MAX_CATEGORY_NAME)?,
         None => row.name,
     };
+    if store::category_name_taken(&state.pool, row.event_id, &name, Some(id)).await? {
+        return Err(ApiError::Conflict(
+            "this event already has a category with that name".into(),
+        ));
+    }
     store::category_update(
         &state.pool,
         id,
@@ -110,16 +129,34 @@ pub async fn update_category(
         body.position.unwrap_or(row.position),
     )
     .await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "category_update",
+        "category",
+        id,
+        &format!("name={name}"),
+    )
+    .await;
     Ok(Json(store::category_by_id(&state.pool, id).await?))
 }
 
 pub async fn delete_category(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    store::category_by_id(&state.pool, id).await?;
+    let row = store::category_by_id(&state.pool, id).await?;
     store::category_delete(&state.pool, id).await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "category_delete",
+        "category",
+        id,
+        &format!("event={} name={}", row.event_id, row.name),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -155,6 +192,11 @@ pub struct AdminChallenge {
     /// The flags of a dynamic or multi flag challenge; empty for a plain static flag.
     flags: Vec<FlagRow>,
     lab_host_id: Option<i64>,
+    /// A tag the lab host must have.
+    requires_tag: Option<String>,
+    /// A shared event may share its instance.
+    shareable: bool,
+    max_users_per_instance: Option<i64>,
     /// The challenge players must solve before this one opens for them; null means none.
     requires_challenge_id: Option<i64>,
     solves: i64,
@@ -202,6 +244,9 @@ fn admin_out(
         responder: row.responder,
         flags,
         lab_host_id: row.lab_host_id,
+        requires_tag: row.requires_tag,
+        shareable: row.shareable,
+        max_users_per_instance: row.max_users_per_instance,
         requires_challenge_id: row.requires_challenge_id,
         solves,
         hints,
@@ -340,7 +385,7 @@ fn check_tournament_rules(
 }
 
 pub async fn create_challenge(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(event_id): Path<i64>,
     Json(body): Json<ChallengeBody>,
@@ -371,7 +416,7 @@ pub async fn create_challenge(
         kind: kind.to_owned(),
         category_id: body.category_id,
         title: clean_name(&body.title, MAX_TITLE)?,
-        description: body.description.trim().to_owned(),
+        description: crate::text::normalize_lines(body.description.trim()),
         author: body.author.trim().to_owned(),
         scoring: body.scoring,
         flag,
@@ -390,6 +435,19 @@ pub async fn create_challenge(
     fields.validate()?;
     set.validate(&fields, event.kind == "tournament")?;
     let id = store::challenge_insert(&state.pool, event_id, &fields, state.now()).await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "challenge_create",
+        "challenge",
+        id,
+        &format!(
+            "event={event_id} title={} points={}",
+            fields.title,
+            kymo_jeopardy::current_value(&fields.scoring, 0)
+        ),
+    )
+    .await;
     store::apply_flag_set(&state.pool, id, &set).await?;
     if kind == "code" {
         // Marks it a coding challenge at once, so its placeholder flag is never taken for a real one.
@@ -439,7 +497,7 @@ pub struct ChallengePatch {
 }
 
 pub async fn update_challenge(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(body): Json<ChallengePatch>,
@@ -452,7 +510,7 @@ pub async fn update_challenge(
         f.title = clean_name(title, MAX_TITLE)?;
     }
     if let Some(description) = body.description {
-        f.description = description.trim().to_owned();
+        f.description = crate::text::normalize_lines(description.trim());
     }
     if let Some(author) = body.author {
         f.author = author.trim().to_owned();
@@ -492,20 +550,97 @@ pub async fn update_challenge(
     store::apply_flag_set(&state.pool, id, &set).await?;
     store::challenge_update(&state.pool, &row, &f).await?;
     let fresh = store::challenge_by_id(&state.pool, id).await?;
+    let (was, now_points) = (
+        kymo_jeopardy::current_value(&row.scoring, 0),
+        kymo_jeopardy::current_value(&f.scoring, 0),
+    );
+    let detail = if was == now_points {
+        format!("title={}", f.title)
+    } else {
+        format!("title={} points {was} to {now_points}", f.title)
+    };
+    crate::monitor_store::record(&state, &who.0, "challenge_update", "challenge", id, &detail)
+        .await;
     notify(&state, &fresh).await?;
+    if was == now_points {
+        crate::notify::hooks::challenge(&state, "challenge_updated", &fresh).await;
+    } else {
+        crate::notify::hooks::challenge_points(&state, &fresh, was, now_points).await;
+    }
     Ok(Json(one(&state, fresh).await?))
 }
 
 pub async fn delete_challenge(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     let _guard = state.write_lock.lock().await;
     let row = store::challenge_by_id(&state.pool, id).await?;
     store::challenge_delete(&state.pool, id).await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "challenge_delete",
+        "challenge",
+        id,
+        &format!("event={} title={}", row.event_id, row.title),
+    )
+    .await;
     notify(&state, &row).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A dynamic flag is written into the instance by the lab host, which needs the image's manifest
+/// to say where. Publishing a challenge whose flags the image cannot take is refused, because
+/// every player start would fail. A lab host that cannot be reached is not a reason to refuse.
+async fn check_delivery(state: &AppState, row: &ChallengeRow) -> Result<(), ApiError> {
+    if !row.requires_instance || row.flag_mode != "dynamic" || row.responder {
+        return Ok(());
+    }
+    let event = event_of_challenge(state, row).await?;
+    let Some(host) = row.host(event.lab_host_id) else {
+        return Ok(());
+    };
+    let image = row
+        .instance_config
+        .as_deref()
+        .and_then(|c| serde_json::from_str::<Value>(c).ok())
+        .and_then(|c| c.get("image").and_then(Value::as_str).map(str::to_owned));
+    let Some(image) = image else {
+        return Ok(());
+    };
+    let Ok(lab) = crate::lab_store::get(&state.pool, host).await else {
+        return Ok(());
+    };
+    let Ok(client) = state.labs().client(&lab) else {
+        return Ok(());
+    };
+    let Ok(artifacts) = client.artifacts().await else {
+        return Ok(());
+    };
+    let Some(artifact) = artifacts.iter().find(|a| a.artifact == image) else {
+        return Ok(());
+    };
+    let names: Vec<String> = store::flag_rows(&state.pool, row.id)
+        .await?
+        .into_iter()
+        .map(|f| f.name)
+        .filter(|n| !artifact.flags.contains(n))
+        .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::Conflict(format!(
+        "{image} on {} has nowhere to put the flag {}: its manifest delivers {}. Use an image whose manifest injects these flags, or a static flag",
+        lab.name,
+        names.join(", "),
+        if artifact.flags.is_empty() {
+            "no flags".to_owned()
+        } else {
+            artifact.flags.join(", ")
+        }
+    )))
 }
 
 /// Tells open clients of the event to refresh.
@@ -521,15 +656,24 @@ async fn move_to(
     target: &str,
 ) -> Result<Json<AdminChallenge>, ApiError> {
     let _guard = state.write_lock.lock().await;
-    store::challenge_by_id(&state.pool, id).await?;
+    let before = store::challenge_by_id(&state.pool, id).await?;
     store::set_challenge_state(&state.pool, id, target).await?;
     let fresh = store::challenge_by_id(&state.pool, id).await?;
     notify(state, &fresh).await?;
+    if before.state != fresh.state {
+        match target {
+            "published" => {
+                crate::notify::hooks::challenge(state, "challenge_released", &fresh).await;
+            }
+            "retired" => crate::notify::hooks::challenge(state, "challenge_retired", &fresh).await,
+            _ => {}
+        }
+    }
     Ok(Json(one(state, fresh).await?))
 }
 
 pub async fn publish(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<AdminChallenge>, ApiError> {
@@ -549,15 +693,36 @@ pub async fn publish(
             "set the languages and tests before publishing".into(),
         ));
     }
-    move_to(&state, id, "published").await
+    check_delivery(&state, &row).await?;
+    let out = move_to(&state, id, "published").await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "challenge_publish",
+        "challenge",
+        id,
+        &row.title,
+    )
+    .await;
+    Ok(out)
 }
 
 pub async fn retire(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<AdminChallenge>, ApiError> {
-    move_to(&state, id, "retired").await
+    let out = move_to(&state, id, "retired").await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "challenge_retire",
+        "challenge",
+        id,
+        &out.0.title,
+    )
+    .await;
+    Ok(out)
 }
 
 #[derive(Deserialize)]
@@ -567,7 +732,7 @@ pub struct ScheduleBody {
 }
 
 pub async fn schedule(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(body): Json<ScheduleBody>,
@@ -576,6 +741,18 @@ pub async fn schedule(
     store::challenge_by_id(&state.pool, id).await?;
     store::set_schedule(&state.pool, id, body.release_at, body.retire_at).await?;
     let fresh = store::challenge_by_id(&state.pool, id).await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "challenge_schedule",
+        "challenge",
+        id,
+        &format!(
+            "release_at={:?} retire_at={:?}",
+            body.release_at, body.retire_at
+        ),
+    )
+    .await;
     notify(&state, &fresh).await?;
     Ok(Json(one(&state, fresh).await?))
 }
@@ -609,7 +786,7 @@ pub struct HintBody {
 }
 
 pub async fn create_hint(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(challenge_id): Path<i64>,
     Json(body): Json<HintBody>,
@@ -624,6 +801,15 @@ pub async fn create_hint(
         body.position,
     )
     .await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "hint_create",
+        "hint",
+        id,
+        &format!("challenge={challenge_id} cost={}", body.cost),
+    )
+    .await;
     Ok((
         StatusCode::CREATED,
         Json(store::hint_by_id(&state.pool, id).await?),
@@ -638,7 +824,7 @@ pub struct HintPatch {
 }
 
 pub async fn update_hint(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(body): Json<HintPatch>,
@@ -654,16 +840,34 @@ pub async fn update_hint(
         body.position.unwrap_or(row.position),
     )
     .await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "hint_update",
+        "hint",
+        id,
+        &format!("challenge={}", row.challenge_id),
+    )
+    .await;
     Ok(Json(store::hint_by_id(&state.pool, id).await?))
 }
 
 pub async fn delete_hint(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    store::hint_by_id(&state.pool, id).await?;
+    let row = store::hint_by_id(&state.pool, id).await?;
     store::hint_delete(&state.pool, id).await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "hint_delete",
+        "hint",
+        id,
+        &format!("challenge={}", row.challenge_id),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -679,7 +883,7 @@ pub struct UploadQuery {
 /// Uploads a file as the raw request body (`?name=` and Content-Type say what it is) or as
 /// JSON `{name, mime?, data_base64}`. At most 10 MB.
 pub async fn upload_attachment(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(challenge_id): Path<i64>,
     Query(query): Query<UploadQuery>,
@@ -730,6 +934,15 @@ pub async fn upload_attachment(
         template,
     )
     .await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "attachment_upload",
+        "challenge",
+        challenge_id,
+        &format!("file={} bytes={}", meta.name, data.len()),
+    )
+    .await;
     Ok((StatusCode::CREATED, Json(meta)))
 }
 
@@ -804,12 +1017,21 @@ pub async fn preview_attachment(
 }
 
 pub async fn delete_attachment(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    store::attachment_meta(&state.pool, id).await?;
+    let meta = store::attachment_meta(&state.pool, id).await?;
     store::attachment_delete(&state.pool, id).await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "attachment_delete",
+        "challenge",
+        meta.challenge_id,
+        &format!("file={}", meta.name),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -895,14 +1117,27 @@ pub async fn get_settings(
 }
 
 pub async fn put_settings(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(event_id): Path<i64>,
     Json(body): Json<JeopardySettings>,
 ) -> Result<Json<JeopardySettings>, ApiError> {
-    jeopardy_event(&state, event_id).await?;
+    let event = jeopardy_event(&state, event_id).await?;
     body.validate()?;
+    let before = jeopardy_store::settings(&state.pool, event_id).await?;
     jeopardy_store::save_settings(&state.pool, event_id, &body).await?;
+    if body.freeze_at.is_some() && body.freeze_at != before.freeze_at {
+        crate::notify::hooks::scoreboard_freeze(&state, &event).await;
+    }
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "jeopardy_settings",
+        "event",
+        event_id,
+        &format!("freeze_at={:?}", body.freeze_at),
+    )
+    .await;
     Ok(Json(body))
 }
 
@@ -912,7 +1147,7 @@ pub struct ScoreboardBody {
 }
 
 pub async fn set_scoreboard(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(event_id): Path<i64>,
     Json(body): Json<ScoreboardBody>,
@@ -920,6 +1155,15 @@ pub async fn set_scoreboard(
     let row = jeopardy_event(&state, event_id).await?;
     event_store::set_scoreboard_public(&state.pool, event_id, body.public).await?;
     state.notify(&row.slug);
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "scoreboard_visibility",
+        "event",
+        event_id,
+        if body.public { "public" } else { "hidden" },
+    )
+    .await;
     let fresh = event_store::by_id(&state.pool, event_id).await?;
     Ok(Json(EventOut::new(fresh, state.now())?))
 }
@@ -989,7 +1233,7 @@ pub struct ItemsBody {
 
 /// Replaces the questions of a DFIR challenge. Their points must add up to the challenge's.
 pub async fn put_items(
-    _: Require<needs::ManageChallenges>,
+    who: Require<needs::ManageChallenges>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(body): Json<ItemsBody>,
@@ -1004,8 +1248,7 @@ pub async fn put_items(
         let question = item.question.trim().to_owned();
         if question.is_empty()
             || question.chars().count() > 2000
-            || question
-                .chars()
+            || crate::text::screened(&question)
                 .any(|c| crate::text::is_hidden_char(c) && !matches!(c, '\n' | '\t'))
         {
             return Err(bad("each question is 1 to 2000 characters of text"));
@@ -1039,6 +1282,15 @@ pub async fn put_items(
     let total = u32::try_from(kymo_jeopardy::current_value(&row.scoring, 0)).unwrap_or(0);
     kymo_duel::check_items(total, &points).map_err(|e| ApiError::BadRequest(e.to_string()))?;
     crate::duel_store::replace_items(&state.pool, id, &fields).await?;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "challenge_questions",
+        "challenge",
+        id,
+        &format!("{} questions", fields.len()),
+    )
+    .await;
     let items = crate::duel_store::items(&state.pool, id).await?;
     Ok(Json(items.into_iter().map(item_out).collect()))
 }

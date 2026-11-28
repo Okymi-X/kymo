@@ -689,21 +689,60 @@ async fn create_jeopardy(pool: &SqlitePool, plan: &Jeopardy, hash: &str) -> Resu
 pub async fn seed(pool: &SqlitePool) -> Result<usize, ApiError> {
     let mut added = 0;
     for plan in &PLANS {
-        if db::get_by_slug(pool, &slugify(plan.name)).await.is_err() {
+        let slug = slugify(plan.name);
+        if interrupted(pool, &slug).await?
+            && let Ok(t) = db::get_by_slug(pool, &slug).await
+        {
+            db::delete(pool, t.id).await?;
+        }
+        if db::get_by_slug(pool, &slug).await.is_err() {
+            mark_seeding(pool, &slug, true).await?;
             create_one(pool, plan).await?;
+            mark_seeding(pool, &slug, false).await?;
             added += 1;
         }
     }
     // Nobody can sign in as a sample player: the password is thrown away.
     let hash = crate::passwords::hash(format!("{:032x}", rand::random::<u128>())).await?;
     for plan in &jeopardy_plans() {
-        if event_store::by_slug(pool, &slugify(plan.name))
-            .await
-            .is_err()
+        let slug = slugify(plan.name);
+        if interrupted(pool, &slug).await?
+            && let Ok(e) = event_store::by_slug(pool, &slug).await
         {
+            event_store::delete(pool, e.id).await?;
+        }
+        if event_store::by_slug(pool, &slug).await.is_err() {
+            mark_seeding(pool, &slug, true).await?;
             create_jeopardy(pool, plan, &hash).await?;
+            mark_seeding(pool, &slug, false).await?;
             added += 1;
         }
     }
     Ok(added)
+}
+
+/// Each demo event is marked while it is being written, so a run cut off half way leaves a mark
+/// and the next run replaces the partial event instead of skipping it.
+async fn mark_seeding(pool: &SqlitePool, slug: &str, on: bool) -> Result<(), ApiError> {
+    let key = format!("demo_seeding:{slug}");
+    if on {
+        sqlx::query("INSERT OR REPLACE INTO setting (key, value) VALUES (?, '1')")
+            .bind(key)
+            .execute(pool)
+            .await?;
+    } else {
+        sqlx::query("DELETE FROM setting WHERE key = ?")
+            .bind(key)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn interrupted(pool: &SqlitePool, slug: &str) -> Result<bool, ApiError> {
+    let found: Option<String> = sqlx::query_scalar("SELECT value FROM setting WHERE key = ?")
+        .bind(format!("demo_seeding:{slug}"))
+        .fetch_optional(pool)
+        .await?;
+    Ok(found.is_some())
 }

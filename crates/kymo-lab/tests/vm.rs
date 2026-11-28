@@ -738,7 +738,11 @@ async fn a_lab_host_runs_a_virtual_machine_through_its_api_from_preparation_to_e
         Some(120),
         "the manifest's boot time reaches the platform"
     );
-    assert_eq!(started.extra_ports.len(), 1);
+    assert_eq!(
+        started.extra_ports.len(),
+        2,
+        "the platform gets the primary port under its name, then the others"
+    );
     let qemu = calls(&f)
         .into_iter()
         .find(|c| c.starts_with("qemu "))
@@ -755,7 +759,7 @@ async fn a_lab_host_runs_a_virtual_machine_through_its_api_from_preparation_to_e
             listed[0].status.as_str(),
             listed[0].ports.len()
         ),
-        ("vm", "running", 1)
+        ("vm", "running", 2)
     );
     assert_eq!(
         listed[0].expires_at - listed[0].created_at,

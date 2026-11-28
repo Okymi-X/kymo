@@ -4,8 +4,9 @@ import { useState } from 'react'
 import { useWho } from '../../api/client'
 import { platform } from '../../api/platform'
 import { useEventStream } from '../../api/platformHooks'
-import type { BoardRow } from '../../api/platformTypes'
+import type { BoardRow, UnitLabel } from '../../api/platformTypes'
 import { timeAgo } from '../../lib/time'
+import { fraction, share, unitCount, unitHeading } from '../../lib/units'
 import { Avatar } from '../Avatar'
 import { Button, ErrorText } from '../ui'
 import { Empty, Loading } from './bits'
@@ -14,7 +15,7 @@ import { ScoreChart } from './ScoreChart'
 const FIRST_ROWS = 25
 
 /** The three in front, large: who they are and what they scored. */
-function Podium({ rows, mine }: { rows: BoardRow[]; mine: number | null }) {
+function Podium({ rows, mine, total, unit }: { rows: BoardRow[]; mine: number | null; total: number; unit: UnitLabel }) {
   return (
     <ol aria-label="Top three" className="grid gap-3 sm:grid-cols-3">
       {rows.map((row) => (
@@ -28,7 +29,9 @@ function Podium({ rows, mine }: { rows: BoardRow[]; mine: number | null }) {
               {row.name}
               {row.participant_id === mine && <span className="ml-2 text-xs font-normal text-accent">you</span>}
             </span>
-            <span className="text-xs text-muted">{row.solves} solved</span>
+            <span className="text-xs text-muted">
+              {unitHeading(unit)} {fraction(row.done, total)}
+            </span>
           </span>
           <span className="font-mono text-lg font-semibold tabular-nums">{row.points}</span>
         </li>
@@ -51,8 +54,8 @@ export function Scoreboard({ slug }: { slug: string }) {
   if (board.rows.length === 0) return <Empty>Nobody has registered yet.</Empty>
   const challenges = board.challenges && board.challenges.length > 0 && board.challenges.length <= 40 ? board.challenges : null
   const mine = me.data?.participant_id ?? null
-  // The bar fills against the challenges there are, or against the best score when they are not listed.
-  const total = challenges?.length ?? Math.max(1, ...board.rows.map((r) => r.solves))
+  // Every row counts flags and answers out of the same total: the units of the challenges players can see.
+  const { total, unit } = board
   const rows = all ? board.rows : board.rows.slice(0, FIRST_ROWS)
   const podium = board.rows.length >= 3 ? board.rows.slice(0, 3) : []
   return (
@@ -63,7 +66,7 @@ export function Scoreboard({ slug }: { slug: string }) {
           Frozen at {new Date(board.frozen_at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. The final board appears when the event ends.
         </p>
       )}
-      {podium.length > 0 && <Podium rows={podium} mine={mine} />}
+      {podium.length > 0 && <Podium rows={podium} mine={mine} total={total} unit={unit} />}
       {!board.public && <p className="text-sm text-muted">Only registered players and staff see this board.</p>}
       <div className="flex flex-col gap-3">
         {challenges && (
@@ -80,7 +83,7 @@ export function Scoreboard({ slug }: { slug: string }) {
               <tr className="border-b border-line text-left text-xs text-muted">
                 <th scope="col" className="w-14 px-4 py-3 font-medium">#</th>
                 <th scope="col" className="px-2 py-3 font-medium">{board.mode === 'team' ? 'Team' : 'Player'}</th>
-                <th scope="col" className="hidden px-4 py-3 font-medium sm:table-cell">Solved</th>
+                <th scope="col" className="hidden px-4 py-3 font-medium sm:table-cell">{unitHeading(unit)}</th>
                 <th scope="col" className="px-4 py-3 text-right font-medium">Points</th>
                 <th scope="col" className="hidden px-4 py-3 text-right font-medium md:table-cell">Last solve</th>
                 {grid &&
@@ -97,21 +100,20 @@ export function Scoreboard({ slug }: { slug: string }) {
                 return (
                   <tr key={row.participant_id} className={`border-b border-line last:border-0 ${you ? 'bg-accent/5' : ''}`}>
                     <td className={`px-4 py-3 font-mono tabular-nums ${row.rank <= 3 ? 'font-semibold text-ink' : 'text-muted'}`}>{row.rank}</td>
-                    <td className="px-2 py-2.5">
-                      <span className="flex items-center gap-2.5">
+                    <td className="max-w-0 px-2 py-2.5 sm:max-w-[16rem]">
+                      <span className="flex min-w-0 items-center gap-2.5">
                         <Avatar name={row.avatar_seed || row.name} size={24} />
-                        <span className="truncate font-medium">{row.name}</span>
+                        <span className="block min-w-0 truncate font-medium" title={row.name}>{row.name}</span>
                         {you && <span className="text-xs text-accent">you</span>}
                       </span>
                     </td>
                     <td className="hidden w-2/5 px-4 py-3 sm:table-cell">
                       <span className="flex items-center gap-3">
                         <span aria-hidden="true" className="h-1.5 flex-1 overflow-hidden rounded-full bg-line">
-                          <span className="block h-full rounded-full bg-accent" style={{ width: `${Math.min(100, (row.solves / total) * 100)}%` }} />
+                          <span className="block h-full rounded-full bg-accent" style={{ width: `${share(row.done, total)}%` }} />
                         </span>
-                        <span className="w-12 text-right font-mono text-xs tabular-nums text-muted">
-                          {row.solves}
-                          {challenges ? `/${challenges.length}` : ''}
+                        <span className="w-14 text-right font-mono text-xs tabular-nums text-muted" title={`${unitCount(row.done, unit)} of ${total}`}>
+                          {fraction(row.done, total)}
                         </span>
                       </span>
                     </td>

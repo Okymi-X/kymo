@@ -96,6 +96,9 @@ impl From<sqlx::Error> for ApiError {
                 ApiError::Conflict("that name is already taken".into())
             }
             _ => {
+                if crate::ops::is_write_failure(&err) {
+                    crate::ops::note_write_failure();
+                }
                 tracing::error!(%err, "database error");
                 ApiError::Internal
             }

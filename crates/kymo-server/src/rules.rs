@@ -30,16 +30,16 @@ impl Rules {
         if self.title.is_empty() {
             self.title = "Rules".into();
         }
-        if self.title.chars().count() > MAX_TITLE || self.title.chars().any(is_hidden_char) {
+        if self.title.chars().count() > MAX_TITLE
+            || crate::text::screened(&self.title).any(is_hidden_char)
+        {
             return Err(ApiError::BadRequest(format!(
                 "the title is at most {MAX_TITLE} characters, on one line"
             )));
         }
         self.body = self.body.replace("\r\n", "\n").trim().to_owned();
-        let hidden = self
-            .body
-            .chars()
-            .any(|c| is_hidden_char(c) && c != '\n' && c != '\t');
+        let hidden =
+            crate::text::screened(&self.body).any(|c| is_hidden_char(c) && c != '\n' && c != '\t');
         if self.body.chars().count() > MAX_BODY || hidden {
             return Err(ApiError::BadRequest(format!(
                 "the rules are at most {MAX_BODY} characters"

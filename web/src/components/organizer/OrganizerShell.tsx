@@ -7,6 +7,8 @@ import { ORG, ORG_LINKS } from '../../lib/organizer'
 import { useOpenAlerts } from '../monitor/useOpenAlerts'
 import { ThemeToggle } from '../ThemeToggle'
 import { useAppearance } from '../ThemeLoader'
+import { Banners } from '../notices/Banners'
+import { Bell } from '../notices/Bell'
 
 const GROUPS = ['Run', 'People', 'Platform'] as const
 const LINK = 'flex items-center justify-between gap-2 rounded-control px-3 py-2 text-sm font-medium transition-colors'
@@ -40,6 +42,7 @@ export function OrganizerShell() {
           <Link to="/events" className="hidden items-center gap-1.5 rounded-control px-2.5 py-1.5 text-sm text-muted hover:text-ink sm:flex">
             Player site <ExternalLink size={14} aria-hidden="true" />
           </Link>
+          <Bell />
           <ThemeToggle />
           <span className="hidden text-sm text-muted sm:inline">{who ? `${who.username} (${who.role})` : 'organizer'}</span>
           <button type="button" onClick={signOut} className="flex items-center gap-1.5 rounded-control border border-line px-2.5 py-1.5 text-sm text-muted transition-colors hover:text-ink">
@@ -47,6 +50,7 @@ export function OrganizerShell() {
           </button>
         </div>
       </header>
+      <Banners />
       <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-6 lg:flex-row lg:gap-8">
         <nav aria-label="Organizer" className="no-print lg:sticky lg:top-20 lg:w-52 lg:shrink-0 lg:self-start">
           <ul className="relative flex gap-1 overflow-x-auto pb-1 lg:flex-col lg:gap-5 lg:overflow-visible lg:pb-0">

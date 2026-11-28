@@ -82,6 +82,7 @@ pub async fn restore(
     now: i64,
 ) -> Result<Option<PathBuf>, String> {
     verify(backup).await?;
+    let _lock = lock(target)?;
     let wal = sibling(target, "-wal");
     if !force && std::fs::metadata(&wal).is_ok_and(|m| m.len() > 0) {
         return Err(
@@ -98,12 +99,48 @@ pub async fn restore(
     };
     let staging = sibling(target, ".restoring");
     std::fs::copy(backup, &staging).map_err(|e| format!("cannot copy the backup: {e}"))?;
+    // The database holds password hashes and keys: owner only, whatever the backup's mode was.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("cannot restrict {}: {e}", staging.display()))?;
+    }
     for suffix in ["-wal", "-shm"] {
         let _ = std::fs::remove_file(sibling(target, suffix));
     }
     std::fs::rename(&staging, target)
         .map_err(|e| format!("cannot put the backup in place: {e}"))?;
     Ok(kept)
+}
+
+/// Takes the lock a running server holds on its database, so a restore cannot replace the
+/// file under it. The lock goes with the returned file (and with the process).
+pub fn lock(database: &Path) -> Result<std::fs::File, String> {
+    let path = sibling(database, ".lock");
+    if let Some(dir) = database.parent().filter(|p| !p.as_os_str().is_empty())
+        && !dir.exists()
+    {
+        return Err(format!(
+            "database {}: the directory {} does not exist",
+            database.display(),
+            dir.display()
+        ));
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(format!(
+            "{} is in use by a running kymo-server; stop it first",
+            database.display()
+        )),
+        Err(std::fs::TryLockError::Error(e)) => Err(format!("cannot lock {}: {e}", path.display())),
+    }
 }
 
 fn sibling(path: &Path, suffix: &str) -> PathBuf {

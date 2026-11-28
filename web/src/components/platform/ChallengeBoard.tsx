@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Check, Lock } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useSearchParams } from 'react-router'
 import { platform } from '../../api/platform'
 import { useEventStream } from '../../api/platformHooks'
@@ -12,14 +12,17 @@ import { ChallengeDialog } from './ChallengeDialog'
 export function ChallengeBoard({ slug, vpn = false, labHost = null }: { slug: string; vpn?: boolean; labHost?: number | null }) {
   useEventStream(slug, true)
   const q = useQuery({ queryKey: ['challenges', slug], queryFn: () => platform.challenges(slug), refetchInterval: 20_000 })
-  const [openId, setOpenId] = useState<number | null>(null)
-  // The header's instance icon links here with ?challenge=<id>, which opens that challenge. The
-  // parameter goes when the dialog closes, so a refresh does not reopen it.
+  // The open challenge lives in the URL (?challenge=<id>), so a refresh keeps it open and Back
+  // closes it. The header's instance icon links here the same way.
   const [params, setParams] = useSearchParams()
-  const linked = Number(params.get('challenge')) || null
-  const shownId = openId ?? linked
+  const shownId = Number(params.get('challenge')) || null
+  const openChallenge = (id: number) =>
+    setParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.set('challenge', String(id))
+      return next
+    })
   const close = () => {
-    setOpenId(null)
     if (params.has('challenge')) {
       setParams(
         (prev) => {
@@ -50,7 +53,7 @@ export function ChallengeBoard({ slug, vpn = false, labHost = null }: { slug: st
               <li key={c.id}>
                 <button
                   type="button"
-                  onClick={() => setOpenId(c.id)}
+                  onClick={() => openChallenge(c.id)}
                   className={`flex h-full w-full flex-col gap-2 rounded-card border p-4 text-left transition-[transform,box-shadow] hover:shadow-[var(--shadow-lift)] active:scale-[0.99] ${c.solved ? 'border-win/50 bg-win/5' : c.locked ? 'border-dashed border-line bg-surface' : 'border-line bg-surface'} ${c.status !== 'open' && !c.solved ? 'opacity-70' : ''}`}
                 >
                   <span className="flex items-start justify-between gap-2">

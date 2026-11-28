@@ -760,7 +760,7 @@ async fn duplicate_solves_are_refused_and_counted_once() {
     );
     let (_, board) = c.board(Some(&alice)).await;
     assert_eq!(board["rows"][0]["points"], 100);
-    assert_eq!(board["rows"][0]["solves"], 1);
+    assert_eq!(board["rows"][0]["done"], 1);
     let (_, shown) = c
         .admin("GET", &format!("/admin/challenges/{id}"), None)
         .await;
@@ -883,10 +883,10 @@ async fn hint_cost_reduces_points() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(progress["points"], 70);
-    assert_eq!(progress["solves"][0]["hints_cost"], 30);
+    assert_eq!(progress["challenges"][0]["hints_cost"], 30);
     assert_eq!(progress["rank"], 1);
-    assert_eq!(progress["solved_count"], 1);
-    assert_eq!(progress["total_challenges"], 2);
+    assert_eq!(progress["done"], 1);
+    assert_eq!(progress["total"], 2);
     // No more buying hints on a solved challenge.
     assert_eq!(
         call(&c.w.app, "POST", &unlock, Some(&alice), None).await.0,
@@ -996,9 +996,9 @@ async fn team_events_share_solves_and_hide_breakdowns() {
     let members = body["members"].as_array().unwrap();
     let mate_row = members.iter().find(|m| m["user_id"] == mate_id).unwrap();
     assert_eq!(mate_row["points"], 100);
-    assert_eq!(mate_row["solves"][0]["title"], "One");
+    assert_eq!(mate_row["challenges"][0]["title"], "One");
     let owner_row = members.iter().find(|m| m["username"] == "owner").unwrap();
-    assert_eq!(owner_row["solves"][0]["title"], "Two");
+    assert_eq!(owner_row["challenges"][0]["title"], "Two");
 
     // Privacy: other teams, outsiders and visitors cannot read it.
     assert_eq!(
@@ -1384,7 +1384,7 @@ async fn attachments_upload_and_download_safely() {
     assert_eq!(r.bytes, b"<b>hello</b>");
     assert_eq!(
         r.headers.get("content-disposition").unwrap(),
-        "attachment; filename=\"my_file.txt\""
+        "attachment; filename=\"my_file.txt\"; filename*=UTF-8''my_file.txt"
     );
     assert_eq!(r.headers.get("x-content-type-options").unwrap(), "nosniff");
     assert_eq!(r.headers.get("content-type").unwrap(), "text/html");

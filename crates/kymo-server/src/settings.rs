@@ -169,13 +169,13 @@ impl Appearance {
         }
         self.tagline = self.tagline.trim().to_owned();
         if self.tagline.chars().count() > MAX_TAGLINE
-            || self.tagline.chars().any(crate::text::is_hidden_char)
+            || crate::text::screened(&self.tagline).any(crate::text::is_hidden_char)
         {
             return Err(ApiError::BadRequest(format!(
                 "tagline must be at most {MAX_TAGLINE} characters without control characters"
             )));
         }
-        if self.site_name.chars().any(crate::text::is_hidden_char) {
+        if crate::text::screened(&self.site_name).any(crate::text::is_hidden_char) {
             return Err(ApiError::BadRequest(
                 "site name cannot contain control characters".into(),
             ));

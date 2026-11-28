@@ -13,9 +13,11 @@ Wants=network-online.target
 [Service]
 User=kymo
 Group=kymo
-# Only needed for challenge instances and the VPN: this group can use the container socket.
-# Membership of the docker group is equivalent to root on the machine, see docs/OPERATIONS.md.
-SupplementaryGroups=docker
+# Only needed for challenge instances and the VPN with KYMO_INSTANCES=docker: this group can
+# use the container socket. Uncomment it on such a host; on a host without a docker group the
+# unit would fail to start (216/GROUP). Membership of the docker group is equivalent to root on
+# the machine, see docs/OPERATIONS.md.
+#SupplementaryGroups=docker
 EnvironmentFile=/etc/kymo/kymo.env
 WorkingDirectory=/var/lib/kymo
 StateDirectory=kymo
