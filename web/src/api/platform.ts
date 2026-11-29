@@ -38,6 +38,7 @@ import type {
   MonitorSummary,
   Page,
   Participant,
+  RefereeEvent,
   Progress,
   RateRule,
   RateRuleBody,
@@ -55,6 +56,7 @@ import type {
   LabBody,
   LabCheck,
   LabHost,
+  MonitorLab,
   EventLabHosts,
   EventLabHostsBody,
   HealthHistory,
@@ -159,6 +161,8 @@ export const platform = {
   integrity: (event: number) => request<{ players: IntegrityPlayer[] }>('GET', `/admin/events/${event}/integrity`),
   disqualify: (event: number, userId: number, reason: string) => request<void>('POST', `/admin/events/${event}/disqualify`, { user_id: userId, reason }),
   reinstate: (event: number, userId: number) => request<void>('DELETE', `/admin/events/${event}/disqualify/${userId}`),
+  refereeEvents: () => request<RefereeEvent[]>('GET', '/admin/referee/events'),
+  refereeParticipants: (event: number) => request<Participant[]>('GET', `/admin/referee/events/${event}/participants`),
   disqualifyParticipant: (event: number, participant: number, reason: string) => request<void>('POST', `/admin/events/${event}/participants/${participant}/disqualify`, { reason }),
   reinstateParticipant: (event: number, participant: number) => request<void>('DELETE', `/admin/events/${event}/participants/${participant}/disqualify`),
   forgiveStrikes: (event: number, userId: number) => request<void>('DELETE', `/admin/events/${event}/strikes/${userId}`),
@@ -195,6 +199,7 @@ export const platform = {
   vpnProfile: (labHost: number | null = null, event?: string) =>
     downloadFile(`/vpn/profile?${new URLSearchParams({ ...(labHost === null ? {} : { lab_host: String(labHost) }), ...(event === undefined ? {} : { event }) }).toString()}`, 'kymo.ovpn', 'POST'),
   labs: () => request<{ labs: LabHost[] }>('GET', '/admin/labs'),
+  monitorLabs: () => request<{ labs: MonitorLab[] }>('GET', '/admin/monitor/labs'),
   labChoices: () => request<{ labs: LabChoice[] }>('GET', '/admin/lab-choices'),
   labCatalog: (id: number) => request<LabCatalog>('GET', `/admin/lab-choices/${id}/artifacts`),
   createLab: (body: LabBody) => request<{ lab: LabHost; check: LabCheck }>('POST', '/admin/labs', body),
@@ -342,7 +347,7 @@ export const platform = {
   updateRule: (id: number, body: RateRuleBody) => request<RateRule>('PUT', `/admin/monitor/rules/${id}`, body),
   deleteRule: (id: number) => request<void>('DELETE', `/admin/monitor/rules/${id}`),
   bans: () => request<{ bans: Ban[] }>('GET', '/admin/monitor/bans'),
-  createBan: (body: { kind: 'ip' | 'user'; subject: string; reason: string; duration_secs?: number }) =>
+  createBan: (body: { kind: 'ip' | 'user'; subject?: string; username?: string; reason: string; duration_secs?: number }) =>
     request<Ban>('POST', '/admin/monitor/bans', body),
   liftBan: (id: number) => request<Ban>('DELETE', `/admin/monitor/bans/${id}`),
   audit: (params: { page?: number; action?: string; q?: string; per_page?: number }) => request<AuditPage>('GET', `/admin/monitor/audit${query({ per_page: 25, ...params })}`),

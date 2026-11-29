@@ -369,7 +369,8 @@ async fn the_configuration_survives_a_restart() {
         rows.iter()
             .all(|r| r["role"] == "referee" && r["allowed"] == false)
     );
-    assert_eq!(rows.len(), 3);
+    // The referee loses published scoreboards, play, disqualify and hidden scoreboards.
+    assert_eq!(rows.len(), 4);
 }
 
 #[tokio::test]
@@ -415,7 +416,7 @@ async fn every_change_is_in_the_audit_log() {
         "PUT",
         "/admin/permissions",
         Some(&admin),
-        Some(json!({ "roles": { "monitor": ["view_public", "monitor", "moderate_bans", "view_audit"] }})),
+        Some(json!({ "roles": { "monitor": ["view_public", "monitor", "moderate_bans", "disqualify", "view_audit"] }})),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -438,7 +439,7 @@ async fn every_change_is_in_the_audit_log() {
     assert_eq!(entry["actor_role"], "admin");
     assert_eq!(
         entry["detail"],
-        "granted: manage_events; revoked: moderate_bans, view_audit"
+        "granted: manage_events; revoked: moderate_bans, disqualify, view_audit"
     );
 
     let (status, _) = call(&app, "POST", "/admin/permissions/reset", Some(&admin), None).await;
@@ -447,7 +448,7 @@ async fn every_change_is_in_the_audit_log() {
     assert_eq!(log["total"], 1);
     assert_eq!(
         log["entries"][0]["detail"],
-        "granted: moderate_bans, view_audit; revoked: manage_events"
+        "granted: moderate_bans, disqualify, view_audit; revoked: manage_events"
     );
     // Resetting defaults again changes nothing and logs nothing.
     call(&app, "POST", "/admin/permissions/reset", Some(&admin), None).await;
@@ -523,4 +524,41 @@ async fn the_organizer_door_opens_for_staff_and_looks_the_same_when_it_does_not(
     );
     let logged = audit(&app, &admin, "organizer_login").await;
     assert!(logged["total"].as_i64().unwrap() >= 2, "{logged}");
+}
+
+#[tokio::test]
+async fn an_account_that_may_not_submit_is_refused_in_words() {
+    let pool = db::connect("sqlite::memory:").await.unwrap();
+    let app = app_over(&pool);
+    let admin = admin_token(&app).await;
+    let (alice, _) = player(&app, "alice").await;
+
+    // Players lose the right to submit flags (and nothing else).
+    let (status, _) = call(
+        &app,
+        "PUT",
+        "/admin/permissions",
+        Some(&admin),
+        Some(json!({ "roles": { "player": [
+            "view_public", "view_scoreboard_public", "play_event", "manage_team", "start_instance"
+        ]}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The server refuses before it looks at the event or the challenge, and says why.
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/events/any/challenges/1/submit",
+        Some(&alice),
+        Some(json!({ "flag": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.to_string().contains("cannot submit flags"), "{body}");
+
+    // Starting an instance is still allowed by the role, so it gets past the permission check.
+    let (status, _) = call(&app, "GET", "/events/any/challenges/1/instance", Some(&alice), None).await;
+    assert_ne!(status, StatusCode::FORBIDDEN);
 }

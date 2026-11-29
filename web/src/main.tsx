@@ -9,6 +9,7 @@ import { resolveScheme } from './lib/scheme'
 import { RequireSession } from './components/RequireSession'
 import { Shell } from './components/Shell'
 import { OrganizerShell } from './components/organizer/OrganizerShell'
+import { RefereeShell } from './components/referee/RefereeShell'
 import { RequireStaff } from './components/organizer/RequireStaff'
 import { LegacyRedirect } from './components/organizer/LegacyRedirect'
 import { Home } from './pages/Home'
@@ -34,6 +35,10 @@ const PublicScoreboard = lazy(() => import('./pages/PublicScoreboard').then((m) 
 const SignIn = lazy(() => import('./pages/SignIn').then((m) => ({ default: m.SignIn })))
 const TeamPage = lazy(() => import('./pages/TeamPage').then((m) => ({ default: m.TeamPage })))
 const OrganizerLogin = lazy(() => import('./pages/organizer/OrganizerLogin').then((m) => ({ default: m.OrganizerLogin })))
+const RefereeHome = lazy(() => import('./pages/referee/RefereeHome').then((m) => ({ default: m.RefereeHome })))
+const RefereeMatches = lazy(() => import('./pages/referee/RefereeMatches').then((m) => ({ default: m.RefereeMatches })))
+const RefereeScoreboards = lazy(() => import('./pages/referee/RefereeScoreboards').then((m) => ({ default: m.RefereeScoreboards })))
+const RefereePlayers = lazy(() => import('./pages/referee/RefereePlayers').then((m) => ({ default: m.RefereePlayers })))
 const OrganizerHome = lazy(() => import('./pages/organizer/OrganizerHome').then((m) => ({ default: m.OrganizerHome })))
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })))
 const Tokens = lazy(() => import('./pages/Tokens').then((m) => ({ default: m.Tokens })))
@@ -75,6 +80,13 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/embed/:slug" element={<Suspense fallback={null}><EmbedPage /></Suspense>} />
               <Route path="/organizer/login" element={<Suspense fallback={null}><OrganizerLogin /></Suspense>} />
               <Route element={<RequireStaff />}>
+                <Route path="/referee" element={<RefereeShell />}>
+                  <Route index element={<RefereeHome />} />
+                  <Route path="matches" element={<RefereeMatches />} />
+                  <Route path="players" element={<RefereePlayers />} />
+                  <Route path="scoreboards" element={<RefereeScoreboards />} />
+                  <Route path="*" element={<NotFound />} />
+                </Route>
                 <Route path="/organizer" element={<OrganizerShell />}>
                   <Route index element={<OrganizerHome />} />
                   <Route path="events" element={<AdminEvents />} />

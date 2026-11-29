@@ -102,6 +102,11 @@ pub fn router(state: AppState) -> Router {
             "/admin/code-matches/{id}/dismiss",
             post(integrity::dismiss_code_match),
         )
+        .route("/admin/referee/events", get(integrity::referee_events))
+        .route(
+            "/admin/referee/events/{id}/participants",
+            get(integrity::referee_participants),
+        )
         .route("/admin/events/{id}/disqualify", post(integrity::disqualify))
         .route(
             "/admin/events/{id}/participants/{participant_id}/disqualify",
@@ -243,6 +248,7 @@ pub fn router(state: AppState) -> Router {
             "/admin/challenges/{id}/placement",
             put(labs::set_challenge_placement),
         )
+        .route("/admin/monitor/labs", get(labs::monitor_list))
         .route("/admin/labs/{id}/health-history", get(labs::health_history))
         .route("/events/{slug}/lab-hosts", get(instances::lab_view))
         .route("/events/{slug}/lab-host", post(instances::lab_switch))

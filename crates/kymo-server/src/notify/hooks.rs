@@ -241,6 +241,21 @@ pub async fn match_schedule(
     }
 }
 
+/// A signed in account tried something its role may not do (submit a flag, start an instance):
+/// the server refused it, and this tells them so on screen. A toast only, never kept in the inbox,
+/// and a repeat replaces the one before instead of piling up.
+pub async fn role_blocked(state: &AppState, user_id: i64, permission: kymo_core::Permission) {
+    let kind = match permission {
+        kymo_core::Permission::SubmitFlag => "cannot_submit_flag",
+        kymo_core::Permission::StartInstance => "cannot_start_instance",
+        _ => return,
+    };
+    let spec = NoticeSpec::new(kind, Severity::Warning)
+        .persist(false)
+        .dedupe(kind);
+    notify(state, Recipients::User(user_id), spec).await;
+}
+
 /// An account was banned, or its ban lifted. The ban notice is also a banner; lifting it
 /// replaces an unread ban notice instead of sitting next to it.
 pub async fn account_ban(state: &AppState, user_id: i64, banned: bool) {

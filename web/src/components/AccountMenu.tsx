@@ -2,6 +2,9 @@ import { ChevronDown, LogOut, Swords, User as UserIcon, UsersRound } from 'lucid
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { api, session, useCanMonitor, useIsAdmin, useWho } from '../api/client'
+import { useMyPermissions } from '../api/platformHooks'
+import { ORG_LINKS } from '../lib/organizer'
+import { REF, REF_LINKS } from '../lib/referee'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useOpenAlerts } from './monitor/useOpenAlerts'
 
@@ -14,6 +17,9 @@ export function AccountMenu() {
   const monitor = useCanMonitor()
   const staff = admin || monitor || who?.role === 'referee'
   const openAlerts = useOpenAlerts(monitor)
+  // A referee's console is the referee console. Admins and monitors keep the organizer console.
+  const granted = new Set(useMyPermissions().data?.permissions ?? [])
+  const refereeOnly = !ORG_LINKS.some((l) => granted.has(l.needs)) && REF_LINKS.some((l) => granted.has(l.needs))
   const [open, setOpen] = useState(false)
   const [confirmSignOut, setConfirmSignOut] = useState(false)
   const root = useRef<HTMLDivElement>(null)
@@ -91,8 +97,8 @@ export function AccountMenu() {
           {staff && (
             <>
               {who && <div className="my-1 border-t border-line" />}
-              <Link role="menuitem" to="/organizer" className={ITEM} onClick={() => setOpen(false)}>
-                <Swords size={16} aria-hidden="true" /> Organizer console
+              <Link role="menuitem" to={refereeOnly ? REF : '/organizer'} className={ITEM} onClick={() => setOpen(false)}>
+                <Swords size={16} aria-hidden="true" /> {refereeOnly ? 'Referee console' : 'Organizer console'}
                 {openAlerts > 0 && <span className="ml-auto rounded-full bg-danger px-1.5 text-xs font-semibold text-bg">{openAlerts}</span>}
               </Link>
             </>

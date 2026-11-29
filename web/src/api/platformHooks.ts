@@ -55,7 +55,7 @@ export function useEventStream(slug: string, enabled: boolean) {
  *  The server still checks every request; this only decides what is worth showing. */
 export const useMyPermissions = () => {
   const token = useSyncExternalStore(session.subscribe, session.token)
-  return useQuery({ queryKey: ['permissions', 'mine', token], queryFn: platform.myPermissions, staleTime: 30_000 })
+  return useQuery({ queryKey: ['permissions', 'mine', token], queryFn: platform.myPermissions, staleTime: 30_000, refetchInterval: 30_000, refetchOnWindowFocus: 'always' })
 }
 
 export function useCan(permission: Permission): boolean {

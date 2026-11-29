@@ -61,6 +61,25 @@ pub async fn list(
     Ok(Json(json!({ "labs": out })))
 }
 
+/// The lab hosts for the monitor's tab: what each machine is doing, not how to reach it. The
+/// address and the certificate fingerprint stay with whoever manages the settings.
+pub async fn monitor_list(
+    _: Require<needs::Monitor>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    let mut out = Vec::new();
+    for row in store::list(&state.pool).await? {
+        let mut one = show(&state, row).await?;
+        if let Some(fields) = one.as_object_mut() {
+            for key in ["api_url", "fingerprint"] {
+                fields.remove(key);
+            }
+        }
+        out.push(one);
+    }
+    Ok(Json(json!({ "labs": out })))
+}
+
 /// Words for a connection failure that tell an operator what to change.
 fn explain(error: &str) -> String {
     if error.contains("certificate") || error.contains("UnknownIssuer") {

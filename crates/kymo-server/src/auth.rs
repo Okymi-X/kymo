@@ -107,6 +107,31 @@ impl<P: Needs> FromRequestParts<AppState> for Require<P> {
     }
 }
 
+/// Like `Require`, but never for a tournament referee token. That token is a shared secret issued
+/// for some tournaments only and has no account behind it; an action that reaches into every
+/// event, or that must name who did it, needs a signed in account (or the organizer).
+pub struct Staff<P: Needs>(pub Caller, PhantomData<P>);
+
+impl<P: Needs> FromRequestParts<AppState> for Staff<P> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let access = access_of(parts, state).await?;
+        if access.referee && access.user.is_none() {
+            return Err(ApiError::Forbidden);
+        }
+        let caller = Caller {
+            user_id: access.user.map(|u| u.id),
+            role: access.role(),
+        };
+        if state.can(caller.role, P::PERMISSION).await? {
+            Ok(Staff(caller, PhantomData))
+        } else {
+            Err(ApiError::Forbidden)
+        }
+    }
+}
+
 /// The caller when a valid token is sent, or none for an anonymous visitor. A token that is
 /// sent but invalid is still a 401, so a stale session is not mistaken for a visitor.
 pub struct MaybeCaller(pub Option<Caller>);
@@ -169,7 +194,18 @@ impl<P: Needs> FromRequestParts<AppState> for Account<P> {
         if state.can(player.role, P::PERMISSION).await? {
             Ok(Account(player, PhantomData))
         } else {
-            Err(ApiError::Forbidden)
+            // Say so in words, and on screen: a referee or monitor sees the player site but must
+            // not play, and a bare "forbidden" would look like a fault.
+            crate::notify::hooks::role_blocked(state, player.id, P::PERMISSION).await;
+            Err(match P::PERMISSION {
+                Permission::SubmitFlag => {
+                    ApiError::Denied("your role cannot submit flags".into())
+                }
+                Permission::StartInstance => {
+                    ApiError::Denied("your role cannot start instances".into())
+                }
+                _ => ApiError::Forbidden,
+            })
         }
     }
 }

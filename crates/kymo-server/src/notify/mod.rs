@@ -887,6 +887,8 @@ mod tests {
         "team_kicked",
         "team_captain_changed",
         "account_role_changed",
+        "cannot_submit_flag",
+        "cannot_start_instance",
         "account_password_changed",
         "account_banned",
         "account_unbanned",

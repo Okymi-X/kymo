@@ -1,9 +1,10 @@
 import { LogOut, ExternalLink } from 'lucide-react'
 import { Suspense } from 'react'
-import { Link, NavLink, Outlet, useNavigate } from 'react-router'
+import { Link, NavLink, Navigate, Outlet, useNavigate } from 'react-router'
 import { api, session, useWho } from '../../api/client'
 import { useMyPermissions } from '../../api/platformHooks'
 import { ORG, ORG_LINKS } from '../../lib/organizer'
+import { REF, REF_LINKS } from '../../lib/referee'
 import { useOpenAlerts } from '../monitor/useOpenAlerts'
 import { ThemeToggle } from '../ThemeToggle'
 import { useAppearance } from '../ThemeLoader'
@@ -21,7 +22,10 @@ export function OrganizerShell() {
   const site = useAppearance().data?.site_name ?? 'Kymo'
   const granted = new Set(mine.data?.permissions ?? [])
   const links = ORG_LINKS.filter((l) => granted.has(l.needs))
+  const hasReferee = REF_LINKS.some((l) => granted.has(l.needs))
   const openAlerts = useOpenAlerts(granted.has('monitor'))
+  // A referee has no organizer tools: their own console is the place to be.
+  if (!mine.isPending && links.length === 0 && hasReferee) return <Navigate to={REF} replace />
   const signOut = () => {
     void api.logout().catch(() => undefined)
     session.clear()
@@ -73,6 +77,14 @@ export function OrganizerShell() {
                 </li>
               )
             })}
+            {hasReferee && (
+              <li className="flex gap-1 lg:flex-col">
+                <a href={REF} target="_blank" rel="noopener" className={`${LINK} whitespace-nowrap text-muted hover:bg-line/40 hover:text-ink`}>
+                  Referee console <ExternalLink size={13} aria-hidden="true" />
+                  <span className="sr-only"> (opens in a new tab)</span>
+                </a>
+              </li>
+            )}
           </ul>
         </nav>
         <main id="main" tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">

@@ -584,6 +584,37 @@ async fn banning_a_user_ends_their_sessions_and_staff_cannot_be_banned() {
         None,
     )
     .await;
+    // A person types the username, in any letter case; an unknown name is refused.
+    let by_name = w
+        .call(
+            "POST",
+            "/admin/monitor/bans",
+            Some(&admin),
+            None,
+            Some(json!({ "kind": "user", "username": "TROLL", "reason": "abuse again" })),
+        )
+        .await;
+    assert_eq!(by_name.status, StatusCode::CREATED, "{}", by_name.body);
+    assert_eq!(by_name.body["subject"], id.to_string());
+    let unknown = w
+        .call(
+            "POST",
+            "/admin/monitor/bans",
+            Some(&admin),
+            None,
+            Some(json!({ "kind": "user", "username": "nobody-here", "reason": "x" })),
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::CONFLICT, "{}", unknown.body);
+    let ban_id = by_name.body["id"].as_i64().unwrap();
+    w.call(
+        "DELETE",
+        &format!("/admin/monitor/bans/{ban_id}"),
+        Some(&admin),
+        None,
+        None,
+    )
+    .await;
     let login = w
         .call(
             "POST",

@@ -6,7 +6,7 @@ import { platform } from '../../api/platform'
 import type { AdminChallenge, Candidate, EventInfo, JeopardySettings, Participant, RegistrationPolicy, SubmissionLine } from '../../api/platformTypes'
 import { BackLink } from '../../components/BackLink'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
-import { Modal, ModalBody, ModalCancel, ModalFooter, ModalHeader, modalForm } from '../../components/Modal'
+import { DisqualifyDialog } from '../../components/platform/DisqualifyDialog'
 import { DataTable, Empty, Gate, Loading, Panel, Pill, StatePill, TD, Toggle } from '../../components/platform/bits'
 import { Pager } from '../../components/Pager'
 import { Tabs, type TabItem } from '../../components/Tabs'
@@ -846,7 +846,7 @@ function Participants({ event }: { event: EventInfo }) {
   const q = useQuery({ queryKey: key, queryFn: () => platform.participants(event.id) })
   const [search, setSearch] = useState('')
   const [removing, setRemoving] = useState<Participant | null>(null)
-  const [disqualifying, setDisqualifying] = useState<{ p: Participant; reason: string } | null>(null)
+  const [disqualifying, setDisqualifying] = useState<Participant | null>(null)
   const mine = useMyPermissions()
   const mayDisqualify = (mine.data?.permissions ?? []).includes('disqualify')
   const over = event.state === 'ended' || event.state === 'archived'
@@ -869,15 +869,6 @@ function Participants({ event }: { event: EventInfo }) {
     onSuccess: (rows) => {
       setRemoving(null)
       refresh(rows)
-    },
-  })
-  const disqualify = useMutation({
-    mutationFn: (v: { p: Participant; reason: string }) => platform.disqualifyParticipant(event.id, v.p.id, v.reason.trim()),
-    onSuccess: () => {
-      setDisqualifying(null)
-      void client.invalidateQueries({ queryKey: key })
-      void client.invalidateQueries({ queryKey: ['integrity', event.id] })
-      void client.invalidateQueries({ queryKey: ['scoreboard', event.slug] })
     },
   })
   const reinstate = useMutation({
@@ -937,7 +928,7 @@ function Participants({ event }: { event: EventInfo }) {
                 <div className="flex flex-wrap gap-2">
                   {mayDisqualify &&
                     (p.disqualified_at === null ? (
-                      <Button variant="danger" onClick={() => setDisqualifying({ p, reason: '' })} aria-label={`Disqualify ${p.name}`}>
+                      <Button variant="danger" onClick={() => setDisqualifying(p)} aria-label={`Disqualify ${p.name}`}>
                         Disqualify
                       </Button>
                     ) : (
@@ -958,33 +949,18 @@ function Participants({ event }: { event: EventInfo }) {
       )}
       <ErrorText error={reinstate.error} />
       {disqualifying && (
-        <Modal label={`Disqualify ${disqualifying.p.name}`} onClose={() => setDisqualifying(null)} width="28rem">
-          <form
-            className={modalForm}
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (disqualifying.reason.trim()) disqualify.mutate(disqualifying)
-            }}
-          >
-            <ModalHeader title={`Disqualify ${disqualifying.p.name}?`} />
-            <ModalBody>
-              <p className="text-muted">
-                {disqualifying.p.name} leaves the scoreboard and can no longer play in this event. Their running instances stop and their VPN access is revoked. You can reinstate them later. The reason is kept in the audit log
-                {event.mode === 'team' ? ', and the whole team is disqualified' : ''}.
-              </p>
-              <Field label="Reason">
-                <Input value={disqualifying.reason} onChange={(e) => setDisqualifying({ ...disqualifying, reason: e.target.value })} maxLength={200} autoFocus placeholder="What they did" />
-              </Field>
-              <ErrorText error={disqualify.error} />
-            </ModalBody>
-            <ModalFooter>
-              <ModalCancel />
-              <Button type="submit" variant="danger" disabled={!disqualifying.reason.trim() || disqualify.isPending}>
-                Disqualify
-              </Button>
-            </ModalFooter>
-          </form>
-        </Modal>
+        <DisqualifyDialog
+          eventId={event.id}
+          team={event.mode === 'team'}
+          participant={disqualifying}
+          onDone={() => {
+            setDisqualifying(null)
+            void client.invalidateQueries({ queryKey: key })
+            void client.invalidateQueries({ queryKey: ['integrity', event.id] })
+            void client.invalidateQueries({ queryKey: ['scoreboard', event.slug] })
+          }}
+          onClose={() => setDisqualifying(null)}
+        />
       )}
       {removing && (
         <ConfirmDialog

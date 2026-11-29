@@ -3,7 +3,8 @@ import { useLocation } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { session, useWho } from '../../api/client'
 import { NOTICES_KEY, notices, readNoticeStream } from '../../api/notices'
-import { isBannerNotice, nextLastShown, readLastShown, readMuteInfo, replayable, shouldToast, toastOf, writeBannedMark, writeLastShown, type Notice } from '../../lib/notices'
+import { isBannerNotice, nextLastShown, readLastShown, readMuteInfo, refreshKeysFor, replayable, shouldToast, toastOf, writeBannedMark, writeLastShown, type Notice } from '../../lib/notices'
+import { useMyPermissions } from '../../api/platformHooks'
 import { useToast } from './toastContext'
 
 const POLL_MS = 30_000
@@ -40,6 +41,18 @@ export function NoticeCenter() {
     close.current = toast.close
   }, [toast.showToast, toast.close])
 
+  // The signed in role is stored at sign-in. When the server says it is another one (an organizer
+  // assigned a role, or changed what a role may do), keep the stored copy in step so the menus and
+  // pages follow without signing out.
+  const mine = useMyPermissions()
+  const serverRole = mine.data?.role
+  useEffect(() => {
+    const stored = session.who()
+    const current = session.token()
+    if (!stored || !current || !serverRole || serverRole === 'visitor' || serverRole === stored.role) return
+    session.set(current, session.scope(), { ...stored, role: serverRole })
+  }, [serverRole])
+
   useEffect(() => {
     if (!token || quiet) return
     const abort = new AbortController()
@@ -59,6 +72,8 @@ export function NoticeCenter() {
         writeLastShown(userId, lastShown)
       }
       refresh()
+      // What the notice is about changes on screen now, not after the next refresh.
+      for (const key of refreshKeysFor(n)) void client.invalidateQueries({ queryKey: [key] })
     }
     const catchUp = async () => {
       try {

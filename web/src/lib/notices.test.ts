@@ -7,6 +7,7 @@ import {
   isMuted,
   nextLastShown,
   parseSse,
+  refreshKeysFor,
   politeness,
   pushToast,
   readLastShown,
@@ -171,5 +172,18 @@ describe('banner notices', () => {
     expect(isBannerNotice(notice(1, { kind: 'event_paused' }))).toBe(true)
     expect(isBannerNotice(notice(2, { kind: 'announcement', data: { banner: true } }))).toBe(true)
     expect(isBannerNotice(notice(3, { kind: 'announcement', data: {} }))).toBe(false)
+  })
+})
+
+describe('refreshKeysFor', () => {
+  it('refreshes the board when a challenge is released or retired', () => {
+    expect(refreshKeysFor({ kind: 'challenge_released' })).toContain('challenges')
+    expect(refreshKeysFor({ kind: 'challenge_retired' })).toContain('challenges')
+  })
+  it('asks again for the permissions when a role changes', () => {
+    expect(refreshKeysFor({ kind: 'account_role_changed' })).toContain('permissions')
+  })
+  it('leaves a plain announcement alone', () => {
+    expect(refreshKeysFor({ kind: 'announcement' })).toEqual([])
   })
 })

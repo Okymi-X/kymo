@@ -361,3 +361,20 @@ export function writeBannedMark(banned: boolean, kv: KeyValue | null = store()):
     /* storage unavailable */
   }
 }
+
+/** The data a notice makes stale, as the first part of a query key. A new challenge, a role
+ *  change or a started round shows at once instead of after a refresh: the notice already told
+ *  the page that something changed, so the page asks again for what depends on it. */
+export function refreshKeysFor(n: Pick<Notice, 'kind'>): string[] {
+  const k = n.kind
+  const board = ['challenges', 'scoreboard', 'progress', 'timeline', 'play', 'home']
+  if (k === 'account_role_changed' || k === 'account_banned' || k === 'account_unbanned' || k === 'account_disqualified' || k === 'account_reinstated')
+    return ['permissions', 'me', 'instances', 'my-instance', 'vpn', 'events', 'event', ...board]
+  if (k.startsWith('challenge_') || k === 'points_changed' || k === 'solve_revoked') return [...board, 'event']
+  if (k.startsWith('team_') && k !== 'team_advanced') return ['team', 'me', 'progress', 'scoreboard', 'events']
+  if (k.startsWith('instance_') || k.startsWith('host_') || k.startsWith('lab_host') || k === 'all_hosts_full' || k.startsWith('vpn_'))
+    return ['instances', 'my-instance', 'vpn', 'player-vpns']
+  if (k.startsWith('event_') || k.startsWith('round') || k.startsWith('match_') || k === 'team_advanced' || k === 'rules_changed' || k === 'scoreboard_frozen')
+    return ['event', 'events', 'tournament', 'tournaments', 'activity', 'rules', ...board]
+  return []
+}

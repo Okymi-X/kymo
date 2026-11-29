@@ -334,7 +334,7 @@ function Bans({ canEdit }: { canEdit: boolean }) {
   const [duration, setDuration] = useState(1)
   const done = () => void client.invalidateQueries({ queryKey: ['bans'] })
   const create = useMutation({
-    mutationFn: () => platform.createBan({ kind, subject: subject.trim(), reason: reason.trim(), duration_secs: DURATIONS[duration].secs }),
+    mutationFn: () => platform.createBan({ kind, ...(kind === 'ip' ? { subject: subject.trim() } : { username: subject.trim().replace(/^@/, '') }), reason: reason.trim(), duration_secs: DURATIONS[duration].secs }),
     onSuccess: () => {
       setSubject('')
       setReason('')
@@ -357,11 +357,11 @@ function Bans({ canEdit }: { canEdit: boolean }) {
             <Field label="Ban">
               <Select value={kind} onChange={(e) => setKind(e.target.value as 'ip' | 'user')}>
                 <option value="ip">Address</option>
-                <option value="user">User id</option>
+                <option value="user">Username</option>
               </Select>
             </Field>
-            <Field label={kind === 'ip' ? 'IP address' : 'User id'}>
-              <Input value={subject} onChange={(e) => setSubject(e.target.value)} className="w-44 font-mono" placeholder={kind === 'ip' ? '203.0.113.9' : '42'} />
+            <Field label={kind === 'ip' ? 'IP address' : 'Username'}>
+              <Input value={subject} onChange={(e) => setSubject(e.target.value)} className="w-44 font-mono" placeholder={kind === 'ip' ? '203.0.113.9' : 'username'} autoComplete="off" spellCheck={false} />
             </Field>
             <Field label="Reason">
               <Input value={reason} onChange={(e) => setReason(e.target.value)} className="w-64" maxLength={200} />

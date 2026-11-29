@@ -248,7 +248,12 @@ pub async fn list_bans(
 #[derive(Deserialize)]
 pub struct BanBody {
     kind: String,
+    /// An IP address, or a user id. For a user ban, `username` can be sent instead.
+    #[serde(default)]
     subject: String,
+    /// The account to ban, by its username (any letter case). Used for `kind: "user"`.
+    #[serde(default)]
+    username: Option<String>,
     reason: String,
     /// Seconds; leave out for a permanent ban.
     duration_secs: Option<i64>,
@@ -345,12 +350,26 @@ pub async fn create_ban(
     Json(body): Json<BanBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let kind = BanKind::parse(&body.kind).ok_or_else(|| bad("kind is ip or user"))?;
+    // A person types a username, not an id: look the account up here, then ban it by id.
+    let subject = match (kind, body.username.as_deref().map(str::trim)) {
+        (BanKind::User, Some(name)) if !name.is_empty() => {
+            let found: Option<i64> =
+                sqlx::query_scalar("SELECT id FROM user WHERE username = ? COLLATE NOCASE")
+                    .bind(name)
+                    .fetch_optional(&state.pool)
+                    .await?;
+            found
+                .ok_or_else(|| ApiError::Conflict("no account has that username".into()))?
+                .to_string()
+        }
+        _ => body.subject.clone(),
+    };
     let id = apply_ban(
         &state,
         &who.0,
         own_ip,
         kind,
-        &body.subject,
+        &subject,
         &body.reason,
         body.duration_secs,
     )

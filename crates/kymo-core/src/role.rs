@@ -320,8 +320,8 @@ mod tests {
                 ViewScoreboardPublic,
                 PlayEvent,
                 Referee,
-                ViewHiddenScoreboard,
-                Disqualify
+                Disqualify,
+                ViewHiddenScoreboard
             ]
         );
         assert!(!Role::Referee.default_allows(SubmitFlag));

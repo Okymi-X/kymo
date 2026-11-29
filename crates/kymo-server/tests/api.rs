@@ -2098,6 +2098,21 @@ async fn referee_tokens_only_record_results_for_their_tournaments() {
     let (_, list) = call(&app, "GET", "/api/v1/admin/tokens", t, None).await;
     assert_eq!(list[0]["referee"], true);
     assert_eq!(list[0]["scope"], json!([1]));
+    // A tournament referee token has no account: it must not reach the event wide disqualify
+    // controls, whatever the role matrix says about the referee role.
+    let (status, _) = call(&app, "GET", "/api/v1/admin/referee/events", r, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/v1/admin/events/1/disqualify",
+        r,
+        Some(json!({"user_id": 1, "reason": "test"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call(&app, "GET", "/api/v1/admin/referee/events", t, None).await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]

@@ -549,6 +549,32 @@ pub const TEXTS: &[Text] = &[
         ),
     },
     Text {
+        kind: "cannot_submit_flag",
+        en: l(
+            "Flags can't be submitted from this account",
+            "Your role is not allowed to submit flags, so nothing was recorded. An organizer can change this.",
+            "",
+        ),
+        fr: l(
+            "Ce compte ne peut pas soumettre de flags",
+            "Votre rôle n'est pas autorisé à soumettre des flags, rien n'a été enregistré. Un organisateur peut modifier cela.",
+            "",
+        ),
+    },
+    Text {
+        kind: "cannot_start_instance",
+        en: l(
+            "Instances can't be started from this account",
+            "Your role is not allowed to start instances, so nothing was started. An organizer can change this.",
+            "",
+        ),
+        fr: l(
+            "Ce compte ne peut pas démarrer d'instances",
+            "Votre rôle n'est pas autorisé à démarrer des instances, rien n'a été démarré. Un organisateur peut modifier cela.",
+            "",
+        ),
+    },
+    Text {
         kind: "account_password_changed",
         en: l(
             "Password changed",

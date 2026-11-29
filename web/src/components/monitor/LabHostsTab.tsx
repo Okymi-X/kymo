@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { platform } from '../../api/platform'
-import type { HealthHistory, LabHost } from '../../api/platformTypes'
+import type { HealthHistory, MonitorLab } from '../../api/platformTypes'
 import { bucketLabel } from '../../lib/monitorCharts'
 import { gauges, rows, runs, RANGES } from '../../lib/labHealth'
 import { TimePlot } from '../charts/TimePlot'
@@ -27,7 +27,7 @@ const MARKER_TEXT: Record<HealthHistory['markers'][number]['kind'], string> = {
 /** Every lab host's fullness now, and one host's history with its guard and critical lines. */
 export function LabHostsTab() {
   const [params, setParams] = useSearchParams()
-  const labs = useQuery({ queryKey: ['labs'], queryFn: platform.labs, refetchInterval: 30_000 })
+  const labs = useQuery({ queryKey: ['monitor-labs'], queryFn: platform.monitorLabs, refetchInterval: 30_000 })
   const [range, setRange] = useState<(typeof RANGES)[number]['id']>('6h')
   const list = labs.data?.labs ?? []
   const asked = Number(params.get('host'))
@@ -73,7 +73,7 @@ export function LabHostsTab() {
   )
 }
 
-function HostCard({ lab, active, onPick }: { lab: LabHost; active: boolean; onPick: () => void }) {
+function HostCard({ lab, active, onPick }: { lab: MonitorLab; active: boolean; onPick: () => void }) {
   const h = lab.health
   const down = lab.last_error !== null
   return (

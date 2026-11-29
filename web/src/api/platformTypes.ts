@@ -540,6 +540,16 @@ export interface EventBody {
   registration_policy?: RegistrationPolicy
 }
 
+/** An event as the referee console lists it: just enough to pick one. */
+export interface RefereeEvent {
+  id: number
+  name: string
+  slug: string
+  kind: 'jeopardy' | 'tournament'
+  mode: 'solo' | 'team'
+  state: string
+}
+
 export interface Participant {
   id: number
   user_id: number | null
@@ -1057,6 +1067,9 @@ export interface LabHost {
   /** The machine as it last reported itself. */
   health: LabHostHealth
 }
+
+/** A lab host as the monitor sees it: what it is doing, without the address and certificate. */
+export type MonitorLab = Omit<LabHost, 'api_url' | 'fingerprint'>
 
 /** How a host is protected, as an organizer sets it. */
 export interface LabGuardSettings {

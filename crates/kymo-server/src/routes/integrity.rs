@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::auth::{Require, needs};
+use crate::auth::{Require, Staff, needs};
 use crate::error::ApiError;
 use crate::monitor_store as store;
 use crate::state::AppState;
@@ -91,7 +91,7 @@ pub struct DisqualifyBody {
 
 /// Removes the participant a user plays as from the event: off the scoreboard, no more play.
 pub async fn disqualify(
-    who: Require<needs::Disqualify>,
+    who: Staff<needs::Disqualify>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(body): Json<DisqualifyBody>,
@@ -105,10 +105,54 @@ pub struct ReasonBody {
     reason: String,
 }
 
+/// The events a referee works in, for the Referee console: every event that is not a draft, with
+/// just enough to pick one. Needs only the disqualify permission, not the organizer's event list.
+pub async fn referee_events(
+    _: Staff<needs::Disqualify>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    let now = state.now();
+    let mut out = Vec::new();
+    for row in event_store::list(&state.pool, false).await? {
+        let Ok(stored) = row.stored_state() else {
+            continue;
+        };
+        if stored == kymo_core::EventState::Draft {
+            continue;
+        }
+        let state_now = row
+            .effective_state(now)
+            .map(|s| s.as_str())
+            .unwrap_or("unknown");
+        out.push(json!({
+            "id": row.id,
+            "name": row.name,
+            "slug": row.slug,
+            "kind": row.kind,
+            "mode": row.mode,
+            "state": state_now,
+        }));
+    }
+    Ok(Json(json!(out)))
+}
+
+/// The players or teams of one event, for the Referee console. Read only.
+pub async fn referee_participants(
+    _: Staff<needs::Disqualify>,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<event_store::Participant>>, ApiError> {
+    let event = event_store::by_id(&state.pool, id).await?;
+    if event.stored_state()? == kymo_core::EventState::Draft {
+        return Err(ApiError::NotFound);
+    }
+    Ok(Json(event_store::participants(&state.pool, id).await?))
+}
+
 /// Disqualifies a registered participant by its row in the participants list, for any reason the
 /// platform does not detect itself. A team is disqualified as a whole.
 pub async fn disqualify_participant(
-    who: Require<needs::Disqualify>,
+    who: Staff<needs::Disqualify>,
     State(state): State<AppState>,
     Path((id, participant)): Path<(i64, i64)>,
     Json(body): Json<ReasonBody>,
@@ -119,7 +163,7 @@ pub async fn disqualify_participant(
 
 /// Lets a disqualified participant back in, by its row in the participants list.
 pub async fn reinstate_participant(
-    who: Require<needs::Disqualify>,
+    who: Staff<needs::Disqualify>,
     State(state): State<AppState>,
     Path((id, participant)): Path<(i64, i64)>,
 ) -> Result<StatusCode, ApiError> {
@@ -174,7 +218,7 @@ async fn disqualify_user(
 
 /// Lets a disqualified participant back in. Their solves count again.
 pub async fn reinstate(
-    who: Require<needs::Disqualify>,
+    who: Staff<needs::Disqualify>,
     State(state): State<AppState>,
     Path((id, user_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, ApiError> {
@@ -257,7 +301,7 @@ async fn standing_notice(
 
 /// Clears a player's strikes in this event, for a mistake or a first offence forgiven.
 pub async fn forgive(
-    who: Require<needs::Disqualify>,
+    who: Staff<needs::Disqualify>,
     State(state): State<AppState>,
     Path((id, user_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, ApiError> {
