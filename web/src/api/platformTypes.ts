@@ -17,6 +17,7 @@ export type Permission =
   | 'preview_as_player'
   | 'monitor'
   | 'moderate_bans'
+  | 'disqualify'
   | 'view_audit'
   | 'view_hidden_scoreboard'
   | 'manage_permissions'

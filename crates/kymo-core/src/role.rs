@@ -32,6 +32,8 @@ pub enum Permission {
     PreviewAsPlayer,
     Monitor,
     ModerateBans,
+    /// Disqualify a player or team from an event, let them back in, forgive strikes.
+    Disqualify,
     ViewAudit,
     /// See a scoreboard that is not published yet.
     ViewHiddenScoreboard,
@@ -40,7 +42,7 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Permission; 17] = [
+    pub const ALL: [Permission; 18] = [
         Permission::ViewPublic,
         Permission::ViewScoreboardPublic,
         Permission::PlayEvent,
@@ -55,6 +57,7 @@ impl Permission {
         Permission::PreviewAsPlayer,
         Permission::Monitor,
         Permission::ModerateBans,
+        Permission::Disqualify,
         Permission::ViewAudit,
         Permission::ViewHiddenScoreboard,
         Permission::ManagePermissions,
@@ -76,6 +79,7 @@ impl Permission {
             Permission::PreviewAsPlayer => "preview_as_player",
             Permission::Monitor => "monitor",
             Permission::ModerateBans => "moderate_bans",
+            Permission::Disqualify => "disqualify",
             Permission::ViewAudit => "view_audit",
             Permission::ViewHiddenScoreboard => "view_hidden_scoreboard",
             Permission::ManagePermissions => "manage_permissions",
@@ -139,9 +143,17 @@ impl Role {
             ),
             Role::Referee => matches!(
                 permission,
-                ViewPublic | ViewScoreboardPublic | PlayEvent | Referee | ViewHiddenScoreboard
+                ViewPublic
+                    | ViewScoreboardPublic
+                    | PlayEvent
+                    | Referee
+                    | ViewHiddenScoreboard
+                    | Disqualify
             ),
-            Role::Monitor => matches!(permission, ViewPublic | Monitor | ModerateBans | ViewAudit),
+            Role::Monitor => matches!(
+                permission,
+                ViewPublic | Monitor | ModerateBans | Disqualify | ViewAudit
+            ),
         }
     }
 
@@ -308,7 +320,8 @@ mod tests {
                 ViewScoreboardPublic,
                 PlayEvent,
                 Referee,
-                ViewHiddenScoreboard
+                ViewHiddenScoreboard,
+                Disqualify
             ]
         );
         assert!(!Role::Referee.default_allows(SubmitFlag));
@@ -320,7 +333,7 @@ mod tests {
     fn monitor_matrix() {
         assert_eq!(
             granted(Role::Monitor),
-            vec![ViewPublic, Monitor, ModerateBans, ViewAudit]
+            vec![ViewPublic, Monitor, ModerateBans, Disqualify, ViewAudit]
         );
     }
 
@@ -357,6 +370,7 @@ mod tests {
             vec![
                 (Role::Monitor, ManageEvents, true),
                 (Role::Monitor, ModerateBans, false),
+                (Role::Monitor, Disqualify, false),
                 (Role::Monitor, ViewAudit, false),
             ]
         );

@@ -930,6 +930,42 @@ pub async fn force_stop(state: &AppState, id: i64) -> Result<InstanceRow, ApiErr
     store::by_id(&state.pool, id).await
 }
 
+/// Ends everything a participant runs in an event, for a disqualification: their own instances
+/// stop and they leave the shared ones (the last one out removes them). Failures are logged,
+/// never returned: the caller has already done what mattered. Returns how many were ended.
+pub async fn stop_all_of(state: &AppState, event_id: i64, scorer: Scorer) -> usize {
+    let Some(setup) = state.instance_setup() else {
+        return 0;
+    };
+    let mut ended = 0;
+    let own = store::live_of(&state.pool, event_id, scorer)
+        .await
+        .unwrap_or_default();
+    let shared = store::live_shared_of(&state.pool, event_id, scorer)
+        .await
+        .unwrap_or_default();
+    for item in own {
+        let _guard = state.write_lock.lock().await;
+        let Ok(row) = store::by_id(&state.pool, item.id).await else {
+            continue;
+        };
+        match end_run(state, setup, &row, InstanceState::Stopped).await {
+            Ok(()) => ended += 1,
+            Err(e) => tracing::warn!("stopping instance {} of a disqualified player: {e:?}", item.id),
+        }
+    }
+    for item in shared {
+        let Ok(row) = store::by_id(&state.pool, item.id).await else {
+            continue;
+        };
+        match leave(state, setup, &row, scorer).await {
+            Ok(_) => ended += 1,
+            Err(e) => tracing::warn!("leaving shared instance {} of a disqualified player: {e:?}", item.id),
+        }
+    }
+    ended
+}
+
 /// The instance a player has going right now, whichever event it is in, for the header.
 pub async fn mine(state: &AppState, user_id: i64) -> Result<Value, ApiError> {
     let now = state.now();

@@ -24,6 +24,7 @@ export const PERMISSION_INFO: Record<Permission, PermissionInfo> = {
   preview_as_player: { label: 'Preview as a player', description: 'Look at an event the way a player does.', group: 'Running events' },
   monitor: { label: 'Monitor traffic', description: 'Read the request log, summaries and submission history. Exempt from rate limits and bans.', group: 'Administration' },
   moderate_bans: { label: 'Moderate', description: 'Change rate limits and ban or unban addresses and accounts.', group: 'Administration' },
+  disqualify: { label: 'Disqualify', description: 'Disqualify a player or team from an event for any reason, let them back in, and forgive flag-sharing strikes. Their instances stop and their VPN is revoked.', group: 'Running events' },
   view_audit: { label: 'Read the audit log', description: 'See who did what.', group: 'Administration' },
   manage_users: { label: 'Manage users', description: 'Create accounts, change roles, ban and unban.', group: 'Administration', sensitive: true },
   manage_settings: { label: 'Manage settings', description: 'Appearance, sign-ups, API tokens, operations, backups and lab hosts.', group: 'Administration', sensitive: true },

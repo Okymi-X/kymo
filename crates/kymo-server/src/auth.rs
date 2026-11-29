@@ -76,6 +76,7 @@ pub mod needs {
         ManagePermissions,
         Monitor,
         ModerateBans,
+        Disqualify,
         ViewAudit,
         Referee,
         PlayEvent,

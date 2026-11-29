@@ -104,6 +104,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/admin/events/{id}/disqualify", post(integrity::disqualify))
         .route(
+            "/admin/events/{id}/participants/{participant_id}/disqualify",
+            post(integrity::disqualify_participant).delete(integrity::reinstate_participant),
+        )
+        .route(
             "/admin/events/{id}/disqualify/{user_id}",
             delete(integrity::reinstate),
         )

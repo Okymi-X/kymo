@@ -6,7 +6,7 @@ const ALL = Object.keys(PERMISSION_INFO) as Permission[]
 
 describe('permissions', () => {
   it('describes every permission in a known group', () => {
-    expect(ALL).toHaveLength(17)
+    expect(ALL).toHaveLength(18)
     for (const p of ALL) {
       expect(PERMISSION_INFO[p].label.length).toBeGreaterThan(0)
       expect(PERMISSION_INFO[p].description.length).toBeGreaterThan(0)

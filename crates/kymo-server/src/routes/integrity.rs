@@ -91,32 +91,101 @@ pub struct DisqualifyBody {
 
 /// Removes the participant a user plays as from the event: off the scoreboard, no more play.
 pub async fn disqualify(
-    who: Require<needs::ModerateBans>,
+    who: Require<needs::Disqualify>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(body): Json<DisqualifyBody>,
 ) -> Result<StatusCode, ApiError> {
-    let reason = body.reason.trim();
+    disqualify_user(&state, &who.0, id, body.user_id, &body.reason).await
+}
+
+#[derive(Deserialize)]
+pub struct ReasonBody {
+    #[serde(default)]
+    reason: String,
+}
+
+/// Disqualifies a registered participant by its row in the participants list, for any reason the
+/// platform does not detect itself. A team is disqualified as a whole.
+pub async fn disqualify_participant(
+    who: Require<needs::Disqualify>,
+    State(state): State<AppState>,
+    Path((id, participant)): Path<(i64, i64)>,
+    Json(body): Json<ReasonBody>,
+) -> Result<StatusCode, ApiError> {
+    let user_id = member_of(&state, id, participant).await?;
+    disqualify_user(&state, &who.0, id, user_id, &body.reason).await
+}
+
+/// Lets a disqualified participant back in, by its row in the participants list.
+pub async fn reinstate_participant(
+    who: Require<needs::Disqualify>,
+    State(state): State<AppState>,
+    Path((id, participant)): Path<(i64, i64)>,
+) -> Result<StatusCode, ApiError> {
+    let user_id = member_of(&state, id, participant).await?;
+    reinstate_user(&state, &who.0, id, user_id).await
+}
+
+/// A user the participant stands for: the player in a solo event, the team's owner (or any
+/// member) in a team event. The rules then apply to the whole participant.
+async fn member_of(state: &AppState, event_id: i64, participant: i64) -> Result<i64, ApiError> {
+    let row: Option<(Option<i64>, Option<i64>)> =
+        sqlx::query_as("SELECT user_id, team_id FROM event_participant WHERE id = ? AND event_id = ?")
+            .bind(participant)
+            .bind(event_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    match row {
+        Some((Some(user), _)) => Ok(user),
+        Some((None, Some(team))) => sqlx::query_scalar(
+            "SELECT user_id FROM player_team_member WHERE team_id = ? ORDER BY role = 'owner' DESC LIMIT 1",
+        )
+        .bind(team)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or(ApiError::NotFound),
+        _ => Err(ApiError::NotFound),
+    }
+}
+
+async fn disqualify_user(
+    state: &AppState,
+    who: &crate::auth::Caller,
+    id: i64,
+    user_id: i64,
+    reason: &str,
+) -> Result<StatusCode, ApiError> {
+    let reason = reason.trim();
     if reason.is_empty() || reason.chars().count() > 200 {
         return Err(ApiError::BadRequest(
             "say why, in up to 200 characters".into(),
         ));
     }
     let event = event_store::by_id(&state.pool, id).await?;
-    if !sharing::disqualify(&state, id, body.user_id, reason, Some(&who.0)).await? {
+    if !sharing::disqualify(state, id, user_id, reason, Some(who)).await? {
         return Err(ApiError::Conflict(
             "that player is not registered in this event, or is already disqualified".into(),
         ));
     }
-    standing_notice(&state, &event, body.user_id, "account_disqualified").await;
+    standing_notice(state, &event, user_id, "account_disqualified").await;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Lets a disqualified participant back in. Their solves count again.
 pub async fn reinstate(
-    who: Require<needs::ModerateBans>,
+    who: Require<needs::Disqualify>,
     State(state): State<AppState>,
     Path((id, user_id)): Path<(i64, i64)>,
+) -> Result<StatusCode, ApiError> {
+    reinstate_user(&state, &who.0, id, user_id).await
+}
+
+async fn reinstate_user(
+    state: &AppState,
+    who: &crate::auth::Caller,
+    id: i64,
+    user_id: i64,
 ) -> Result<StatusCode, ApiError> {
     let event = event_store::by_id(&state.pool, id).await?;
     // Checked as the organizer's request, not the player's: "register first" is not theirs to do.
@@ -145,7 +214,7 @@ pub async fn reinstate(
     store::audit(
         &state.pool,
         state.now(),
-        Some(&who.0),
+        Some(who),
         "participant_reinstate",
         "event",
         id,
@@ -153,7 +222,7 @@ pub async fn reinstate(
     )
     .await?;
     state.notify(&event.slug);
-    standing_notice(&state, &event, user_id, "account_reinstated").await;
+    standing_notice(state, &event, user_id, "account_reinstated").await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -188,7 +257,7 @@ async fn standing_notice(
 
 /// Clears a player's strikes in this event, for a mistake or a first offence forgiven.
 pub async fn forgive(
-    who: Require<needs::ModerateBans>,
+    who: Require<needs::Disqualify>,
     State(state): State<AppState>,
     Path((id, user_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, ApiError> {

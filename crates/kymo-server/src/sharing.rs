@@ -182,6 +182,27 @@ pub async fn disqualify(
         &format!("user {user_id}: {reason}"),
     )
     .await?;
+    // Out of play means out of the labs too: the instances stop and the VPN is revoked, so a
+    // disqualified player cannot keep attacking boxes. Reinstating issues a new profile on request.
+    let ended = crate::instances::stop_all_of(state, event_id, scorer).await;
+    let members: Vec<i64> = match scorer {
+        crate::jeopardy_store::Scorer::User(id) => vec![id],
+        crate::jeopardy_store::Scorer::Team(id) => {
+            sqlx::query_scalar("SELECT user_id FROM player_team_member WHERE team_id = ?")
+                .bind(id)
+                .fetch_all(&state.pool)
+                .await
+                .unwrap_or_default()
+        }
+    };
+    for member in members {
+        if let Err(e) = crate::vpn::revoke_client(state, member).await {
+            tracing::debug!("vpn revoke of disqualified user {member}: {e:?}");
+        }
+    }
+    if ended > 0 {
+        tracing::info!("disqualified in event {event_id}: {ended} instance(s) ended");
+    }
     state.notify(&event.slug);
     Ok(true)
 }
