@@ -241,6 +241,35 @@ pub async fn match_schedule(
     }
 }
 
+/// A lab host refused to start an instance. The player gets one short line; the organizers get
+/// the host, the challenge and the lab host's own words ("the lab host is full: 91% with this
+/// instance, its guard is 90%"), once every few minutes per host.
+pub async fn lab_host_refused(
+    state: &AppState,
+    event: &EventRow,
+    host: &crate::lab_store::LabHostRow,
+    challenge: &str,
+    reason: &str,
+) {
+    if !super::may_tell_host_refusal(state, host.id) {
+        return;
+    }
+    let reason: String = reason.chars().take(300).collect();
+    let spec = NoticeSpec::new("lab_host_refused", Severity::Warning)
+        .event(event.id)
+        .param("host", host.name.clone())
+        .param("challenge", challenge.to_owned())
+        .param("event", event.name.clone())
+        .param("reason", reason)
+        .dedupe(format!("lab_host_refused:{}", host.id));
+    notify(
+        state,
+        Recipients::Permission(kymo_core::Permission::ManageEvents),
+        spec,
+    )
+    .await;
+}
+
 /// A player was refused a challenge because their lab host lacks the tag it needs (`vm`,
 /// `windows`). Told to the organizers only, with the host, the tag and the challenge, once per
 /// host and tag however many players hit it.

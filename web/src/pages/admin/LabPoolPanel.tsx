@@ -7,12 +7,19 @@ import type { EventHost, EventInfo, EventLabHostsBody, InstanceMode } from '../.
 import { Loading, Panel, Toggle } from '../../components/platform/bits'
 import { Button, ErrorText, Field, Input, Select } from '../../components/ui'
 import { LoadMeter } from '../../components/platform/LoadMeter'
+import { HostAssignments } from './HostAssignments'
 import { MODE_LABEL, SPREAD_HINT, SPREAD_LABEL, move, spreadOf, toggle, type Spread } from '../../lib/labPool'
 
 /** The event's lab hosts, how players are spread over them, and whether instances are shared. */
 export function LabPoolPanel({ event, several }: { event: EventInfo; several: boolean }) {
   const client = useQueryClient()
-  const pool = useQuery({ queryKey: ['event-lab-hosts', event.id], queryFn: () => platform.eventLabHosts(event.id), refetchInterval: 30_000 })
+  // Players are placed as they join: ask again every few seconds so the list and the counts grow on
+  // their own, except while the organizer has a row's select in hand, so a row never moves under it.
+  const pool = useQuery({
+    queryKey: ['event-lab-hosts', event.id],
+    queryFn: () => platform.eventLabHosts(event.id),
+    refetchInterval: () => (document.querySelector('[data-assign-row]:focus-within') ? false : 5_000),
+  })
   const labs = useQuery({ queryKey: ['labs'], queryFn: platform.labs })
   // The organizer's edits; null shows what is saved.
   const [edited, setDraft] = useState<EventLabHostsBody | null>(null)
@@ -185,28 +192,13 @@ export function LabPoolPanel({ event, several }: { event: EventInfo; several: bo
       {pooled && data.assignments.length > 0 && (
         <details className="flex flex-col gap-2">
           <summary className="cursor-pointer text-sm font-medium">Players and teams by host ({data.assignments.length})</summary>
-          <ul className="mt-2 flex flex-col divide-y divide-line rounded-control border border-line">
-            {data.assignments.map((a) => (
-              <li key={a.scorer} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
-                <span className="font-mono">{a.scorer}</span>
-                {!a.used && <span className="text-xs text-muted">not used yet</span>}
-                <Select
-                  className="ml-auto w-56"
-                  aria-label={`Lab host of ${a.scorer}`}
-                  value={a.lab_host_id}
-                  disabled={assign.isPending}
-                  onChange={(e) => assign.mutate({ scorer: a.scorer, host: Number(e.target.value) })}
-                >
-                  {data.hosts.map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {names.get(h.id)}
-                    </option>
-                  ))}
-                </Select>
-              </li>
-            ))}
-          </ul>
-          <ErrorText error={assign.error} />
+          <HostAssignments
+            assignments={data.assignments}
+            hosts={data.hosts.map((h) => ({ id: h.id, name: names.get(h.id) ?? String(h.id) }))}
+            pending={assign.isPending}
+            error={assign.error}
+            onMove={(scorer, host) => assign.mutate({ scorer, host })}
+          />
         </details>
       )}
     </Panel>

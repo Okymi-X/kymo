@@ -68,11 +68,20 @@ pub fn dedicated_because(event: &EventRow, challenge: &ChallengeRow) -> Option<&
 
 const SWITCH_VPN: &str = "Your current VPN is full. Switch to another VPN to start this challenge.";
 const ALL_FULL: &str = "All VPNs are full right now. Try again in a few minutes.";
+const NOT_NOW: &str = "This challenge can't start right now. Try again in a few minutes.";
 
 /// The words a player gets when their host is full: switch if another VPN of the event has
 /// room, else wait. Every VPN full is also worth an organizer's attention.
 async fn full_notice(state: &AppState, event: &EventRow, scorer: Scorer, host: i64) -> ApiError {
     use crate::notify::{NoticeSpec, Recipients, Severity};
+    // A host with nothing running is not full of players: this one instance did not fit, or the
+    // host is not ready. Say so, not that the VPN is full.
+    let idle = crate::lab_store::get(&state.pool, host)
+        .await
+        .is_ok_and(|row| row.running == Some(0));
+    if idle {
+        return ApiError::Unavailable(NOT_NOW.into());
+    }
     let tell = |kind: &'static str| {
         NoticeSpec::new(kind, Severity::Warning)
             .event(event.id)
@@ -702,6 +711,19 @@ async fn begin(
         Err(e) => {
             tracing::warn!("starting instance {run_id}: {e}");
             store::mark_failed(&state.pool, run_id, state.now(), "start_failed").await?;
+            // The player gets a short line below; the organizers get the lab host's own words.
+            if let Some(host) = lab_host_id
+                && let Ok(row) = crate::lab_store::get(&state.pool, host).await
+            {
+                crate::notify::hooks::lab_host_refused(
+                    state,
+                    &play.event,
+                    &row,
+                    &challenge.title,
+                    &e.to_string(),
+                )
+                .await;
+            }
             if let Some(host) = lab_host_id
                 && e.to_string().contains("the lab host is full")
             {

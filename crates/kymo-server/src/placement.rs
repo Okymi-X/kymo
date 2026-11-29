@@ -202,9 +202,11 @@ pub async fn pool(state: &AppState, event: &EventRow) -> Result<Vec<PoolHost>, A
             .and_then(|f| u32::try_from(f).ok())
             .unwrap_or_else(|| pct_up(live, row.max_instances.unwrap_or(0)));
         let usable_mb = row.mem_total_mb.map(|total| {
-            let headroom = row
-                .headroom_mb
-                .unwrap_or_else(|| (4 * 1024).max(total / 10));
+            let headroom = row.headroom_mb.unwrap_or_else(|| {
+                // The lab host's own default, so what the platform estimates is what the host does.
+                i64::try_from(kymo_lab::guard::default_headroom(u64::try_from(total).unwrap_or(0)))
+                    .unwrap_or(i64::MAX)
+            });
             (total - headroom).max(1)
         });
         let load = Load {

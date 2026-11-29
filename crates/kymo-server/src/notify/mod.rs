@@ -62,6 +62,8 @@ const MAX_TRACKED_RATE: usize = 10_000;
 const BLOCKED_NOTICE_COOLDOWN_SECS: i64 = 60;
 /// The organizers hear about a lab host missing a tag once every ten minutes.
 const HOST_TAG_NOTICE_COOLDOWN_SECS: i64 = 600;
+/// A lab host that keeps refusing starts is reported to the organizers once every five minutes.
+const HOST_REFUSAL_COOLDOWN_SECS: i64 = 300;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -509,6 +511,13 @@ pub fn may_tell_blocked(state: &AppState, user_id: i64, kind: &'static str) -> b
         .may_tell(user_id, kind, state.now(), BLOCKED_NOTICE_COOLDOWN_SECS)
 }
 
+/// Whether the organizers may be told why this lab host refused a start: once in a while per host.
+pub fn may_tell_host_refusal(state: &AppState, host_id: i64) -> bool {
+    state
+        .notices()
+        .may_tell(host_id, "lab_host_refused", state.now(), HOST_REFUSAL_COOLDOWN_SECS)
+}
+
 /// Whether the organizers may be told that this lab host lacks a tag its event needs: once in a
 /// while per host, however many players run into it.
 pub fn may_tell_host_tag(state: &AppState, host_id: i64) -> bool {
@@ -926,6 +935,7 @@ mod tests {
         "team_captain_changed",
         "account_role_changed",
         "lab_host_lacks_tag",
+        "lab_host_refused",
         "cannot_submit_flag",
         "cannot_start_instance",
         "account_password_changed",

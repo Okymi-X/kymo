@@ -3,7 +3,7 @@ import { CircleAlert, CircleCheck } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { platform } from '../../api/platform'
 import type { LabCheck, LabGuardSettings, LabHost } from '../../api/platformTypes'
-import { parseTags } from '../../lib/labPool'
+import { defaultKeptMb, parseTags } from '../../lib/labPool'
 import { Toggle } from './bits'
 import { Modal, ModalBody, ModalCancel, ModalFooter, ModalHeader, modalForm } from '../Modal'
 import { Button, ErrorText, Field, Input, Select } from '../ui'
@@ -148,8 +148,8 @@ export function LabDialog({ lab, onClose }: { lab?: LabHost; onClose: () => void
               <Field label="Guard (percent)" hint="At or above this fullness the host refuses new instances; it accepts again 5 points below. Empty is off.">
                 <Input type="number" min={1} max={100} value={settings.guard_pct ?? ''} onChange={(e) => set({ guard_pct: optional(e.target.value) })} className="max-w-32 font-mono" />
               </Field>
-              <Field label="Memory kept for the machine (MB)" hint="Empty keeps the larger of 4096 MB and a tenth of the memory.">
-                <Input type="number" min={0} value={settings.headroom_mb ?? ''} onChange={(e) => set({ headroom_mb: optional(e.target.value) })} className="max-w-40 font-mono" />
+              <Field label="Memory kept for the machine (MB)" hint="Empty keeps 10% of the memory, at least 1024 MB and at most 5120 MB.">
+                <Input type="number" min={0} value={settings.headroom_mb ?? ''} placeholder={lab?.health?.mem_total_mb ? `${defaultKeptMb(lab.health.mem_total_mb)} (10%)` : '10%'} onChange={(e) => set({ headroom_mb: optional(e.target.value) })} className="max-w-40 font-mono" />
               </Field>
               <Field label="Count memory by" hint="Actual reads what the machine uses. Manifest counts what each instance declares, which is safer when instances grow.">
                 <Select className="w-56" value={settings.capacity_basis} onChange={(e) => set({ capacity_basis: e.target.value as LabGuardSettings['capacity_basis'] })}>

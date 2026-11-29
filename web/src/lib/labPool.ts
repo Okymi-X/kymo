@@ -69,3 +69,9 @@ export function blockedText(blocked: string[]): string {
   if (blocked.length === 0) return 'All challenges'
   return `${blocked.length} can't run`
 }
+
+/** The memory a lab host keeps for the machine when none is set: a tenth, from 1024 to 5120 MB.
+ *  The same rule as the lab host's. */
+export function defaultKeptMb(totalMb: number): number {
+  return Math.min(5120, Math.max(1024, Math.floor(totalMb / 10)))
+}

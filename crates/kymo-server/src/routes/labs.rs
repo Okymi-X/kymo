@@ -567,8 +567,12 @@ pub async fn event_lab_hosts(
 
 async fn lab_hosts_out(state: &AppState, event: &event_store::EventRow) -> Result<Value, ApiError> {
     let hosts = crate::placement::pool(state, event).await?;
-    let assignments: Vec<(String, i64, i64, bool)> = sqlx::query_as(
-        "SELECT scorer_kind, scorer_id, lab_host_id, used FROM event_host_assignment WHERE event_id = ? ORDER BY assigned_at",
+    // The player's username, or the team's name: an organizer reads names, not numbers.
+    let assignments: Vec<(String, i64, i64, bool, Option<String>)> = sqlx::query_as(
+        "SELECT a.scorer_kind, a.scorer_id, a.lab_host_id, a.used, \
+         CASE a.scorer_kind WHEN 'team' THEN (SELECT t.name FROM player_team t WHERE t.id = a.scorer_id) \
+         ELSE (SELECT u.username FROM user u WHERE u.id = a.scorer_id) END \
+         FROM event_host_assignment a WHERE a.event_id = ? ORDER BY a.assigned_at",
     )
     .bind(event.id)
     .fetch_all(&state.pool)
@@ -583,8 +587,11 @@ async fn lab_hosts_out(state: &AppState, event: &event_store::EventRow) -> Resul
         "stop_on_solve": event.stop_on_solve,
         "shared_allowed": event.kind == "jeopardy",
         "hosts": hosts,
-        "assignments": assignments.iter().map(|(kind, id, host, used)| json!({
-            "scorer": format!("{kind}:{id}"), "lab_host_id": host, "used": used,
+        "assignments": assignments.iter().map(|(kind, id, host, used, name)| json!({
+            "scorer": format!("{kind}:{id}"),
+            "name": name.clone().unwrap_or_else(|| format!("{kind} {id}")),
+            "lab_host_id": host,
+            "used": used,
         })).collect::<Vec<_>>(),
     }))
 }

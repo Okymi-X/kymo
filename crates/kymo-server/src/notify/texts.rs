@@ -562,6 +562,19 @@ pub const TEXTS: &[Text] = &[
         ),
     },
     Text {
+        kind: "lab_host_refused",
+        en: l(
+            "A lab host refused to start an instance",
+            "{host} refused {challenge} in {event}: {reason}",
+            "",
+        ),
+        fr: l(
+            "Un hôte de lab a refusé de démarrer une instance",
+            "{host} a refusé {challenge} dans {event}: {reason}",
+            "",
+        ),
+    },
+    Text {
         kind: "cannot_submit_flag",
         en: l(
             "Not allowed",

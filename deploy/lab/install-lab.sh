@@ -600,9 +600,9 @@ FINGERPRINT=$(runuser -u kymo-lab -- env $(grep -v '^#' /etc/kymo-lab/lab.env | 
 TOKEN=$(grep '^KYMO_LAB_TOKEN=' /etc/kymo-lab/lab.env | cut -d= -f2)
 SCHEME=https
 grep -q '^KYMO_LAB_TLS=off' /etc/kymo-lab/lab.env && SCHEME=http
-# What the form's "memory kept" field means on this machine: the larger of 4096 MB and a tenth.
+# What the form's "memory kept" field means on this machine: a tenth of the memory, from 1024 to 5120 MB.
 MEM_MB=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
-KEEP_MB=$((MEM_MB / 10)); [ "$KEEP_MB" -ge 4096 ] || KEEP_MB=4096
+KEEP_MB=$((MEM_MB / 10)); [ "$KEEP_MB" -ge 1024 ] || KEEP_MB=1024; [ "$KEEP_MB" -le 5120 ] || KEEP_MB=5120
 
 cat <<DONE
 
@@ -626,7 +626,7 @@ Platform: Lab hosts > Add a lab host
   Placement and guard
   Take new players and teams   on              off drains the host, running instances stay
   Guard (percent)              85              empty = off; refuses at 85, accepts again at 80
-  Memory kept for the machine  (empty)         empty = $KEEP_MB MB here (of $MEM_MB MB)
+  Memory kept for the machine  (empty)         empty = $KEEP_MB MB here, 10% of $MEM_MB MB (1 to 5 GB)
   Count memory by              Actual use      or Declared memory, safer when instances grow
   Critical alert at (percent)  95              organizers are alerted above it
   Settle time (seconds)        (empty)         empty = 20 s containers, 120 s virtual machines

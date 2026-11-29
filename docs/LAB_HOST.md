@@ -214,7 +214,7 @@ An event can spread players over several lab hosts (the event's Lab hosts and in
 - **Tags**: what the host can run (for example `gpu`); a challenge with a required tag starts only on a host that has it.
 - **Take new players**: off drains the host; running instances stay.
 - **Guard**: a fullness percent at which the host refuses new instances; it accepts again 5 points below. Fullness is the highest of instance slots, memory and disk. The host itself enforces it, under its own lock, so a burst of starts never overshoots.
-- **Memory kept for the machine**: default the larger of 4096 MB and 10 percent. **Count memory by**: actual use (read from the kernel) or declared memory (the manifests). **Settle time**: a new instance counts at its declared memory for 20 s (containers) or 120 s (machines) by default.
+- **Memory kept for the machine**: default 10 percent of the memory, at least 1024 MB and at most 5120 MB. **Count memory by**: actual use (read from the kernel) or declared memory (the manifests). **Settle time**: a new instance counts at its declared memory for 20 s (containers) or 120 s (machines) by default.
 - **Critical alert**: organizers with the Monitor permission are alerted at this fullness (default 95), when a host is down, and when every host of an event is full.
 
 Nothing changes on the lab host's side: the settings travel with each start request. Under 1024 MB of free disk the host starts nothing. A lab host older than this version keeps working; its fullness is estimated from its instance count.

@@ -1133,7 +1133,7 @@ export interface EventLabHosts {
   /** Tournaments never share. */
   shared_allowed: boolean
   hosts: EventHost[]
-  assignments: { scorer: string; lab_host_id: number; used: boolean }[]
+  assignments: { scorer: string; /** The player's username, or the team's name. */ name: string; lab_host_id: number; used: boolean }[]
 }
 
 export interface EventLabHostsBody {

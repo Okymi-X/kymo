@@ -60,8 +60,14 @@ pub struct Usage {
     pub max_instances: u64,
 }
 
+/// The memory kept free for the machine when nothing is set: a tenth of its RAM, but at least
+/// 1 GiB (a small machine needs a margin to stay up) and at most 5 GiB (a big one does not need
+/// more than that). An organizer can set any value per lab host.
+pub const HEADROOM_MIN_MB: u64 = 1024;
+pub const HEADROOM_MAX_MB: u64 = 5 * 1024;
+
 pub fn default_headroom(total_mb: u64) -> u64 {
-    (4 * 1024).max(total_mb / 10)
+    (total_mb / 10).clamp(HEADROOM_MIN_MB, HEADROOM_MAX_MB)
 }
 
 fn pct_up(used: u64, total: u64) -> u32 {
@@ -208,8 +214,17 @@ mod tests {
             mem_used_mb: 8_192,
             ..Usage::default()
         };
-        // 20 GiB minus the 4 GiB default leaves 16 GiB: 8 of 16 is half.
-        assert_eq!(fullness(&u, &Admission::default()), 50);
+        // 20 GiB minus the 2 GiB default (a tenth) leaves 18 GiB: 8 of 18 is 44.4, rounded up.
+        assert_eq!(fullness(&u, &Admission::default()), 45);
+    }
+
+    #[test]
+    fn the_default_headroom_is_a_tenth_between_one_and_five_gib() {
+        assert_eq!(default_headroom(4 * 1024), 1024, "a small machine keeps the floor");
+        assert_eq!(default_headroom(8 * 1024), 1024);
+        assert_eq!(default_headroom(32 * 1024), 3276, "a tenth, rounded down");
+        assert_eq!(default_headroom(256 * 1024), 5 * 1024, "a big machine stops at the cap");
+        assert_eq!(default_headroom(0), 1024);
     }
 
     #[test]

@@ -1967,6 +1967,20 @@ async fn players_are_placed_on_a_host_that_can_run_the_events_challenges() {
     assert!(blocked(hb).is_empty(), "{view}");
     assert_eq!(blocked(ha), vec![c_title], "{view}");
     assert!(!view.to_string().contains("lab host"), "{view}");
+
+    // The organizer's list names the players, not their numbers.
+    let (status, listed) = c
+        .admin("GET", &format!("/admin/events/{}/lab-hosts", c.event_id), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let mut who: Vec<&str> = listed["assignments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["name"].as_str().unwrap())
+        .collect();
+    who.sort_unstable();
+    assert_eq!(who, vec!["alice", "bob"], "{listed}");
 }
 
 #[tokio::test]
