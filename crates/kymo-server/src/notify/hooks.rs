@@ -241,15 +241,20 @@ pub async fn match_schedule(
     }
 }
 
-/// A signed in account tried something its role may not do (submit a flag, start an instance):
-/// the server refused it, and this tells them so on screen. A toast only, never kept in the inbox,
-/// and a repeat replaces the one before instead of piling up.
+/// A signed in account tried to act (submit a flag, start an instance) with a role that may not:
+/// the server refused it, and this tells them so on screen. Only for an action they chose, never
+/// for a screen that merely looked something up. A toast only, never kept in the inbox, and at
+/// most once a minute.
 pub async fn role_blocked(state: &AppState, user_id: i64, permission: kymo_core::Permission) {
     let kind = match permission {
         kymo_core::Permission::SubmitFlag => "cannot_submit_flag",
         kymo_core::Permission::StartInstance => "cannot_start_instance",
         _ => return,
     };
+    // Once a minute at most, however often the button is pressed.
+    if !super::may_tell_blocked(state, user_id, kind) {
+        return;
+    }
     let spec = NoticeSpec::new(kind, Severity::Warning)
         .persist(false)
         .dedupe(kind);

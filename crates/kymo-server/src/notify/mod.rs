@@ -58,6 +58,8 @@ const MAX_REPLAY: i64 = 200;
 /// A player is told about being rate limited at most once in this many seconds.
 const RATE_NOTICE_COOLDOWN_SECS: i64 = 30;
 const MAX_TRACKED_RATE: usize = 10_000;
+/// A player who keeps pressing something their role may not do is told once a minute.
+const BLOCKED_NOTICE_COOLDOWN_SECS: i64 = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -283,6 +285,7 @@ pub struct Hub {
     tx: broadcast::Sender<Arc<Live>>,
     live_seq: AtomicI64,
     rate_told: Mutex<HashMap<i64, i64>>,
+    blocked_told: Mutex<HashMap<(i64, &'static str), i64>>,
 }
 
 impl Default for Hub {
@@ -291,6 +294,7 @@ impl Default for Hub {
             tx: broadcast::channel(256).0,
             live_seq: AtomicI64::new(0),
             rate_told: Mutex::default(),
+            blocked_told: Mutex::default(),
         }
     }
 }
@@ -308,6 +312,23 @@ impl Hub {
     fn push(&self, live: Live) {
         // No receiver means nobody is connected; the stored row is still there.
         let _ = self.tx.send(Arc::new(live));
+    }
+
+    /// True when the user may be told that their role blocked this kind of action now, and
+    /// records it.
+    fn may_tell_blocked(&self, user_id: i64, kind: &'static str, now: i64) -> bool {
+        let mut told = self.blocked_told.lock().unwrap_or_else(|e| e.into_inner());
+        if told
+            .get(&(user_id, kind))
+            .is_some_and(|at| now - at < BLOCKED_NOTICE_COOLDOWN_SECS)
+        {
+            return false;
+        }
+        if told.len() >= MAX_TRACKED_RATE {
+            told.clear();
+        }
+        told.insert((user_id, kind), now);
+        true
     }
 
     /// True when the user may be told about a rate limit now, and records it.
@@ -477,6 +498,13 @@ pub async fn rate_limited(state: &AppState, user_id: i64, retry_after: i64) {
             .persist(false),
     )
     .await;
+}
+
+/// Whether a "your role may not do this" notice may go out now for this user and kind.
+pub fn may_tell_blocked(state: &AppState, user_id: i64, kind: &'static str) -> bool {
+    state
+        .notices()
+        .may_tell_blocked(user_id, kind, state.now())
 }
 
 async fn resolve(state: &AppState, to: &Recipients) -> Result<Vec<i64>, NotifyError> {
@@ -930,6 +958,17 @@ mod tests {
         assert!(!hub.may_tell_rate(1, 110));
         assert!(hub.may_tell_rate(2, 110));
         assert!(hub.may_tell_rate(1, 100 + RATE_NOTICE_COOLDOWN_SECS));
+    }
+
+    #[test]
+    fn a_blocked_action_is_told_once_a_minute_per_kind() {
+        let hub = Hub::default();
+        assert!(hub.may_tell_blocked(1, "cannot_submit_flag", 100));
+        assert!(!hub.may_tell_blocked(1, "cannot_submit_flag", 130));
+        // Another kind, or another player, is its own count.
+        assert!(hub.may_tell_blocked(1, "cannot_start_instance", 130));
+        assert!(hub.may_tell_blocked(2, "cannot_submit_flag", 130));
+        assert!(hub.may_tell_blocked(1, "cannot_submit_flag", 100 + BLOCKED_NOTICE_COOLDOWN_SECS));
     }
 
     #[test]

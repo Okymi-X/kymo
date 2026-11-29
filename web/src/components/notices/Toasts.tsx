@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncE
 import { createPortal } from 'react-dom'
 import { session } from '../../api/client'
 import { Link } from 'react-router'
-import { EMPTY_TOASTS, SEVERITY_BADGE, SEVERITY_BAR, SEVERITY_LABEL, TOAST_MS, closeToast, politeness, pushToast, type Toast, type ToastState } from '../../lib/notices'
+import { EMPTY_TOASTS, SEVERITY_BADGE, SEVERITY_BAR, SEVERITY_LABEL, STICKY_TOAST_MS, TOAST_MS, closeToast, politeness, pushToast, type Toast, type ToastState } from '../../lib/notices'
 import { SeverityIcon } from './SeverityIcon'
 import { timeAgo } from '../../lib/time'
 import { ToastContext, type ToastApi } from './toastContext'
@@ -119,7 +119,7 @@ function ToastCard({ toast, hiddenOnPhone, onClose }: { toast: Toast; hiddenOnPh
     }
     onClose()
   }
-  const ms = toast.sticky ? null : TOAST_MS[toast.severity]
+  const ms = toast.sticky ? STICKY_TOAST_MS : TOAST_MS[toast.severity]
   const [paused, setPaused] = useState(false)
   const remaining = useRef(ms)
   const close = useRef(onClose)

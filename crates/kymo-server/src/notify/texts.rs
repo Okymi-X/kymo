@@ -539,38 +539,38 @@ pub const TEXTS: &[Text] = &[
         kind: "account_role_changed",
         en: l(
             "Your role changed",
-            "Your account role is now {role}. Reload the page if a menu does not show the change yet.",
+            "Your account role is now {role}.",
             "",
         ),
         fr: l(
             "Votre rôle a changé",
-            "Le rôle de votre compte est maintenant {role}. Rechargez la page si un menu n'affiche pas encore le changement.",
+            "Le rôle de votre compte est maintenant {role}.",
             "",
         ),
     },
     Text {
         kind: "cannot_submit_flag",
         en: l(
-            "Flags can't be submitted from this account",
-            "Your role is not allowed to submit flags, so nothing was recorded. An organizer can change this.",
+            "Not allowed",
+            "Your role can't submit flags.",
             "",
         ),
         fr: l(
-            "Ce compte ne peut pas soumettre de flags",
-            "Votre rôle n'est pas autorisé à soumettre des flags, rien n'a été enregistré. Un organisateur peut modifier cela.",
+            "Non autorisé",
+            "Votre rôle ne peut pas soumettre de flags.",
             "",
         ),
     },
     Text {
         kind: "cannot_start_instance",
         en: l(
-            "Instances can't be started from this account",
-            "Your role is not allowed to start instances, so nothing was started. An organizer can change this.",
+            "Not allowed",
+            "Your role can't start instances.",
             "",
         ),
         fr: l(
-            "Ce compte ne peut pas démarrer d'instances",
-            "Votre rôle n'est pas autorisé à démarrer des instances, rien n'a été démarré. Un organisateur peut modifier cela.",
+            "Non autorisé",
+            "Votre rôle ne peut pas démarrer d'instances.",
             "",
         ),
     },

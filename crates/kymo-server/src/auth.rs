@@ -194,14 +194,21 @@ impl<P: Needs> FromRequestParts<AppState> for Account<P> {
         if state.can(player.role, P::PERMISSION).await? {
             Ok(Account(player, PhantomData))
         } else {
-            // Say so in words, and on screen: a referee or monitor sees the player site but must
-            // not play, and a bare "forbidden" would look like a fault.
-            crate::notify::hooks::role_blocked(state, player.id, P::PERMISSION).await;
-            Err(match P::PERMISSION {
-                Permission::SubmitFlag => {
+            // Say so in words, and on screen, when someone acts. A screen that only reads (a GET)
+            // also asks "may I start?" while it loads: it gets the plain refusal and no notice, so
+            // opening a challenge never pops a message.
+            let acting = !matches!(
+                parts.method,
+                axum::http::Method::GET | axum::http::Method::HEAD
+            );
+            if acting {
+                crate::notify::hooks::role_blocked(state, player.id, P::PERMISSION).await;
+            }
+            Err(match (acting, P::PERMISSION) {
+                (true, Permission::SubmitFlag) => {
                     ApiError::Denied("your role cannot submit flags".into())
                 }
-                Permission::StartInstance => {
+                (true, Permission::StartInstance) => {
                     ApiError::Denied("your role cannot start instances".into())
                 }
                 _ => ApiError::Forbidden,

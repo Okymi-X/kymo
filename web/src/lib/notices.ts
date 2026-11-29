@@ -27,12 +27,12 @@ export const SEVERITY_BAR: Record<Severity, string> = {
   error: 'bg-danger',
 }
 
-/** Notices whose toast stays until closed whatever their severity: an organizer's message, a
- *  round that started, a decision that waits. */
+/** Notices whose toast stays longer whatever their severity: an organizer's message, a round
+ *  that started, a decision that waits. */
 export const STICKY_KINDS = new Set(['announcement', 'round_started', 'round_ready', 'match_needs_decision'])
 
-/** An organizer message stays until closed when it is important or urgent, as the Messages page
- *  says; news and good news close on their own. Round and decision notices always stay. */
+/** An organizer message stays longer when it is important or urgent, as the Messages page says;
+ *  news and good news close sooner. Round and decision notices always stay longer. */
 export function isSticky(n: Pick<Notice, 'kind' | 'severity'>): boolean {
   if (n.kind === 'announcement') return n.severity === 'warning' || n.severity === 'error'
   return STICKY_KINDS.has(n.kind)
@@ -116,7 +116,7 @@ export interface Toast {
   action?: { label: string; href: string }
   /** For a notice toast: the notice id, so the toast of a replaced notice can go. */
   noticeId?: number
-  /** Stays until closed, even when its severity would close it on its own. */
+  /** Stays longer than its severity would, and still closes on its own. */
   sticky?: boolean
   /** Where it comes from ("From the organizers", "Match"), above the title. */
   source?: string
@@ -124,13 +124,18 @@ export interface Toast {
   at?: number
 }
 
-/** How long a toast stays, in ms; null stays until dismissed. */
-export const TOAST_MS: Record<Severity, number | null> = {
+/** How long a toast stays, in ms. Every toast closes on its own (hovering or focusing it holds
+ *  it); what matters is kept in the inbox and, for a state, on the banner. */
+export const TOAST_MS: Record<Severity, number> = {
   success: 5000,
   info: 6000,
-  warning: null,
-  error: null,
+  warning: 8000,
+  error: 10000,
 }
+
+/** An organizer's important message, a round that started or a decision that waits stays a little
+ *  longer than the rest, and still closes. */
+export const STICKY_TOAST_MS = 15000
 
 export const MAX_VISIBLE = 3
 
