@@ -10,13 +10,13 @@ import { LoadMeter } from '../../components/platform/LoadMeter'
 import { MODE_LABEL, PLACEMENT_HINT, PLACEMENT_LABEL, move, toggle } from '../../lib/labPool'
 
 /** The event's lab hosts, how players are spread over them, and whether instances are shared. */
-export function LabPoolPanel({ event }: { event: EventInfo }) {
+export function LabPoolPanel({ event, several }: { event: EventInfo; several: boolean }) {
   const client = useQueryClient()
   const pool = useQuery({ queryKey: ['event-lab-hosts', event.id], queryFn: () => platform.eventLabHosts(event.id), refetchInterval: 30_000 })
   const labs = useQuery({ queryKey: ['labs'], queryFn: platform.labs })
   // The organizer's edits; null shows what is saved.
   const [edited, setDraft] = useState<EventLabHostsBody | null>(null)
-  const draft: EventLabHostsBody | null =
+  const base: EventLabHostsBody | null =
     edited ??
     (pool.data
       ? {
@@ -29,6 +29,10 @@ export function LabPoolPanel({ event }: { event: EventInfo }) {
           stop_on_solve: pool.data.stop_on_solve,
         }
       : null)
+  // The choice above ("Run on") decides single or several; here only the way of spreading is picked.
+  const draft: EventLabHostsBody | null = base
+    ? { ...base, placement: several ? (base.placement === 'single' ? 'load_balance' : base.placement) : 'single' }
+    : null
   const save = useMutation({
     mutationFn: (body: EventLabHostsBody) => platform.setEventLabHosts(event.id, body),
     onSuccess: async (data) => {
@@ -58,19 +62,25 @@ export function LabPoolPanel({ event }: { event: EventInfo }) {
   const names = new Map(data.hosts.map((h) => [h.id, h.name]))
   return (
     <Panel className="flex flex-col gap-4">
-      <h2 className="text-lg font-semibold tracking-tight">Lab hosts and instances</h2>
-      <p className="text-sm text-muted">
-        When one machine cannot hold every instance, give the event several lab hosts. Each player or team gets one when they join and keeps it: their VPN profile and lab network belong to it.
-      </p>
-      <Field label="How players are spread" hint={PLACEMENT_HINT[draft.placement]}>
-        <Select className="w-72" value={draft.placement} onChange={(e) => setDraft({ ...draft, placement: e.target.value as Placement })}>
-          {(Object.keys(PLACEMENT_LABEL) as Placement[]).map((s) => (
-            <option key={s} value={s}>
-              {PLACEMENT_LABEL[s]}
-            </option>
-          ))}
-        </Select>
-      </Field>
+      <h2 className="text-lg font-semibold tracking-tight">{several ? 'Lab hosts and how players are spread' : 'Instances'}</h2>
+      {several && (
+        <p className="text-sm text-muted">
+          Each player or team gets one lab host when they join and keeps it: their VPN profile and lab network belong to it.
+        </p>
+      )}
+      {several && (
+        <Field label="How players are spread" hint={PLACEMENT_HINT[draft.placement]}>
+          <Select className="w-72" value={draft.placement} onChange={(e) => setDraft({ ...draft, placement: e.target.value as Placement })}>
+            {(Object.keys(PLACEMENT_LABEL) as Placement[])
+              .filter((s) => s !== 'single')
+              .map((s) => (
+                <option key={s} value={s}>
+                  {PLACEMENT_LABEL[s]}
+                </option>
+              ))}
+          </Select>
+        </Field>
+      )}
 
       {pooled && (
         <>

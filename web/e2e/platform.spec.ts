@@ -549,12 +549,13 @@ test('an organizer adds a lab host, sees it is unreachable, chooses it for an ev
 
   // The event can be moved to it, and the choice survives a reload.
   await page.goto(`/organizer/events/${event.id}?view=infrastructure`)
-  const where = page.getByLabel('Where instances run')
+  await page.getByLabel('Run on').selectOption({ label: 'One lab host' })
+  const where = page.getByLabel('Lab host', { exact: true })
   // The choice says how busy the host is, so the admin can decide by what it has to spare.
   await where.selectOption({ label: 'Unplugged Lab 2 · 0 events, 0 running' })
-  await expect(page.getByRole('combobox', { name: 'Where instances run' })).toHaveValue(/\d+/)
+  await expect(page.getByRole('combobox', { name: 'Lab host', exact: true })).toHaveValue(/\d+/)
   await page.reload()
-  await expect(page.getByLabel('Where instances run')).toHaveValue(/\d+/)
+  await expect(page.getByLabel('Lab host', { exact: true })).toHaveValue(/\d+/)
 
   // While an event uses it, it cannot be removed, and the reason is given.
   await page.goto('/organizer/labs')
@@ -565,8 +566,8 @@ test('an organizer adds a lab host, sees it is unreachable, chooses it for an ev
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
 
   await page.goto(`/organizer/events/${event.id}?view=infrastructure`)
-  await page.getByLabel('Where instances run').selectOption({ label: 'This server' })
-  await expect(page.getByLabel('Where instances run')).toHaveValue('')
+  await page.getByLabel('Run on').selectOption({ label: 'This server' })
+  await expect(page.getByLabel('Run on')).toHaveValue('server')
   await page.goto('/organizer/labs')
   await page.getByRole('heading', { name: 'Unplugged Lab 2' }).locator('xpath=ancestor::section[1]').getByRole('button', { name: 'Remove' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
@@ -628,7 +629,8 @@ test('the lab host is chosen when the event is created, with what each host is a
   await page.getByRole('button', { name: 'Create event' }).click()
   await expect(page.getByRole('heading', { name: 'Placed at creation' })).toBeVisible()
   await page.getByRole('tab', { name: 'Infrastructure' }).click()
-  await expect(page.getByLabel('Where instances run')).toHaveValue(String(lab.lab.id))
+  await expect(page.getByLabel('Run on')).toHaveValue('one')
+  await expect(page.getByLabel('Lab host', { exact: true })).toHaveValue(String(lab.lab.id))
   // A tournament has no instances, so the choice is not offered for it.
   await page.goto('/organizer/events')
   await page.getByLabel('Type').selectOption({ label: 'Tournament' })

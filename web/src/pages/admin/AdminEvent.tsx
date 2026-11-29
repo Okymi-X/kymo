@@ -361,9 +361,7 @@ function Settings({ event }: { event: EventInfo }) {
 function Infrastructure({ event }: { event: EventInfo }) {
   return (
     <div className="flex flex-col gap-6">
-      {event.placement === 'single' && <InstanceHost event={event} />}
-
-      <LabPoolPanel event={event} />
+      <WhereInstancesRun event={event} />
 
       <NetworkMode event={event} />
 
@@ -410,54 +408,106 @@ function MaxStarts({ event }: { event: EventInfo }) {
   )
 }
 
-/** Where this event's instances run: this server, or one of the lab hosts. */
-function InstanceHost({ event }: { event: EventInfo }) {
+type Where = 'server' | 'one' | 'several'
+
+/** Where this event's instances run, as one choice: this server, one lab host, or several lab hosts
+ *  with a way of spreading the players. Only the part that fits the choice is shown. */
+function WhereInstancesRun({ event }: { event: EventInfo }) {
   const client = useQueryClient()
   const labs = useQuery({ queryKey: ['labs'], queryFn: platform.labs })
   const vpn = useQuery({ queryKey: ['admin-vpn'], queryFn: platform.adminVpn })
-  const [local, setLocal] = useState<string | null>(null)
+  const pool = useQuery({ queryKey: ['event-lab-hosts', event.id], queryFn: () => platform.eventLabHosts(event.id) })
+  const saved: Where = event.placement !== 'single' ? 'several' : event.lab_host_id === null ? 'server' : 'one'
+  // What the organizer picked but has not made true yet ("several" waits for Save below).
+  const [picked, setPicked] = useState<Where | null>(null)
+  const [host, setHost] = useState<string | null>(null)
+  const where = picked ?? saved
   const list = labs.data?.labs ?? []
-  const set = useMutation({
-    mutationFn: (value: string) => {
+  const refresh = async () => {
+    await client.invalidateQueries({ queryKey: ['admin-event', event.id] })
+    await client.invalidateQueries({ queryKey: ['event-lab-hosts', event.id] })
+    void client.invalidateQueries({ queryKey: ['labs'] })
+    setPicked(null)
+    setHost(null)
+  }
+  // Going back from several hosts to one place first makes the event single, with its other settings kept.
+  const makeSingle = async () => {
+    if (event.placement === 'single' || !pool.data) return
+    await platform.setEventLabHosts(event.id, {
+      placement: 'single',
+      lab_hosts: [],
+      fill_threshold_pct: pool.data.fill_threshold_pct,
+      instance_mode: pool.data.instance_mode,
+      host_switching: pool.data.host_switching,
+      expected_instances_per_player: pool.data.expected_instances_per_player,
+      stop_on_solve: pool.data.stop_on_solve,
+    })
+  }
+  const place = useMutation({
+    mutationFn: async (value: string) => {
       const target = value === '' ? null : list.find((l) => l.id === Number(value))
       // The mode goes with the host: a lab host that only runs instances through its VPN needs
       // the event on the VPN, and a place with no gateway cannot have it.
       const hasGateway = target ? target.vpn !== null : (vpn.data?.local ?? false)
       const mode = target?.vpn?.only ? 'vpn' : event.network_mode === 'vpn' && !hasGateway ? 'published' : undefined
+      await makeSingle()
       return platform.setEventLab(event.id, target ? target.id : null, mode)
     },
-    onSettled: async () => {
-      await client.invalidateQueries({ queryKey: ['admin-event', event.id] })
-      void client.invalidateQueries({ queryKey: ['labs'] })
-      setLocal(null)
-    },
+    onSettled: refresh,
   })
-  const current = local ?? (event.lab_host_id === null ? '' : String(event.lab_host_id))
+  const choose = (next: Where) => {
+    setPicked(next)
+    if (next === 'server') place.mutate('')
+    else if (next === 'one' && event.placement !== 'single' && event.lab_host_id !== null) place.mutate(String(event.lab_host_id))
+  }
+  const current = host ?? (event.lab_host_id === null ? '' : String(event.lab_host_id))
   return (
-    <Panel className="flex flex-col gap-3">
-      <h2 className="text-lg font-semibold tracking-tight">Where instances run</h2>
-      <p className="text-sm text-muted">
-        This server or a lab host runs the instances. With the private VPN, players reach the lab host's gateway and nothing is published.{' '}
-        {list.length === 0 && (
-          <>
-            There is no lab host yet: <Link to="/organizer/labs" className="font-medium text-accent hover:underline">add one</Link>.
-          </>
-        )}
-      </p>
-      <Select aria-label="Where instances run" value={current} disabled={set.isPending} className="w-72" onChange={(e) => {
-        setLocal(e.target.value)
-        set.mutate(e.target.value)
-      }}>
-        <option value="">This server</option>
-        {list.map((l) => (
-          <option key={l.id} value={l.id} disabled={!l.enabled && event.lab_host_id !== l.id}>
-            {labLabel(l)}
+    <div className="flex flex-col gap-6">
+      <Panel className="flex flex-col gap-3">
+        <h2 className="text-lg font-semibold tracking-tight">Where instances run</h2>
+        <p className="text-sm text-muted">
+          This server, one lab host, or several lab hosts when one machine cannot hold every instance. With the private VPN, players reach the lab host's gateway and nothing is published.{' '}
+          {list.length === 0 && (
+            <>
+              There is no lab host yet: <Link to="/organizer/labs" className="font-medium text-accent hover:underline">add one</Link>.
+            </>
+          )}
+        </p>
+        <Select aria-label="Run on" value={where} disabled={place.isPending} className="w-72" onChange={(e) => choose(e.target.value as Where)}>
+          <option value="server">This server</option>
+          <option value="one" disabled={list.length === 0}>
+            One lab host
           </option>
-        ))}
-      </Select>
-      <p className="text-xs text-muted">Stop all running instances before moving the event. Instances that are already running stay where they started.</p>
-      <ErrorText error={set.error} />
-    </Panel>
+          <option value="several" disabled={list.length === 0}>
+            Several lab hosts
+          </option>
+        </Select>
+        {where === 'one' && (
+          <Select
+            aria-label="Lab host"
+            value={current}
+            disabled={place.isPending}
+            className="w-72"
+            onChange={(e) => {
+              setHost(e.target.value)
+              place.mutate(e.target.value)
+            }}
+          >
+            {current === '' && <option value="">Choose a lab host</option>}
+            {list.map((l) => (
+              <option key={l.id} value={l.id} disabled={!l.enabled && event.lab_host_id !== l.id}>
+                {labLabel(l)}
+              </option>
+            ))}
+          </Select>
+        )}
+        {where === 'several' && saved !== 'several' && <p className="text-xs text-warning">Choose the lab hosts below and save: the single place set before stops being used.</p>}
+        <p className="text-xs text-muted">Stop all running instances before moving the event. Instances that are already running stay where they started.</p>
+        <ErrorText error={place.error} />
+      </Panel>
+
+      <LabPoolPanel event={event} several={where === 'several'} />
+    </div>
   )
 }
 

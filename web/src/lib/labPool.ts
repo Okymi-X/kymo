@@ -9,7 +9,7 @@ export const PLACEMENT_LABEL: Record<Placement, string> = {
 }
 
 export const PLACEMENT_HINT: Record<Placement, string> = {
-  single: 'Every instance runs where "Where instances run" says.',
+  single: 'Every instance runs on the one lab host chosen above.',
   load_balance: 'Each new player or team goes to the least full host, so the hosts fill evenly.',
   fill_first: 'New players and teams go to the first host until it reaches the threshold, then to the next one.',
 }
