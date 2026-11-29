@@ -77,7 +77,7 @@ export function ChallengeEditor({ eventId, eventKind, categories, challenges, ev
   const artifact = catalog?.ok ? findArtifact(catalog.artifacts ?? [], d.image) : undefined
   // A saved challenge does not say whether it is a machine; the lab host's manifest for its image does.
   const delivery = deliveryOf(d.requiresInstance, artifact ? isMachine(artifact.runtime) : d.machine)
-  const undelivered = d.requiresInstance && usesRows(d) ? undeliveredFlags(d.rows.slice(0, Math.max(1, int(d.flagCount))).map((r) => r.name), artifact) : []
+  const undelivered = d.requiresInstance && !d.responder && usesRows(d) ? undeliveredFlags(d.rows.slice(0, Math.max(1, int(d.flagCount))).map((r) => r.name), artifact) : []
   const place = deliveryProblems({ delivery, image: d.image, labId: effectiveLabId, catalog })
   const problems: Problems = { ...validate(d, tournament), ...place }
   const first = Object.values(problems)[0]

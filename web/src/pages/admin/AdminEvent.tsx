@@ -604,6 +604,22 @@ function JeopardySettingsForm({ eventId }: { eventId: number }) {
   )
 }
 
+type BulkAction = 'publish' | 'retire' | 'delete'
+
+const bulkLabel: Record<BulkAction, { verb: string; effect: string; why: string }> = {
+  publish: { verb: 'Publish', effect: 'Players see them at once.', why: 'already published' },
+  retire: { verb: 'Retire', effect: 'Players no longer see them; solves are kept.', why: 'not published' },
+  delete: { verb: 'Delete', effect: 'This cannot be undone.', why: 'published (retire first) or already solved' },
+}
+
+/** Which of the chosen challenges an action applies to, the same rules the single editor shows. */
+function bulkPlan(action: BulkAction, chosen: AdminChallenge[], tournament: boolean) {
+  const fits = (c: AdminChallenge) =>
+    action === 'publish' ? c.state !== 'published' : action === 'retire' ? c.state === 'published' : c.state !== 'published' && (tournament || c.solves === 0)
+  const run = chosen.filter(fits)
+  return { run, skipped: chosen.length - run.length }
+}
+
 function Challenges({ event }: { event: EventInfo }) {
   const client = useQueryClient()
   const cats = useQuery({ queryKey: ['admin-categories', event.id], queryFn: () => platform.categories(event.id) })
@@ -624,6 +640,44 @@ function Challenges({ event }: { event: EventInfo }) {
   const categories = cats.data ?? []
   const challenges = list.data ?? []
   const current: AdminChallenge | null = typeof editing === 'number' ? (challenges.find((c) => c.id === editing) ?? null) : null
+  const tournament = event.kind === 'tournament'
+  const [picked, setPicked] = useState<Set<number>>(new Set())
+  const [bulk, setBulk] = useState<BulkAction | null>(null)
+  const [bulkResult, setBulkResult] = useState<{ done: number; failed: string[] } | null>(null)
+  const chosen = challenges.filter((c) => picked.has(c.id))
+  const plan = bulk ? bulkPlan(bulk, chosen, tournament) : { run: [], skipped: 0 }
+  const toggle = (id: number, on: boolean) =>
+    setPicked((prev) => {
+      const next = new Set(prev)
+      if (on) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  const runBulk = useMutation({
+    mutationFn: async (action: BulkAction) => {
+      const todo = bulkPlan(action, chosen, tournament).run
+      const failed: string[] = []
+      const ok: number[] = []
+      // One at a time: each change tells the players and writes the audit log in order.
+      for (const c of todo) {
+        try {
+          if (action === 'publish') await platform.publishChallenge(c.id)
+          else if (action === 'retire') await platform.retireChallenge(c.id)
+          else await platform.deleteChallenge(c.id)
+          ok.push(c.id)
+        } catch (err) {
+          failed.push(`${c.title}: ${err instanceof Error ? err.message : 'failed'}`)
+        }
+      }
+      return { ok, failed }
+    },
+    onSuccess: ({ ok, failed }) => {
+      setPicked((prev) => new Set([...prev].filter((id) => !ok.includes(id))))
+      setBulkResult({ done: ok.length, failed })
+      void client.invalidateQueries({ queryKey: ['admin-challenges', event.id] })
+    },
+    onSettled: () => setBulk(null),
+  })
   return (
     <div className="flex flex-col gap-6">
       <Panel className="flex flex-col gap-3">
@@ -660,19 +714,70 @@ function Challenges({ event }: { event: EventInfo }) {
         </Button>
       </div>
       {categories.length === 0 && <p className="text-sm text-muted">Add a category first.</p>}
+      {picked.size > 0 && (
+        <div role="region" aria-label="Selected challenges" className="flex flex-wrap items-center gap-2 rounded-card border border-line bg-surface px-4 py-2 text-sm">
+          <span className="font-medium">{picked.size} selected</span>
+          <Button onClick={() => setBulk('publish')} disabled={bulkPlan('publish', chosen, tournament).run.length === 0}>
+            Publish
+          </Button>
+          <Button onClick={() => setBulk('retire')} disabled={bulkPlan('retire', chosen, tournament).run.length === 0}>
+            Retire
+          </Button>
+          <Button variant="danger" onClick={() => setBulk('delete')} disabled={bulkPlan('delete', chosen, tournament).run.length === 0}>
+            Delete
+          </Button>
+          <Button variant="ghost" onClick={() => setPicked(new Set())}>
+            Clear
+          </Button>
+        </div>
+      )}
+      {bulkResult && (
+        <div role="status" className="rounded-card border border-line bg-surface px-4 py-2 text-sm">
+          <p>
+            {bulkResult.done} done{bulkResult.failed.length > 0 ? `, ${bulkResult.failed.length} failed:` : '.'}
+          </p>
+          {bulkResult.failed.length > 0 && (
+            <ul className="mt-1 list-disc pl-5 text-danger">
+              {bulkResult.failed.map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+            </ul>
+          )}
+          <button type="button" onClick={() => setBulkResult(null)} className="mt-1 text-xs text-muted hover:underline">
+            Dismiss
+          </button>
+        </div>
+      )}
       {list.isPending ? (
         <Loading />
       ) : challenges.length === 0 ? (
         <Empty>No challenges yet.</Empty>
       ) : (
-        <DataTable caption="Challenges" head={event.kind === 'tournament' ? ['Challenge', 'Category', 'Type', 'Points', 'State'] : ['Challenge', 'Category', 'Type', 'Points', 'Solves', 'State']}>
+        <DataTable
+          caption="Challenges"
+          head={event.kind === 'tournament' ? ['Challenge', 'Category', 'Type', 'Points', 'State'] : ['Challenge', 'Category', 'Type', 'Points', 'Solves', 'State']}
+          headFirst={
+            <input
+              type="checkbox"
+              aria-label="Select all challenges"
+              checked={challenges.length > 0 && challenges.every((c) => picked.has(c.id))}
+              onChange={(e) => setPicked(e.target.checked ? new Set(challenges.map((c) => c.id)) : new Set())}
+              className="size-4 accent-[var(--color-accent)]"
+            />
+          }
+        >
           {challenges.map((c) => (
             <tr key={c.id} className="hover:bg-line/30">
               <td className={TD}>
-                <button type="button" onClick={() => setEditing(c.id)} className="text-left font-medium text-accent hover:underline">
-                  {c.title}
-                </button>
-                {c.requires_challenge_id !== null && <p className="text-xs text-muted">after {challenges.find((p) => p.id === c.requires_challenge_id)?.title ?? 'another challenge'}</p>}
+                <div className="flex items-start gap-2">
+                  <input type="checkbox" aria-label={`Select ${c.title}`} checked={picked.has(c.id)} onChange={(e) => toggle(c.id, e.target.checked)} className="mt-0.5 size-4 accent-[var(--color-accent)]" />
+                  <div>
+                    <button type="button" onClick={() => setEditing(c.id)} className="text-left font-medium text-accent hover:underline">
+                      {c.title}
+                    </button>
+                    {c.requires_challenge_id !== null && <p className="text-xs text-muted">after {challenges.find((p) => p.id === c.requires_challenge_id)?.title ?? 'another challenge'}</p>}
+                  </div>
+                </div>
               </td>
               <td className={TD}>{categories.find((k) => k.id === c.category_id)?.name ?? ''}</td>
               <td className={`${TD} text-xs text-muted`}>{challengeType(c)}</td>
@@ -684,6 +789,17 @@ function Challenges({ event }: { event: EventInfo }) {
             </tr>
           ))}
         </DataTable>
+      )}
+      {bulk && (
+        <ConfirmDialog
+          title={`${bulkLabel[bulk].verb} ${plan.run.length} ${plan.run.length === 1 ? 'challenge' : 'challenges'}?`}
+          message={`${bulkLabel[bulk].effect}${plan.skipped > 0 ? ` ${plan.skipped} selected ${plan.skipped === 1 ? 'is' : 'are'} skipped: ${bulkLabel[bulk].why}.` : ''}`}
+          confirmLabel={bulkLabel[bulk].verb}
+          danger={bulk === 'delete'}
+          pending={runBulk.isPending}
+          onConfirm={() => runBulk.mutate(bulk)}
+          onClose={() => setBulk(null)}
+        />
       )}
       {editing !== null && (editing === 'new' || current) && (
         <ChallengeEditor key={String(editing)} eventId={event.id} eventKind={event.kind} categories={categories} challenges={challenges} eventLabHostId={event.lab_host_id} challenge={current} onClose={() => setEditing(null)} />

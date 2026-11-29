@@ -82,7 +82,7 @@ Certificate fingerprint: A4:7C:...
 Public address:          203.0.113.7
 ```
 
-In the platform open **Lab hosts**, **Add a lab host** and paste those four values. It is saved and tested at once, and the answer says plainly what is wrong if the lab host cannot be reached. Running the installer again upgrades the program and keeps the token, certificate and manifests. `sudo ./install-lab.sh --uninstall [--purge]` removes it.
+In the platform open **Lab hosts**, **Add a lab host** and paste those four values. The same form also takes optional tags and a **Placement and guard** section (take new players, guard percent, memory kept for the machine, how memory is counted, critical alert, settle time); the installer lists them with their defaults. It is saved and tested at once, and the answer says plainly what is wrong if the lab host cannot be reached. Running the installer again upgrades the program and keeps the token, certificate and manifests. `sudo ./install-lab.sh --uninstall [--purge]` removes it.
 
 On a separate lab machine, the VPN keeps the default UDP port 1194. If the platform and lab host
 share one machine and 1194 is already occupied, a fresh lab install automatically selects the next

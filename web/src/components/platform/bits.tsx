@@ -137,7 +137,7 @@ function useMoreToTheRight() {
 }
 
 /** Shared table look: a bordered card that scrolls sideways, and says so when it does. */
-export function DataTable({ caption, head, children }: { caption: string; head: string[]; children: ReactNode }) {
+export function DataTable({ caption, head, headFirst, children }: { caption: string; head: string[]; headFirst?: ReactNode; children: ReactNode }) {
   const { ref, more } = useMoreToTheRight()
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
@@ -147,9 +147,16 @@ export function DataTable({ caption, head, children }: { caption: string; head: 
             <caption className="sr-only">{caption}</caption>
             <thead>
               <tr className="border-b border-line text-left text-xs text-muted">
-                {head.map((h) => (
+                {head.map((h, i) => (
                   <th key={h} scope="col" className="px-4 py-3 font-medium">
-                    {h}
+                    {i === 0 && headFirst ? (
+                      <span className="inline-flex items-center gap-2">
+                        {headFirst}
+                        {h}
+                      </span>
+                    ) : (
+                      h
+                    )}
                   </th>
                 ))}
               </tr>

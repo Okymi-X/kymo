@@ -600,17 +600,36 @@ FINGERPRINT=$(runuser -u kymo-lab -- env $(grep -v '^#' /etc/kymo-lab/lab.env | 
 TOKEN=$(grep '^KYMO_LAB_TOKEN=' /etc/kymo-lab/lab.env | cut -d= -f2)
 SCHEME=https
 grep -q '^KYMO_LAB_TLS=off' /etc/kymo-lab/lab.env && SCHEME=http
+# What the form's "memory kept" field means on this machine: the larger of 4096 MB and a tenth.
+MEM_MB=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
+KEEP_MB=$((MEM_MB / 10)); [ "$KEEP_MB" -ge 4096 ] || KEEP_MB=4096
 
 cat <<DONE
 
 Kymo lab host is running.
 
-Add it in the platform (Lab hosts, Add a lab host) with:
+Platform: Lab hosts > Add a lab host
 
-  API address:             $SCHEME://$PUBLIC_HOST:$LPORT
-  Token:                   $TOKEN
-  Certificate fingerprint: ${FINGERPRINT:-(plain http, none)}
-  Public address:          $PUBLIC_HOST
+  Required
+  Field                    Value
+  -----------------------  -----
+  Name                     $(uname -n)
+  API address              $SCHEME://$PUBLIC_HOST:$LPORT
+  Token                    $TOKEN
+  Certificate fingerprint  ${FINGERPRINT:-(plain http, none)}
+  Public address           $PUBLIC_HOST
+
+  Optional (same form, editable later with Edit lab host)
+  Field                        Enter           Notes
+  ---------------------------  --------------  ---------------------------------------------------
+  Tags                         (empty)         e.g. gpu, windows: a challenge needing a tag runs only here
+  Placement and guard
+  Take new players and teams   on              off drains the host, running instances stay
+  Guard (percent)              85              empty = off; refuses at 85, accepts again at 80
+  Memory kept for the machine  (empty)         empty = $KEEP_MB MB here (of $MEM_MB MB)
+  Count memory by              Actual use      or Declared memory, safer when instances grow
+  Critical alert at (percent)  95              organizers are alerted above it
+  Settle time (seconds)        (empty)         empty = 20 s containers, 120 s virtual machines
 
 Before players use it:
   1. Open TCP $LPORT to the platform only$( [ -n "$ALLOW_FROM" ] && echo " (the API also only answers $ALLOW_FROM)").
