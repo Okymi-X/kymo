@@ -201,8 +201,21 @@ impl FromRequestParts<AppState> for Official {
         // Only roles that manage events see every tournament. A referee is limited to the
         // scope of its token; a referee account has none yet, so it sees no tournament.
         let scope = (!state.can(role, Permission::ManageEvents).await?).then_some(access.scope);
-        Ok(Official { scope })
+        let official = Official { scope };
+        // Checked here as well as in the handler, before the body is read: a referee outside
+        // its tournaments gets 403 whatever it sends, not a hint about the body's shape.
+        if let Some(id) = tournament_in_path(parts.uri.path()) {
+            official.allows(id)?;
+        }
+        Ok(official)
     }
+}
+
+/// The tournament id in `/.../tournaments/{id}/...`, if the path names one.
+fn tournament_in_path(path: &str) -> Option<i64> {
+    let mut parts = path.split('/');
+    parts.find(|p| *p == "tournaments")?;
+    parts.next()?.parse().ok()
 }
 
 /// Like `Admin`, but refuses API tokens: a leaked automation token must not be able to mint

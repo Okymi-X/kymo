@@ -29,7 +29,8 @@ function Schedule({ e }: { e: EventInfo }) {
   const rows: [string, number | null][] = [
     ['Registration opens', e.registration_opens],
     ['Registration closes', e.registration_closes],
-    ['Starts', e.starts_at],
+    // An event opened ahead of its schedule says so, instead of "Starts" a date that has not come.
+    [e.started_early ? 'Planned start (opened early)' : 'Starts', e.starts_at],
     ['Ends', e.ends_at],
   ]
   const shown = rows.filter((r): r is [string, number] => r[1] !== null)
@@ -47,11 +48,13 @@ function Schedule({ e }: { e: EventInfo }) {
   )
 }
 
-function Registration({ event }: { event: EventInfo }) {
+/** Register or withdraw. Also on a tournament's page before it starts, where registering puts the
+ *  player on the list the organizer fills the bracket from. */
+export function Registration({ event }: { event: EventInfo }) {
   const who = useWho()
   const admin = useIsAdmin()
   const signedIn = useSignedIn()
-  const team = useMyTeam().data
+  const team = useMyTeam(event.mode === 'team').data
   const client = useQueryClient()
   const done = () => void client.invalidateQueries({ queryKey: ['event', event.slug] })
   const join = useMutation({ mutationFn: () => platform.register_for(event.slug), onSuccess: done })
@@ -148,7 +151,11 @@ function Registration({ event }: { event: EventInfo }) {
   return (
     <Panel className="flex flex-wrap items-center justify-between gap-3">
       <p className="text-muted">
-        {event.mode === 'team' && team ? `Register your team ${team.name} for this event.` : 'Register to see the challenges and score points.'}
+        {event.mode === 'team' && team
+          ? `Register your team ${team.name} for this event.`
+          : event.kind === 'tournament'
+            ? 'Register to be placed in the bracket when the tournament starts.'
+            : 'Register to see the challenges and score points.'}
         {event.mode === 'team' && event.roster_locked && ' Team rosters lock when the event starts, so finish adding members first.'}
         {admin && ' (Admins can also preview from the admin page.)'}
       </p>
@@ -191,7 +198,7 @@ export function EventPage() {
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <PageTitle>{event.name}</PageTitle>
-          <StatePill state={live} />
+          <StatePill state={live} registrationClosed={!event.registration_open} />
           <Pill>{event.mode === 'team' ? 'Teams' : 'Solo'}</Pill>
           <RulesButton slug={event.slug} />
         </div>

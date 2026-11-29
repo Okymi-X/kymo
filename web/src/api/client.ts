@@ -164,6 +164,14 @@ export function friendlyMessage(status: number, serverMessage: string | undefine
   return serverMessage ?? 'The request failed. Try again.'
 }
 
+/** How long a request may go unanswered. A connection that stalls (a train tunnel, a flaky
+ *  network) otherwise leaves the page waiting forever with nothing said. */
+const REQUEST_TIMEOUT_MS = 45_000
+/** Calls that do real work before answering (a backup, an import, sample data, running code,
+ *  starting a machine) get longer. */
+const SLOW_TIMEOUT_MS = 300_000
+const SLOW = /\/(ops\/backups|demo|import|code(\/test)?|instance(\/restart)?|labs\/\d+\/test)$|\/events\/import/
+
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {}
   const token = session.token()
@@ -175,8 +183,17 @@ export async function request<T>(method: string, path: string, body?: unknown): 
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(method !== 'GET' && SLOW.test(path.split('?')[0]) ? SLOW_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
     })
-  } catch {
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'TimeoutError') {
+      throw new ApiError(
+        0,
+        method === 'GET'
+          ? 'The server did not answer in time. Check your connection and try again.'
+          : 'The server did not answer in time, so this may or may not have been saved. Check your connection, then look before trying again.',
+      )
+    }
     // The browser could not reach the server at all (offline, server stopped, blocked).
     throw new ApiError(0, 'Cannot reach the server. Check your connection and try again.')
   }

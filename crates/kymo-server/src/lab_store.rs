@@ -484,10 +484,20 @@ pub async fn update(pool: &SqlitePool, id: i64, fields: &LabFields) -> Result<()
 
 pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ApiError> {
     get(pool, id).await?;
-    let (events, live) = counts(pool, id).await?;
-    if events > 0 {
+    let (_, live) = counts(pool, id).await?;
+    // Events that are over no longer need a lab host: they are let go. One that is still to
+    // come, open, live or paused keeps it, and is named.
+    let active: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM event WHERE state NOT IN ('ended', 'archived') AND (lab_host_id = ?1 OR id IN (SELECT event_id FROM challenge WHERE lab_host_id = ?1) OR id IN (SELECT event_id FROM event_lab_host WHERE lab_host_id = ?1)) ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    if !active.is_empty() {
         return Err(ApiError::Conflict(format!(
-            "{events} event(s) still run their instances here: move them to another lab host first"
+            "still used by {}: move {} to another lab host first",
+            active.join(", "),
+            if active.len() == 1 { "it" } else { "them" }
         )));
     }
     if live > 0 {
@@ -498,7 +508,21 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ApiError> {
     // Its VPN state goes with it: labs, player profiles and revocations that live on this host.
     // Left behind, they would point at a host that no longer exists.
     let mut tx = pool.begin().await?;
-    for table in ["vpn_lab", "vpn_client", "vpn_revoked"] {
+    sqlx::query("UPDATE event SET lab_host_id = NULL WHERE lab_host_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE challenge SET lab_host_id = NULL WHERE lab_host_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    for table in [
+        "event_lab_host",
+        "event_host_assignment",
+        "vpn_lab",
+        "vpn_client",
+        "vpn_revoked",
+    ] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE lab_host_id = ?"
         )))

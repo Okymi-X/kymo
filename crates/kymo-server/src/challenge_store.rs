@@ -251,6 +251,16 @@ impl ChallengeFields {
         if text.trim().is_empty() || text.chars().count() > MAX_FLAG {
             return Err(bad("the flag is 1 to 500 characters"));
         }
+        // A flag nobody can type: an invisible character pasted from a document, or spaces
+        // around it that the answer box trims away.
+        if let FlagSpec::Static { value } = &self.flag {
+            if let Some(found) = crate::text::first_hidden(value, &[]) {
+                return Err(crate::text::hidden_error("the flag", &found));
+            }
+            if value.trim() != value {
+                return Err(bad("remove the spaces before or after the flag"));
+            }
+        }
         for part in [&self.flag_prefix, &self.flag_suffix] {
             if part.chars().count() > MAX_FORMAT
                 || crate::text::screened(part).any(crate::text::is_hidden_char)

@@ -42,8 +42,17 @@ fn failed(e: NotifyError) -> ApiError {
 }
 
 /// The caller's account id, or none for a session without an account.
-fn account(caller: MaybeCaller) -> Result<Option<i64>, ApiError> {
-    Ok(caller.0.ok_or(ApiError::Unauthorized)?.user_id)
+/// Whose inbox a caller reads: their account, or for the server-password organizer (an admin
+/// without an account) the built-in organizer account.
+async fn account(state: &AppState, caller: MaybeCaller) -> Result<Option<i64>, ApiError> {
+    let caller = caller.0.ok_or(ApiError::Unauthorized)?;
+    match caller.user_id {
+        Some(id) => Ok(Some(id)),
+        None if caller.role == kymo_core::Role::Admin => {
+            Ok(crate::users::console_id(&state.pool).await?)
+        }
+        None => Ok(None),
+    }
 }
 
 #[derive(Deserialize)]
@@ -63,7 +72,7 @@ pub async fn list(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let Some(user_id) = account(caller)? else {
+    let Some(user_id) = account(&state, caller).await? else {
         return Ok(Json(json!({ "notices": [], "unread": 0 })));
     };
     let lang = Lang::parse(q.lang.as_deref());
@@ -92,7 +101,7 @@ pub async fn unread_count(
     caller: MaybeCaller,
     State(state): State<AppState>,
 ) -> Result<Json<Value>, ApiError> {
-    let count = match account(caller)? {
+    let count = match account(&state, caller).await? {
         Some(user_id) => notify::unread_count(&state.pool, user_id, state.now())
             .await
             .map_err(failed)?,
@@ -106,7 +115,7 @@ pub async fn read(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    let user_id = account(caller)?.ok_or(ApiError::NotFound)?;
+    let user_id = account(&state, caller).await?.ok_or(ApiError::NotFound)?;
     if notify::mark_read(&state.pool, user_id, id, state.now())
         .await
         .map_err(failed)?
@@ -121,7 +130,7 @@ pub async fn read_all(
     caller: MaybeCaller,
     State(state): State<AppState>,
 ) -> Result<Json<Value>, ApiError> {
-    let marked = match account(caller)? {
+    let marked = match account(&state, caller).await? {
         Some(user_id) => notify::mark_all_read(&state.pool, user_id, state.now())
             .await
             .map_err(failed)?,
@@ -135,7 +144,7 @@ pub async fn dismiss(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    let user_id = account(caller)?.ok_or(ApiError::NotFound)?;
+    let user_id = account(&state, caller).await?.ok_or(ApiError::NotFound)?;
     if notify::dismiss(&state.pool, user_id, id, state.now())
         .await
         .map_err(failed)?
@@ -171,8 +180,8 @@ pub async fn stream(
     Query(q): Query<StreamQuery>,
 ) -> Result<Sse<KeepAliveStream<NoticeStream>>, ApiError> {
     let lang = Lang::parse(q.lang.as_deref());
-    let Some(user_id) = account(caller)? else {
-        let idle: NoticeStream = Box::pin(tokio_stream::pending());
+    let Some(user_id) = account(&state, caller).await? else {
+        let idle: NoticeStream = Box::pin(crate::shutdown::until_shutdown(tokio_stream::pending()));
         return Ok(Sse::new(idle).keep_alive(KeepAlive::default()));
     };
     let last = headers
@@ -196,6 +205,9 @@ pub async fn stream(
         .map(|r| Ok(sse_event(&r.out(lang))))
         .collect();
     let live = BroadcastStream::new(rx).filter_map(move |msg| match msg {
+        Ok(live) if live.row.user_id == user_id && live.gone => Some(Ok(Event::default()
+            .event("gone")
+            .data(live.row.id.to_string()))),
         Ok(live) if live.row.user_id == user_id && (live.row.id < 0 || live.row.id > floor) => {
             let mut out = live.row.out(lang);
             out.replaces = live.replaces;
@@ -204,7 +216,9 @@ pub async fn stream(
         Ok(_) => None,
         Err(_) => Some(Ok(Event::default().event("resync").data("lagged"))),
     });
-    let stream: NoticeStream = Box::pin(tokio_stream::iter(replay).chain(live));
+    let stream: NoticeStream = Box::pin(crate::shutdown::until_shutdown(
+        tokio_stream::iter(replay).chain(live),
+    ));
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
@@ -286,23 +300,7 @@ pub async fn announce(
     Path(id): Path<i64>,
     Json(body): Json<AnnounceBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let title = body.title.trim();
-    let text = body.body.trim();
-    if title.is_empty()
-        || title.chars().count() > MAX_TITLE
-        || crate::text::screened(title).any(crate::text::is_hidden_char)
-    {
-        return Err(bad(
-            "the title is 1 to 120 characters without control characters",
-        ));
-    }
-    if text.chars().count() > MAX_BODY
-        || crate::text::screened(text).any(|c| c != '\n' && crate::text::is_hidden_char(c))
-    {
-        return Err(bad(
-            "the message is at most 2000 characters without control characters",
-        ));
-    }
+    let (title, text) = checked(&body.title, &body.body)?;
     let severity = match body.severity.as_deref().unwrap_or("info") {
         "info" => Severity::Info,
         "warning" => Severity::Warning,
@@ -363,4 +361,232 @@ pub async fn announce(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(json!({ "sent": sent.len() }))))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Audience {
+    /// Every account on the platform that is not banned.
+    Everyone,
+    /// Everyone registered in one event.
+    Event { event_id: i64 },
+}
+
+#[derive(Deserialize)]
+pub struct BroadcastBody {
+    title: String,
+    #[serde(default)]
+    body: String,
+    /// `info` (the default), `success`, `warning` or `error`.
+    severity: Option<String>,
+    to: Audience,
+    /// Also show it as a banner on every page until the player reads it.
+    #[serde(default)]
+    banner: bool,
+    /// Minutes after which it disappears on its own; none keeps it.
+    expires_in_minutes: Option<i64>,
+}
+
+/// Checks a message's title and text, the same rules as an event announcement.
+fn checked<'a>(title: &'a str, text: &'a str) -> Result<(&'a str, &'a str), ApiError> {
+    let (title, text) = (title.trim(), text.trim());
+    if title.is_empty() || title.chars().count() > MAX_TITLE {
+        return Err(bad("the title is 1 to 120 characters"));
+    }
+    if let Some(found) = crate::text::first_hidden(title, &[]) {
+        return Err(crate::text::hidden_error("the title", &found));
+    }
+    if text.chars().count() > MAX_BODY {
+        return Err(bad("the message is at most 2000 characters"));
+    }
+    if let Some(found) = crate::text::first_hidden(text, &['\n']) {
+        return Err(crate::text::hidden_error("the message", &found));
+    }
+    Ok((title, text))
+}
+
+/// A message from the organizers to the whole platform or to one event's players: an update,
+/// a maintenance window, a reminder. Optionally a banner on every page, optionally for a while.
+/// Rate limited per organizer, audited, and kept so it can be counted and withdrawn.
+pub async fn broadcast(
+    who: Require<needs::ManageEvents>,
+    State(state): State<AppState>,
+    Json(body): Json<BroadcastBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let (title, text) = checked(&body.title, &body.body)?;
+    let severity = match body.severity.as_deref().unwrap_or("info") {
+        "info" => Severity::Info,
+        "success" => Severity::Success,
+        "warning" => Severity::Warning,
+        "error" => Severity::Error,
+        _ => return Err(bad("severity is info, success, warning or error")),
+    };
+    if body
+        .expires_in_minutes
+        .is_some_and(|m| !(1..=60 * 24 * 30).contains(&m))
+    {
+        return Err(bad("a message lasts between 1 minute and 30 days"));
+    }
+    let (to, event_id, link, target) = match body.to {
+        Audience::Everyone => (Recipients::Everyone, None, None, "everyone".to_owned()),
+        Audience::Event { event_id } => {
+            let event = event_store::by_id(&state.pool, event_id).await?;
+            if event.effective_state(state.now())? == kymo_core::EventState::Archived {
+                return Err(ApiError::Conflict(
+                    "this event is archived: its players can no longer be messaged through it"
+                        .into(),
+                ));
+            }
+            (
+                Recipients::Event(event_id),
+                Some(event_id),
+                Some(notify::event_link(&event.kind, &event.slug)),
+                format!("event {event_id}"),
+            )
+        }
+    };
+    // The flag limiter's keys are positive participant ids; organizers use negative ones, and
+    // event 0 stands for the platform.
+    let key = -who.0.user_id.unwrap_or(0) - 1;
+    state
+        .rate_check(event_id.unwrap_or(0), key, &ANNOUNCE_RATE)
+        .map_err(|d| ApiError::TooMany {
+            what: "messages",
+            retry_after: d.retry_after_secs,
+        })?;
+    let now = state.now();
+    let expires_at = body.expires_in_minutes.map(|m| now + m * 60);
+    let sender: String = match who.0.user_id {
+        Some(id) => sqlx::query_scalar("SELECT username FROM user WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?
+            .unwrap_or_else(|| "organizer".to_owned()),
+        None => "organizer".to_owned(),
+    };
+    let id: i64 = sqlx::query_scalar(
+        // recipients -1 until delivery finishes: a server that dies in between leaves a row the
+        // list can tell apart (see `broadcasts` and `forget_unsent_broadcasts`).
+        "INSERT INTO broadcast (created_at, sender_id, sender_name, event_id, severity, title, body, banner, expires_at, recipients) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, -1) RETURNING id",
+    )
+    .bind(now)
+    .bind(who.0.user_id)
+    .bind(&sender)
+    .bind(event_id)
+    .bind(severity.as_str())
+    .bind(title)
+    .bind(text)
+    .bind(body.banner)
+    .bind(expires_at)
+    .fetch_one(&state.pool)
+    .await?;
+    let mut spec = NoticeSpec::new("announcement", severity)
+        .param("title", title)
+        .param("body", text)
+        .param("from", sender.as_str())
+        .param("broadcast", id)
+        .dedupe(format!("broadcast:{id}"));
+    if let Some(event) = event_id {
+        spec = spec.event(event);
+    }
+    if let Some(link) = link {
+        spec = spec.link(link);
+    }
+    if body.banner {
+        spec = spec.banner();
+    }
+    if let Some(at) = expires_at {
+        spec = spec.expires_at(at);
+    }
+    let sent = match notify::deliver(&state, to, spec).await {
+        Ok(sent) => sent,
+        Err(e) => {
+            sqlx::query("DELETE FROM broadcast WHERE id = ?")
+                .bind(id)
+                .execute(&state.pool)
+                .await?;
+            return Err(failed(e));
+        }
+    };
+    sqlx::query("UPDATE broadcast SET recipients = ? WHERE id = ?")
+        .bind(sent.len() as i64)
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    crate::monitor_store::audit(
+        &state.pool,
+        now,
+        Some(&who.0),
+        "notice_broadcast",
+        "broadcast",
+        id,
+        &format!("to {target} ({} recipients): {title}", sent.len()),
+    )
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "sent": sent.len() })),
+    ))
+}
+
+#[derive(sqlx::FromRow, serde::Serialize)]
+pub struct BroadcastOut {
+    id: i64,
+    created_at: i64,
+    sender_name: String,
+    event_id: Option<i64>,
+    event_name: Option<String>,
+    severity: String,
+    title: String,
+    body: String,
+    banner: bool,
+    expires_at: Option<i64>,
+    recipients: i64,
+    read: i64,
+    withdrawn_at: Option<i64>,
+}
+
+/// The messages sent so far, newest first, with how many recipients have read each.
+pub async fn broadcasts(
+    _: Require<needs::ManageEvents>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    let list: Vec<BroadcastOut> = sqlx::query_as(
+        "SELECT b.id, b.created_at, b.sender_name, b.event_id, e.name AS event_name, b.severity, b.title, b.body, b.banner, b.expires_at, CASE WHEN b.recipients >= 0 THEN b.recipients ELSE (SELECT COUNT(*) FROM notice n WHERE n.dedupe_key = 'broadcast:' || b.id) END AS recipients, (SELECT COUNT(*) FROM notice n WHERE n.dedupe_key = 'broadcast:' || b.id AND n.read_at IS NOT NULL AND n.dismissed_at IS NULL) AS read, b.withdrawn_at FROM broadcast b LEFT JOIN event e ON e.id = b.event_id WHERE b.recipients >= 0 OR EXISTS (SELECT 1 FROM notice n WHERE n.dedupe_key = 'broadcast:' || b.id) ORDER BY b.id DESC LIMIT 100",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(json!({ "broadcasts": list })))
+}
+
+/// Takes a message back: it leaves every inbox and banner it is still in.
+pub async fn withdraw(
+    who: Require<needs::ManageEvents>,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let now = state.now();
+    let done =
+        sqlx::query("UPDATE broadcast SET withdrawn_at = ? WHERE id = ? AND withdrawn_at IS NULL")
+            .bind(now)
+            .bind(id)
+            .execute(&state.pool)
+            .await?;
+    if done.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    notify::take_back(&state, &format!("broadcast:{id}"))
+        .await
+        .map_err(failed)?;
+    crate::monitor_store::audit(
+        &state.pool,
+        now,
+        Some(&who.0),
+        "notice_withdrawn",
+        "broadcast",
+        id,
+        "",
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }

@@ -108,6 +108,7 @@ pub struct ResultBody {
 
 pub async fn create(
     _: Admin,
+    who: crate::auth::MaybeCaller,
     State(state): State<AppState>,
     Json(body): Json<CreateBody>,
 ) -> Result<(StatusCode, Json<Tournament>), ApiError> {
@@ -147,6 +148,16 @@ pub async fn create(
                 0
             },
         },
+    )
+    .await?;
+    crate::monitor_store::audit(
+        &state.pool,
+        state.now(),
+        who.0.as_ref(),
+        "tournament_created",
+        "tournament",
+        id,
+        &name,
     )
     .await?;
     Ok((StatusCode::CREATED, Json(db::get(&state.pool, id).await?)))
@@ -305,6 +316,7 @@ pub struct ImportBody {
 /// files and migrations from other tools. Nothing is kept when a step fails.
 pub async fn import(
     _: Admin,
+    who: crate::auth::MaybeCaller,
     State(state): State<AppState>,
     Json(body): Json<ImportBody>,
 ) -> Result<(StatusCode, Json<Tournament>), ApiError> {
@@ -317,7 +329,13 @@ pub async fn import(
         rounds: body.rounds,
         best_of: body.best_of,
     };
-    let (_, Json(made)) = create(Admin, State(state.clone()), Json(create_body)).await?;
+    let (_, Json(made)) = create(
+        Admin,
+        crate::auth::MaybeCaller(who.0),
+        State(state.clone()),
+        Json(create_body),
+    )
+    .await?;
     let filled = async {
         if !body.description.trim().is_empty() {
             let _ = rename(
@@ -341,6 +359,7 @@ pub async fn import(
         if let Some(seeding) = body.start {
             let _ = start(
                 Admin,
+                crate::auth::MaybeCaller(who.0),
                 State(state.clone()),
                 Path(made.id),
                 Some(Json(StartBody { seeding })),
@@ -363,6 +382,7 @@ pub async fn import(
 
 pub async fn start(
     _: Admin,
+    who: crate::auth::MaybeCaller,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     body: Option<Json<StartBody>>,
@@ -372,6 +392,13 @@ pub async fn start(
     if t.status != Status::Draft {
         return Err(ApiError::Conflict("tournament already started".into()));
     }
+    let before = match t.event_id {
+        Some(event_id) => {
+            let e = crate::event_store::by_id(&state.pool, event_id).await?;
+            Some(e.effective_state(state.now())?)
+        }
+        None => None,
+    };
     let mut teams = t.teams.clone();
     match body.map(|b| b.0.seeding).unwrap_or_default() {
         Seeding::Manual => {}
@@ -410,7 +437,28 @@ pub async fn start(
     )
     .await?;
     state.notify(&t.slug);
-    Ok(Json(db::get(&state.pool, id).await?))
+    let now = state.now();
+    crate::monitor_store::audit(
+        &state.pool,
+        now,
+        who.0.as_ref(),
+        "tournament_started",
+        "tournament",
+        id,
+        &format!("{} ({} teams)", t.name, ids.len()),
+    )
+    .await?;
+    // Starting moves the event live: its players hear it as they would any other opening.
+    if let (Some(was), Some(event_id)) = (before, t.event_id) {
+        let event = crate::event_store::by_id(&state.pool, event_id).await?;
+        let next = event.effective_state(now)?;
+        if next != was {
+            crate::notify::hooks::event_state(&state, &event, was, next).await;
+        }
+    }
+    let started = db::get(&state.pool, id).await?;
+    crate::notify::hooks::rounds_ready(&state, &started).await;
+    Ok(Json(started))
 }
 
 pub async fn reset(

@@ -5,6 +5,7 @@ import type { Role } from '../../api/platformTypes'
 import { DataTable, Empty, Gate, Loading, Pill, TD, Toggle } from '../../components/platform/bits'
 import { CreateUserDialog } from '../../components/platform/CreateUserDialog'
 import { EditUserDialog } from '../../components/platform/EditUserDialog'
+import { ConfirmDialog } from '../../components/ConfirmDialog'
 import type { User } from '../../api/platformTypes'
 import { Pager } from '../../components/Pager'
 import { Button, ErrorText, Input, PageTitle, SearchField, Select } from '../../components/ui'
@@ -86,8 +87,14 @@ function Body() {
   const users = useQuery({ queryKey: ['users', q, page], queryFn: () => platform.users({ q: q.trim() || undefined, page }) })
   const update = useMutation({
     mutationFn: (v: { id: number; role?: Role; banned?: boolean }) => platform.updateUser(v.id, { role: v.role, banned: v.banned }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['users'] }),
+    onSuccess: () => {
+      setPromoting(null)
+      void client.invalidateQueries({ queryKey: ['users'] })
+    },
   })
+  // Making someone an admin hands them the whole platform: asked first, never on one stray pick.
+  const [promoting, setPromoting] = useState<User | null>(null)
+  const changeRole = (u: User, role: Role) => (role === 'admin' ? setPromoting(u) : update.mutate({ id: u.id, role }))
   const data = users.data
   const pages = data ? Math.max(1, Math.ceil(data.total / data.per_page)) : 1
   return (
@@ -127,7 +134,7 @@ function Body() {
                     <span className="ml-2 text-xs text-muted">@{u.username}</span>
                   </td>
                   <td className={TD}>
-                    <Select value={u.role} aria-label={`Role of ${u.username}`} onChange={(e) => update.mutate({ id: u.id, role: e.target.value as Role })} className="h-9 py-0">
+                    <Select value={u.role} aria-label={`Role of ${u.username}`} onChange={(e) => changeRole(u, e.target.value as Role)} className="h-9 py-0">
                       {ROLES.map((r) => (
                         <option key={r} value={r}>
                           {r}
@@ -164,7 +171,7 @@ function Body() {
                   {u.banned ? <Pill tone="text-danger">Banned</Pill> : <Pill>Active</Pill>}
                 </div>
                 <div className="flex items-center gap-2">
-                  <Select value={u.role} aria-label={`Role of ${u.username}`} onChange={(e) => update.mutate({ id: u.id, role: e.target.value as Role })} className="min-w-0 flex-1">
+                  <Select value={u.role} aria-label={`Role of ${u.username}`} onChange={(e) => changeRole(u, e.target.value as Role)} className="min-w-0 flex-1">
                     {ROLES.map((r) => (
                       <option key={r} value={r}>
                         {r}
@@ -185,7 +192,19 @@ function Body() {
           <Pager page={page} pages={pages} from={(page - 1) * data.per_page + 1} to={Math.min(data.total, page * data.per_page)} total={data.total} onChange={setPage} noun="users" />
         </>
       )}
-      <ErrorText error={update.error} />
+      <ErrorText error={promoting ? null : update.error} />
+      {promoting && (
+        <ConfirmDialog
+          title={`Make ${promoting.username} an admin?`}
+          message="Admins can change every setting, every event and every account, including taking admin away from you."
+          confirmLabel="Make admin"
+          danger
+          pending={update.isPending}
+          error={update.error}
+          onConfirm={() => update.mutate({ id: promoting.id, role: 'admin' })}
+          onClose={() => setPromoting(null)}
+        />
+      )}
     </div>
   )
 }

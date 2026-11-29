@@ -55,12 +55,14 @@ pub async fn save_settings(
     tournament_id: i64,
     s: &ChallengeSettings,
 ) -> Result<(), ApiError> {
-    sqlx::query("UPDATE tournament SET challenge_assignment = ?, challenges_solo = ?, challenges_team = ?, challenge_seed = ?, challenge_time_limit = ? WHERE id = ?")
+    sqlx::query("UPDATE tournament SET challenge_assignment = ?, challenges_solo = ?, challenges_team = ?, challenge_seed = ?, challenge_time_limit = ?, challenge_round_start = ?, challenge_win = ? WHERE id = ?")
         .bind(s.assignment.as_str())
         .bind(i64::from(s.solo))
         .bind(i64::from(s.team))
         .bind(s.seed)
         .bind(s.time_limit)
+        .bind(s.round_start.as_str())
+        .bind(s.win.as_str())
         .bind(tournament_id)
         .execute(pool)
         .await?;
@@ -311,6 +313,39 @@ pub async fn release_final(
     Ok(())
 }
 
+/// When each match of the tournament opened, for matches that did.
+pub async fn opened_matches(
+    pool: &SqlitePool,
+    tournament_id: i64,
+) -> Result<Vec<(i64, i64)>, ApiError> {
+    Ok(sqlx::query_as(
+        "SELECT match_id, opened_at FROM duel_match WHERE tournament_id = ? AND opened_at IS NOT NULL",
+    )
+    .bind(tournament_id)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Records that a round was started; false when it already was.
+pub async fn start_round(
+    pool: &SqlitePool,
+    tournament_id: i64,
+    stage: &str,
+    round: i64,
+    now: i64,
+    by: Option<i64>,
+) -> Result<bool, ApiError> {
+    let done = sqlx::query("INSERT INTO duel_round (tournament_id, stage, round, started_at, started_by) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
+        .bind(tournament_id)
+        .bind(stage)
+        .bind(round)
+        .bind(now)
+        .bind(by)
+        .execute(pool)
+        .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 /// Matches that are open, have a time limit and are past it, for the background sweep.
 pub async fn expired(pool: &SqlitePool, now: i64) -> Result<Vec<(i64, i64)>, ApiError> {
     Ok(sqlx::query_as(
@@ -344,7 +379,7 @@ pub async fn clear_match(
 /// Forgets every assignment, answer and state of a tournament (used when it is reset).
 pub async fn clear_tournament(pool: &SqlitePool, tournament_id: i64) -> Result<(), ApiError> {
     let mut tx = crate::db::begin_write(pool).await?;
-    for table in ["duel_answer", "duel_match", "duel_assignment"] {
+    for table in ["duel_answer", "duel_match", "duel_assignment", "duel_round"] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE tournament_id = ?"
         )))

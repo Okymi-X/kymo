@@ -298,6 +298,8 @@ export const platform = {
   staffMatch: (tournament: number, match: number) => request<MatchView>('GET', `/admin/tournaments/${tournament}/matches/${match}/duel`),
   assignMatch: (tournament: number, match: number, challengeIds: number[]) =>
     request<MatchView>('PUT', `/admin/tournaments/${tournament}/matches/${match}/challenges`, { challenge_ids: challengeIds }),
+  startRound: (tournament: number, stage: string, round: number) =>
+    request<Tournament>('POST', `/admin/tournaments/${tournament}/rounds/start`, { stage, round }),
   finalizeMatch: (tournament: number, match: number, winner?: 'a' | 'b') =>
     request<MatchView>('POST', `/admin/tournaments/${tournament}/matches/${match}/finalize`, winner ? { winner } : {}),
   restartMatch: (tournament: number, match: number) => request<void>('POST', `/admin/tournaments/${tournament}/matches/${match}/restart`),

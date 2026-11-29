@@ -722,7 +722,7 @@ pub async fn candidates(
     let like = crate::users::like_pattern(q.trim());
     let sql = if event.mode == "solo" {
         "SELECT u.id, COALESCE(NULLIF(u.display_name, ''), u.username) AS name, '@' || u.username AS detail \
-         FROM user u WHERE u.banned = 0 \
+         FROM user u WHERE u.banned = 0 AND u.username != 'kymo:organizer' \
          AND u.id NOT IN (SELECT user_id FROM event_participant WHERE event_id = ?1 AND user_id IS NOT NULL) \
          AND (u.username LIKE ?2 ESCAPE '\\' OR u.display_name LIKE ?2 ESCAPE '\\') ORDER BY u.username LIMIT 10"
     } else {

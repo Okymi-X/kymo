@@ -1,4 +1,5 @@
 import { Search } from 'lucide-react'
+import { cloneElement, isValidElement, useId } from 'react'
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
@@ -56,19 +57,28 @@ export function Select({ className = '', ...props }: SelectHTMLAttributes<HTMLSe
 }
 
 export function Field({ label, hint, error, children }: { label: string; hint?: ReactNode; error?: ReactNode; children: ReactNode }) {
-  // The hint and the error sit outside the label, so they do not become part of the field's name.
+  // The hint and the error sit outside the label, so they do not become part of the field's name;
+  // they are the field's description instead, read after its name.
+  const id = useId()
+  const described = error || hint ? `${id}-note` : undefined
+  const field =
+    described && isValidElement<{ 'aria-describedby'?: string; 'aria-invalid'?: boolean }>(children)
+      ? cloneElement(children, { 'aria-describedby': described, 'aria-invalid': error ? true : undefined })
+      : children
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <label className="flex min-w-0 flex-col gap-1.5">
         <span className="text-xs font-medium text-ink/70">{label}</span>
-        {children}
+        {field}
       </label>
       {error ? (
-        <span role="alert" className="text-xs text-danger">
+        <span id={described} role="alert" className="text-xs text-danger">
           {error}
         </span>
       ) : hint ? (
-        <span className="text-xs text-muted">{hint}</span>
+        <span id={described} className="text-xs text-muted">
+          {hint}
+        </span>
       ) : null}
     </div>
   )

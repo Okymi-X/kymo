@@ -8,7 +8,7 @@ export const DEFAULT_HOME: HomeContent = {
   subheadline: 'Sign in to join events, start your challenge machines and follow your progress.',
   signin_label: 'Sign in',
   signup_label: 'Create account',
-  welcome: 'Welcome back',
+  welcome: 'Welcome',
   continue_label: 'Go to events',
   banner: '',
   about_title: 'About',

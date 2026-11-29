@@ -350,7 +350,7 @@ export function Settings() {
         </div>
       </div>
 
-      <div className="sticky bottom-4 z-10 flex flex-wrap items-center gap-2 rounded-card border border-line bg-surface/85 p-3 shadow-[var(--shadow-lift)] backdrop-blur-md">
+      <div data-save-bar className="sticky bottom-4 z-10 flex flex-wrap items-center gap-2 rounded-card border border-line bg-surface/85 p-3 shadow-[var(--shadow-lift)] backdrop-blur-md">
         <p className="mr-auto px-2 text-sm text-muted" aria-live="polite">
           {dirty ? 'Unsaved changes' : 'All changes saved'}
         </p>

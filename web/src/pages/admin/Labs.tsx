@@ -269,6 +269,7 @@ function LabCard({ lab, onEdit }: { lab: LabHost; onEdit: () => void }) {
           confirmLabel="Remove"
           danger
           pending={remove.isPending}
+          error={remove.error}
           onConfirm={() => remove.mutate()}
           onClose={() => {
             setRemoving(false)
@@ -276,7 +277,6 @@ function LabCard({ lab, onEdit }: { lab: LabHost; onEdit: () => void }) {
           }}
         />
       )}
-      {removing && <ErrorText error={remove.error} />}
     </Panel>
   )
 }

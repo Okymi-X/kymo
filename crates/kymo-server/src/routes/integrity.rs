@@ -119,7 +119,15 @@ pub async fn reinstate(
     Path((id, user_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, ApiError> {
     let event = event_store::by_id(&state.pool, id).await?;
-    let scorer = jeopardy_store::scorer_of(&state.pool, &event, user_id).await?;
+    // Checked as the organizer's request, not the player's: "register first" is not theirs to do.
+    let scorer = match jeopardy_store::scorer_of(&state.pool, &event, user_id).await {
+        Err(ApiError::Denied(_)) => {
+            return Err(ApiError::Conflict(
+                "that player is not registered in this event".into(),
+            ));
+        }
+        other => other?,
+    };
     let (user, team) = match scorer {
         jeopardy_store::Scorer::User(i) => (Some(i), None),
         jeopardy_store::Scorer::Team(i) => (None, Some(i)),

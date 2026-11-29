@@ -16,8 +16,11 @@ const stateTone: Record<EventState, string> = {
   archived: 'text-muted',
 }
 
-export function StatePill({ state }: { state: EventState }) {
-  return <span className={`rounded-full border border-line px-2.5 py-0.5 text-xs font-medium ${stateTone[state]}`}>{stateLabel[state]}</span>
+/** The event's state. Before the start, an event whose registration is closed (by the organizer,
+ *  or because organizers add the players) is "Upcoming", never "Registration open". */
+export function StatePill({ state, registrationClosed = false }: { state: EventState; registrationClosed?: boolean }) {
+  const label = state === 'registration_open' && registrationClosed ? 'Upcoming' : stateLabel[state]
+  return <span className={`rounded-full border border-line px-2.5 py-0.5 text-xs font-medium ${stateTone[state]}`}>{label}</span>
 }
 
 export function Pill({ children, tone = 'text-muted' }: { children: ReactNode; tone?: string }) {

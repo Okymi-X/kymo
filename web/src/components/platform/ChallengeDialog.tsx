@@ -26,8 +26,13 @@ interface Props {
 function QuestionForm({ slug, challengeId, itemId, label, locked, refresh }: { slug: string; challengeId: number; itemId: number; label: string; locked: boolean; refresh: () => void }) {
   const [value, setValue] = useState('')
   const [result, setResult] = useState<SubmitResult | null>(null)
+  // Set before the first render after a click, so a double click sends one answer, not two.
+  const sending = useRef(false)
   const send = useMutation({
     mutationFn: () => platform.submitItem(slug, challengeId, itemId, value.trim()),
+    onSettled: () => {
+      sending.current = false
+    },
     onSuccess: (r) => {
       setResult(r)
       if (r.correct) setValue('')
@@ -38,20 +43,22 @@ function QuestionForm({ slug, challengeId, itemId, label, locked, refresh }: { s
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        if (value.trim()) send.mutate()
+        if (!value.trim() || sending.current) return
+        sending.current = true
+        send.mutate()
       }}
       className="flex flex-col gap-1.5"
     >
       <div className="flex gap-2">
         <Input value={value} onChange={(e) => setValue(e.target.value)} aria-label={label} placeholder="Your answer" disabled={locked} autoComplete="off" spellCheck={false} className="min-w-0 flex-1 font-mono" />
         <Button type="submit" variant="primary" disabled={locked || !value.trim() || send.isPending}>
-          Submit
+          {send.isPending ? 'Checking...' : 'Submit'}
         </Button>
       </div>
       <div aria-live="polite" className="min-h-5 text-sm">
         {result && (
           <span className={result.correct ? 'text-win' : 'text-danger'}>
-            {result.correct ? `Correct, ${result.points} points.` : 'Not correct.'}
+            {result.correct ? `Correct, ${result.points} ${result.points === 1 ? 'point' : 'points'}.` : 'Not correct.'}
             {!result.correct && result.attempts_remaining !== null && ` ${result.attempts_remaining} ${result.attempts_remaining === 1 ? 'attempt' : 'attempts'} left.`}
           </span>
         )}
@@ -70,8 +77,12 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
   }
   const [flag, setFlag] = useState('')
   const [result, setResult] = useState<SubmitResult | null>(null)
+  const sending = useRef(false)
   const submit = useMutation({
     mutationFn: () => platform.submit(slug, challenge.id, flag.trim()),
+    onSettled: () => {
+      sending.current = false
+    },
     onSuccess: (r) => {
       setResult(r)
       if (r.correct) setFlag('')
@@ -82,7 +93,14 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
       refresh()
     },
   })
-  const unlock = useMutation({ mutationFn: (hint: number) => platform.unlockHint(slug, challenge.id, hint), onSuccess: refresh })
+  const unlock = useMutation({
+    mutationFn: (hint: number) => platform.unlockHint(slug, challenge.id, hint),
+    onSuccess: () => {
+      // The last verdict was about the answer before the hint; it does not belong under it.
+      setResult(null)
+      refresh()
+    },
+  })
   const [confirming, setConfirming] = useState<number | null>(null)
   const download = useMutation({ mutationFn: (a: { id: number; name: string }) => platform.download(slug, challenge.id, a.id, a.name) })
 
@@ -97,7 +115,10 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
   const locked = challenge.locked
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
-    if (flag.trim()) submit.mutate()
+    // A double click sends one answer: the second click lands before the button is disabled.
+    if (!flag.trim() || sending.current) return
+    sending.current = true
+    submit.mutate()
   }
   const hintText = flagHint(challenge.flag_format.prefix, challenge.flag_format.suffix)
   // Several flags: how many are found, shown next to the one input every flag goes into.
@@ -223,12 +244,12 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
       <form onSubmit={onSubmit} className="flex flex-col gap-2 border-t border-line bg-surface px-6 py-4">
         {/* Stays mounted across the switch to the solved state, so "Correct" is announced. */}
         <p aria-live="polite" className="sr-only">
-          {result?.correct && challenge.solved ? `Flag accepted: ${result.points} points, challenge solved.` : ''}
+          {result?.correct && challenge.solved ? `Flag accepted: ${result.points} ${result.points === 1 ? 'point' : 'points'}, challenge solved.` : ''}
         </p>
         {challenge.solved ? (
           <p ref={solvedRef} className="flex items-center gap-2 text-win" tabIndex={-1}>
             <Check size={18} aria-hidden="true" />
-            {result?.correct ? `Correct, ${result.points} points.` : 'You solved this challenge.'}
+            {result?.correct ? `Correct, ${result.points} ${result.points === 1 ? 'point' : 'points'}.` : 'You solved this challenge.'}
           </p>
         ) : (
           <>
@@ -246,6 +267,8 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
               <Input
                 id="flag"
                 value={flag}
+                aria-invalid={result !== null && !result.correct ? true : undefined}
+                aria-describedby="flag-verdict"
                 onChange={(e) => setFlag(e.target.value)}
                 placeholder={challenge.responder ? 'Paste the flag the Verifier shows' : hintText || 'Enter the flag'}
                 disabled={!open}
@@ -254,10 +277,10 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
                 className="min-w-0 flex-1 font-mono"
               />
               <Button type="submit" variant="primary" disabled={!open || !flag.trim() || submit.isPending}>
-                Submit
+                {submit.isPending ? 'Checking...' : 'Submit'}
               </Button>
             </div>
-            <div aria-live="polite" className="min-h-5 text-sm">
+            <div id="flag-verdict" aria-live="assertive" className="min-h-5 text-sm">
               {result?.correct && !challenge.solved && result.flags_total && result.flags_total > 1 && (
                 <span className="text-win">
                   Flag {result.flags_found} of {result.flags_total} found, {result.points} points.

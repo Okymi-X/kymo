@@ -3,6 +3,7 @@
 use regex::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::error::FlagError;
 
@@ -112,7 +113,8 @@ fn compile(pattern: &str, case_sensitive: bool) -> Result<regex::Regex, FlagErro
 }
 
 /// Checks `submitted` against `spec`. Surrounding whitespace is trimmed
-/// first. The format is checked before the flag. A regex that cannot be
+/// first, and both sides are compared in Unicode NFC, so an accented letter
+/// typed as one character or as a letter plus a combining mark is the same. The format is checked before the flag. A regex that cannot be
 /// compiled never matches (fail closed); use [`FlagSpec::validate`] when
 /// authoring.
 pub fn check(
@@ -121,7 +123,8 @@ pub fn check(
     case_sensitive: bool,
     submitted: &str,
 ) -> Verdict {
-    let submitted = submitted.trim();
+    let submitted: String = submitted.trim().nfc().collect();
+    let submitted = submitted.as_str();
     if !format.accepts(submitted, case_sensitive) {
         return Verdict::BadFormat;
     }
@@ -140,6 +143,8 @@ pub fn check(
 }
 
 fn eq_flag(expected: &str, submitted: &str, case_sensitive: bool) -> bool {
+    let expected: String = expected.nfc().collect();
+    let expected = expected.as_str();
     if case_sensitive {
         ct_eq(expected, submitted)
     } else {
@@ -174,6 +179,19 @@ mod tests {
     fn trims_whitespace() {
         assert_eq!(
             check(&st("KYMO{a}"), &fmt(), true, "  KYMO{a}\n"),
+            Verdict::Correct
+        );
+    }
+
+    #[test]
+    fn composed_and_decomposed_accents_are_the_same_flag() {
+        // "é" as one code point (U+00E9) and as "e" + U+0301.
+        assert_eq!(
+            check(&st("KYMO{caf\u{e9}}"), &fmt(), true, "KYMO{cafe\u{301}}"),
+            Verdict::Correct
+        );
+        assert_eq!(
+            check(&st("KYMO{cafe\u{301}}"), &fmt(), true, "KYMO{caf\u{e9}}"),
             Verdict::Correct
         );
     }

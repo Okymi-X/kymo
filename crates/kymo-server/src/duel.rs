@@ -11,7 +11,7 @@ use kymo_jeopardy::{FlagFormat, FlagSpec, RateRule, Verdict, check, current_valu
 use serde::Serialize;
 
 use crate::challenge_store::{self as store, ChallengeRow};
-use crate::db::{self, Tournament};
+use crate::db::{self, RoundStart, Tournament, WinRule};
 use crate::duel_store::{self as dstore, AnswerRow, ItemRow, NewAnswer};
 use crate::error::ApiError;
 use crate::event_store::{self, EventRow};
@@ -231,6 +231,11 @@ impl Eval {
             .collect()
     }
 
+    /// Whether this side has solved every question of the match.
+    fn complete(&self, side: usize) -> bool {
+        !self.units.is_empty() && self.units.iter().all(|u| self.correct(side, u))
+    }
+
     fn open(&self) -> [Open; 2] {
         let count = |side: usize| Open {
             unsettled: self
@@ -291,6 +296,38 @@ pub async fn eval(state: &AppState, t: &Tournament, match_id: usize) -> Result<E
         parents,
     })
 }
+
+/// The round a match belongs to, as rounds are started: its bracket stage and round number.
+pub fn round_of(t: &Tournament, match_id: usize) -> Option<(&'static str, i64)> {
+    let m = t.bracket.as_ref()?.matches.get(match_id)?;
+    Some((stage_key(m.stage), i64::from(m.round)))
+}
+
+pub fn stage_key(stage: kymo_engine::Stage) -> &'static str {
+    match stage {
+        kymo_engine::Stage::Winners => "winners",
+        kymo_engine::Stage::Losers => "losers",
+        kymo_engine::Stage::GrandFinal => "grand_final",
+        kymo_engine::Stage::GrandReset => "grand_reset",
+        kymo_engine::Stage::ThirdPlace => "third_place",
+        kymo_engine::Stage::League => "league",
+    }
+}
+
+/// When the match's round was started by hand. Always `Some(0)` for a tournament whose rounds
+/// start on their own, so callers only ask "has it started?".
+pub fn round_started_at(t: &Tournament, match_id: usize) -> Option<i64> {
+    if t.challenges.round_start == RoundStart::Auto {
+        return Some(0);
+    }
+    let (stage, round) = round_of(t, match_id)?;
+    t.round_starts
+        .iter()
+        .find(|r| r.stage == stage && r.round == round)
+        .map(|r| r.started_at)
+}
+
+const NOT_STARTED: &str = "this round has not started yet: wait for the organizer to start it";
 
 fn time_up(t: &Tournament, opened_at: Option<i64>, now: i64) -> bool {
     matches!((t.challenges.time_limit, opened_at), (Some(limit), Some(at)) if now >= at + limit)
@@ -449,14 +486,20 @@ pub async fn settle(
     if ev.units.is_empty() {
         return Ok(Finish::NotYet);
     }
-    let closed = close || time_up(&t, mstate.and_then(|s| s.opened_at), state.now());
+    // In a race the first side to solve everything ends the match: the other side is not
+    // waited for.
+    let raced = t.challenges.win == WinRule::Race && (ev.complete(0) || ev.complete(1));
+    let closed = close || raced || time_up(&t, mstate.and_then(|s| s.opened_at), state.now());
     let allows_draw = m.stage == Stage::League;
     let (score, tiebreak) = match kymo_duel::decide(&ev.awards(), ev.open(), closed, allows_draw) {
         Outcome::Open => return Ok(Finish::NotYet),
         Outcome::Final { score, tiebreak } => (score, tiebreak.map(side_of_index)),
         Outcome::NeedsDecision { score } => match winner {
             Some(side) => (score, Some(side)),
-            None => return Ok(Finish::NeedsDecision),
+            None => {
+                crate::notify::hooks::match_needs_decision(state, &t, match_id, score).await;
+                return Ok(Finish::NeedsDecision);
+            }
         },
     };
     if !dstore::claim_final(&state.pool, t.id, match_id as i64, state.now()).await? {
@@ -482,11 +525,125 @@ pub async fn settle(
         &format!("score {}-{}", score[0], score[1]),
     )
     .await?;
+    release_instances(state, &t, match_id, None);
+    // A match an organizer finalizes is announced by the finalize route, after its audit.
+    if !close {
+        let fresh = db::get(&state.pool, t.id).await?;
+        crate::notify::hooks::match_outcome(state, &fresh, match_id).await;
+    }
     Ok(Finish::Done)
 }
 
 fn side_of_index(i: usize) -> Side {
     if i == 0 { Side::A } else { Side::B }
+}
+
+/// Switching a running tournament to rounds started by hand: a round that is already under way
+/// (one of its matches opened or has a result) counts as started, from its first opening, so its
+/// players are not stopped in the middle. Rounds nobody has played yet wait for the organizer.
+/// Returns how many rounds were taken as started.
+pub async fn adopt_rounds_under_way(state: &AppState, t: &Tournament) -> Result<usize, ApiError> {
+    let Some(bracket) = t.bracket.as_ref() else {
+        return Ok(0);
+    };
+    let opened: HashMap<i64, i64> = dstore::opened_matches(&state.pool, t.id)
+        .await?
+        .into_iter()
+        .collect();
+    let mut rounds: Vec<(&'static str, i64, Option<i64>)> = Vec::new();
+    for m in &bracket.matches {
+        let at = opened.get(&(m.id as i64)).copied();
+        if at.is_none() && !m.is_played() {
+            continue;
+        }
+        let key = (stage_key(m.stage), i64::from(m.round));
+        match rounds.iter_mut().find(|r| (r.0, r.1) == key) {
+            Some(r) => {
+                r.2 = match (r.2, at) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                }
+            }
+            None => rounds.push((key.0, key.1, at)),
+        }
+    }
+    let now = state.now();
+    let mut adopted = 0;
+    for (stage, round, at) in rounds {
+        if dstore::start_round(&state.pool, t.id, stage, round, at.unwrap_or(now), None).await? {
+            adopted += 1;
+        }
+    }
+    Ok(adopted)
+}
+
+/// Starts a round by hand: every ready match of it opens now, so both sides of every match count
+/// down from the same moment. Returns how many matches opened.
+pub async fn start_round(
+    state: &AppState,
+    t: &Tournament,
+    stage: &str,
+    round: i64,
+    by: Option<i64>,
+) -> Result<usize, ApiError> {
+    if t.challenges.assignment == Assignment::None {
+        return Err(ApiError::Conflict(
+            "this tournament does not use challenges".into(),
+        ));
+    }
+    if t.challenges.round_start != RoundStart::Manual {
+        return Err(ApiError::Conflict(
+            "rounds of this tournament start on their own: switch to starting them by hand first"
+                .into(),
+        ));
+    }
+    let bracket = t
+        .bracket
+        .as_ref()
+        .ok_or_else(|| ApiError::Conflict("the tournament has not started".into()))?;
+    let ready: Vec<usize> = bracket
+        .matches
+        .iter()
+        .filter(|m| stage_key(m.stage) == stage && i64::from(m.round) == round)
+        .filter(|m| m.is_ready() && !m.is_played())
+        .map(|m| m.id)
+        .collect();
+    if !bracket
+        .matches
+        .iter()
+        .any(|m| stage_key(m.stage) == stage && i64::from(m.round) == round)
+    {
+        return Err(ApiError::NotFound);
+    }
+    if ready.is_empty() {
+        return Err(ApiError::Conflict(
+            "no match of this round is ready to play: its players are not known yet".into(),
+        ));
+    }
+    let event = event_store::by_id(&state.pool, t.event_id.ok_or(ApiError::NotFound)?).await?;
+    let now = state.now();
+    if event.effective_state(now)? != kymo_core::EventState::Live {
+        return Err(ApiError::Conflict(
+            "the event is not live: open or resume it before starting a round".into(),
+        ));
+    }
+    // Drawn first: drawing takes the write lock itself, and drawing again is a no-op, so a
+    // refused start below leaves nothing wrong behind.
+    for id in &ready {
+        ensure_assigned(state, t, &event, *id).await?;
+    }
+    {
+        let _guard = state.write_lock.lock().await;
+        if !dstore::start_round(&state.pool, t.id, stage, round, now, by).await? {
+            return Err(ApiError::Conflict("this round has already started".into()));
+        }
+        for id in &ready {
+            dstore::open_match(&state.pool, t.id, *id as i64, now).await?;
+        }
+    }
+    state.notify(&t.slug);
+    crate::notify::hooks::round_started(state, t, round, &ready).await;
+    Ok(ready.len())
 }
 
 /// Finishes every open match whose time limit has passed. Run by the background sweep.
@@ -558,11 +715,28 @@ pub struct ChallengeView {
 }
 
 #[derive(Serialize)]
+pub struct RoundOut {
+    pub stage: &'static str,
+    pub number: i64,
+    /// When an organizer started it, for tournaments that start rounds by hand.
+    pub started_at: Option<i64>,
+}
+
+#[derive(Serialize)]
 pub struct MatchView {
     pub match_id: usize,
-    /// `waiting` (no challenges or teams yet), `open`, `needs_decision` or `final`.
+    /// `waiting` (no challenges or teams yet), `waiting_round` (its round has not been started),
+    /// `open`, `needs_decision` or `final`.
     pub status: &'static str,
     pub closes_at: Option<i64>,
+    /// How long a match lasts once it opens, in seconds; none for no limit.
+    pub duration: Option<i64>,
+    /// `auto` or `manual`: how the clock starts.
+    pub round_start: &'static str,
+    /// `points` or `race`.
+    pub win: &'static str,
+    /// The round's place in the bracket: its stage and number.
+    pub round: Option<RoundOut>,
     /// 0 or 1 when the viewer plays in this match.
     pub you: Option<usize>,
     pub sides: [SideOut; 2],
@@ -621,14 +795,29 @@ pub async fn view(
 ) -> Result<MatchView, ApiError> {
     ensure_assigned(state, t, event, match_id).await?;
     let ev = eval(state, t, match_id).await?;
-    let mstate = dstore::match_state(&state.pool, t.id, match_id as i64).await?;
+    let mut mstate = dstore::match_state(&state.pool, t.id, match_id as i64).await?;
     let played = t
         .bracket
         .as_ref()
         .is_some_and(|b| b.matches[match_id].is_played());
+    // The clock starts when either player first opens the match, so both sides count down from
+    // the same moment and a match nobody answers still runs out. (It used to start at the first
+    // answer: the side still reading had no clock, and a silent match never closed.)
+    let round_started = round_started_at(t, match_id);
+    if you.is_some()
+        && round_started.is_some()
+        && !ev.units.is_empty()
+        && !played
+        && mstate.and_then(|s| s.opened_at).is_none()
+    {
+        dstore::open_match(&state.pool, t.id, match_id as i64, state.now()).await?;
+        mstate = dstore::match_state(&state.pool, t.id, match_id as i64).await?;
+    }
     let closed = time_up(t, mstate.and_then(|s| s.opened_at), state.now());
     let status = if ev.units.is_empty() {
         "waiting"
+    } else if round_started.is_none() && !played {
+        "waiting_round"
     } else if played || mstate.is_some_and(|s| s.finalized_at.is_some()) {
         "final"
     } else if closed || ev.open().iter().all(|o| o.unsettled == 0) {
@@ -740,6 +929,14 @@ pub async fn view(
             (Some(limit), Some(at)) => Some(at + limit),
             _ => None,
         },
+        duration: t.challenges.time_limit,
+        round_start: t.challenges.round_start.as_str(),
+        win: t.challenges.win.as_str(),
+        round: round_of(t, match_id).map(|(stage, number)| RoundOut {
+            stage,
+            number,
+            started_at: round_started.filter(|at| *at > 0),
+        }),
         you,
         sides: [
             SideOut {
@@ -753,7 +950,12 @@ pub async fn view(
                 score: scores[1],
             },
         ],
-        challenges,
+        // Before its round starts a player sees how long it will last, not what it holds.
+        challenges: if status == "waiting_round" && !staff {
+            Vec::new()
+        } else {
+            challenges
+        },
         answers: staff.then(|| ev.answers.clone()),
     })
 }
@@ -801,6 +1003,17 @@ pub async fn submit(
         .is_some_and(|b| b.matches[match_id].is_played())
         || mstate.is_some_and(|s| s.finalized_at.is_some())
     {
+        return Err(ApiError::Conflict("this match is over".into()));
+    }
+    if round_started_at(&t, match_id).is_none() {
+        return Err(ApiError::Conflict(NOT_STARTED.into()));
+    }
+    // First to capture: once the other side has solved everything the match is theirs, even if
+    // it has not been written to the bracket yet. Checked under the lock that records answers,
+    // so two last flags at the same moment cannot both count.
+    if t.challenges.win == WinRule::Race && ev.complete(1 - side) {
+        drop(guard);
+        settle(state, t.id, match_id, false, None).await?;
         return Err(ApiError::Conflict("this match is over".into()));
     }
     if time_up(&t, mstate.and_then(|s| s.opened_at), now) {
@@ -955,6 +1168,23 @@ pub async fn submit(
     drop(guard);
     state.notify(&t.slug);
     let finished = settle(state, t.id, match_id, false, None).await? == Finish::Done;
+    // A challenge this side has now solved in full no longer needs its instance. A finished
+    // match releases everything in `settle`.
+    if correct && row.requires_instance && !finished {
+        let solved_all = ev
+            .units
+            .iter()
+            .filter(|u| u.challenge_id == row.id)
+            .all(|u| std::ptr::eq(u, unit) || ev.correct(side, u));
+        // Done before answering, so the player's next start never meets the old run. No lock
+        // is held here.
+        if solved_all && let Err(e) = release(state, &t, match_id, Some((side, row.id))).await {
+            tracing::warn!(
+                "stopping a solved instance of match {}:{match_id}: {e:?}",
+                t.id
+            );
+        }
+    }
     let attempts_left = unit.max_attempts.map(|max| {
         let used = ev.wrong(side, unit) + u32::from(!correct);
         max.saturating_sub(used)
@@ -965,6 +1195,80 @@ pub async fn submit(
         attempts_left,
         finished,
     })
+}
+
+/// Stops the instances a match no longer needs: every side's runs of its challenges once the
+/// match is over, or (`only`) one side's run of a challenge it has just solved, when the event
+/// stops instances on solve. It runs in the background: a stop takes the write lock, which some
+/// callers of [`settle`] hold.
+pub fn release_instances(
+    state: &AppState,
+    t: &Tournament,
+    match_id: usize,
+    only: Option<(usize, i64)>,
+) {
+    let (state, t) = (state.clone(), t.clone());
+    tokio::spawn(async move {
+        if let Err(e) = release(&state, &t, match_id, only).await {
+            tracing::warn!(
+                "releasing the instances of match {}:{match_id}: {e:?}",
+                t.id
+            );
+        }
+    });
+}
+
+async fn release(
+    state: &AppState,
+    t: &Tournament,
+    match_id: usize,
+    only: Option<(usize, i64)>,
+) -> Result<(), ApiError> {
+    let event = event_store::by_id(&state.pool, t.event_id.ok_or(ApiError::NotFound)?).await?;
+    if only.is_some() && !event.stop_on_solve {
+        return Ok(());
+    }
+    let ev = eval(state, t, match_id).await?;
+    let effective = event.effective_state(state.now())?;
+    for side in 0..2 {
+        if only.is_some_and(|(s, _)| s != side) {
+            continue;
+        }
+        let Some(team) = t.teams.iter().find(|x| x.id == ev.teams[side]) else {
+            continue;
+        };
+        let scorer = match (team.user_id, team.player_team_id) {
+            (Some(user), _) => crate::jeopardy_store::Scorer::User(user),
+            (None, Some(team)) => crate::jeopardy_store::Scorer::Team(team),
+            (None, None) => continue,
+        };
+        let play = crate::submit::Play {
+            event: event.clone(),
+            scorer,
+            effective,
+            disqualified: false,
+        };
+        for row in ev
+            .rows
+            .iter()
+            .filter(|r| r.requires_instance && only.is_none_or(|(_, id)| id == r.id))
+        {
+            if crate::instances::stop_live(state, &play, row).await && only.is_some() {
+                crate::notify::notify(
+                    state,
+                    crate::notify::Recipients::Scorer(scorer),
+                    crate::notify::NoticeSpec::new(
+                        "instance_stopped_on_solve",
+                        crate::notify::Severity::Info,
+                    )
+                    .event(event.id)
+                    .param("challenge", row.title.clone()),
+                )
+                .await;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Fills a draft tournament's roster from the event's registrations and links each team to its
@@ -1056,6 +1360,9 @@ pub async fn player_gate(
         let Some(side) = viewer_side(state, &t, event, m.id, Some(user_id)).await? else {
             continue;
         };
+        if round_started_at(&t, m.id).is_none() {
+            return Err(ApiError::Conflict(NOT_STARTED.into()));
+        }
         let ev = eval(state, &t, m.id).await?;
         require_open(&ev, side, challenge_id)?;
         if unsolved {

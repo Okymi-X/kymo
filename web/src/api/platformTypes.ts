@@ -1327,8 +1327,14 @@ export interface DuelAnswer {
 /** A match decided by challenges, as a player or an organizer sees it. */
 export interface MatchView {
   match_id: number
-  status: 'waiting' | 'open' | 'needs_decision' | 'final'
+  /** `waiting_round`: its round has not been started by an organizer yet. */
+  status: 'waiting' | 'waiting_round' | 'open' | 'needs_decision' | 'final'
   closes_at: number | null
+  /** Seconds a match lasts once it opens, or null for no limit. */
+  duration?: number | null
+  round_start?: 'auto' | 'manual'
+  win?: 'points' | 'race'
+  round?: { stage: string; number: number; started_at: number | null } | null
   you: 0 | 1 | null
   sides: [{ id: number; name: string; score: number }, { id: number; name: string; score: number }]
   challenges: DuelChallenge[]

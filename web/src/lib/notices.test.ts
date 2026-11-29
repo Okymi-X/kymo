@@ -13,6 +13,7 @@ import {
   replayable,
   shouldToast,
   toastOf,
+  isBannerNotice,
   writeLastShown,
   type KeyValue,
   type Notice,
@@ -153,5 +154,22 @@ describe('inbox views', () => {
     expect(groups.map((g) => g.label)).toEqual(['Unread', 'Today', 'Yesterday'])
     expect(groups[0].items.map((n) => n.id)).toEqual([3])
     expect(groups[2].items.map((n) => n.id)).toEqual([4, 2])
+  })
+})
+
+describe('sticky toasts', () => {
+  it('keeps important organizer messages and round notices on screen; news closes on its own', () => {
+    expect(toastOf(notice(1, { kind: 'announcement', severity: 'warning' })).sticky).toBe(true)
+    expect(toastOf(notice(4, { kind: 'announcement', severity: 'info' })).sticky).toBeUndefined()
+    expect(toastOf(notice(2, { kind: 'round_started', severity: 'warning' })).sticky).toBe(true)
+    expect(toastOf(notice(3)).sticky).toBeUndefined()
+  })
+})
+
+describe('banner notices', () => {
+  it('knows which notices the banner already shows', () => {
+    expect(isBannerNotice(notice(1, { kind: 'event_paused' }))).toBe(true)
+    expect(isBannerNotice(notice(2, { kind: 'announcement', data: { banner: true } }))).toBe(true)
+    expect(isBannerNotice(notice(3, { kind: 'announcement', data: {} }))).toBe(false)
   })
 })

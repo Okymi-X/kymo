@@ -108,7 +108,7 @@ test('a player registers, solves a challenge and reaches the scoreboard', async 
   await page.goto('/organizer/monitor')
   await expect(page.getByRole('heading', { name: 'Monitor' })).toBeVisible()
   await page.getByRole('tab', { name: 'Traffic' }).click()
-  await expect(page.getByText('POST /api/v1/events/e2e-jeopardy/challenges/1/submit').first()).toBeVisible()
+  await expect(page.getByText(/POST \/api\/v1\/events\/e2e-jeopardy\/challenges\/\d+\/submit/).first()).toBeVisible()
   await page.getByRole('tab', { name: 'Audit' }).click()
   await expect(page.getByRole('cell', { name: 'Event state' }).first()).toBeVisible()
 
@@ -388,7 +388,7 @@ test('an organizer creates an account without opening sign-ups, and correct flag
     await page.getByRole('button', { name: 'Create account' }).last().click()
     const temporary = (await page.getByTestId('temporary-password').textContent()) ?? ''
     expect(temporary).toHaveLength(16)
-    await page.getByRole('button', { name: 'Done' }).click()
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
     await expect(page.getByText('@walkin-player').first()).toBeVisible()
 
     // That account can sign in with the temporary password; a wrong one says what it means.
@@ -513,7 +513,7 @@ test('an organizer adds a lab host, sees it is unreachable, chooses it for an ev
 
   await organizer(page)
   await page.goto('/organizer/labs')
-  await expect(page.getByText('No lab host yet')).toBeVisible()
+  // Other specs may have added lab hosts already: this one only counts on its own.
   await expect(page.getByRole('heading', { name: 'Lab hosts' }).first()).toBeVisible()
 
   // Add one that nobody listens on: it is saved, and the answer says plainly that it did not answer.
@@ -561,7 +561,7 @@ test('an organizer adds a lab host, sees it is unreachable, chooses it for an ev
   const again = page.getByRole('heading', { name: 'Unplugged Lab 2' }).locator('xpath=ancestor::section[1]')
   await again.getByRole('button', { name: 'Remove' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
-  await expect(page.getByText(/still run their instances here/)).toBeVisible()
+  await expect(page.getByText(/still used by .*: move (it|them) to another lab host first/)).toBeVisible()
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
 
   await page.goto(`/organizer/events/${event.id}?view=infrastructure`)
@@ -570,7 +570,7 @@ test('an organizer adds a lab host, sees it is unreachable, chooses it for an ev
   await page.goto('/organizer/labs')
   await page.getByRole('heading', { name: 'Unplugged Lab 2' }).locator('xpath=ancestor::section[1]').getByRole('button', { name: 'Remove' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
-  await expect(page.getByText('No lab host yet')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Unplugged Lab 2' })).toHaveCount(0)
 })
 
 test('the audit log is searchable, filterable by what was recorded, and paged', async ({ page }) => {
@@ -786,5 +786,41 @@ test('a challenge that requires another one stays locked until the parent is sol
   await second.getByLabel('Flag', { exact: true }).fill('KYMO{two}')
   await second.getByRole('button', { name: 'Submit' }).click()
   await expect(second.getByText('Correct, 100 points.')).toBeVisible()
+  await context.close()
+})
+
+test('an organizer messages every player; the banner stays until the player says got it', async ({ page, browser, request }) => {
+  test.setTimeout(90_000)
+  await request.post('/api/v1/auth/register', { data: { username: 'msgreader', password: 'a long player password' } })
+  const context = await browser.newContext()
+  const player = await context.newPage()
+  await player.goto('/signin')
+  await player.getByLabel('Username').fill('msgreader')
+  await player.getByLabel(/^Password/).fill('a long player password')
+  await player.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(player.getByRole('heading', { name: 'Events' })).toBeVisible()
+
+  await organizer(page)
+  await page.getByRole('link', { name: 'Messages' }).click()
+  await page.getByLabel('Kind').selectOption('warning')
+  await page.getByRole('textbox', { name: 'Title' }).fill('Maintenance at 18:00')
+  await page.getByLabel('Message').fill('The platform restarts for an update.')
+  await page.getByLabel('Show as a banner').check()
+  await expect(page.getByLabel('Preview')).toContainText('Maintenance at 18:00')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByRole('status')).toContainText(/Sent to \d+ player/)
+  await expect(page.getByRole('heading', { name: 'Sent' })).toBeVisible()
+  await expect(page.getByText(/Read by 0 of/).first()).toBeVisible()
+
+  // The banner arrives live, without a duplicate pop-up over it, and stays on every page.
+  const banner = player.getByRole('region', { name: 'Important' })
+  await expect(banner).toContainText('Maintenance at 18:00')
+  await expect(player.getByRole('group', { name: 'Warning: Maintenance at 18:00' })).toHaveCount(0)
+  await player.reload()
+  await expect(banner).toContainText('Maintenance at 18:00')
+  await expect(player).toHaveTitle(/^\(\d+\) /)
+  await banner.getByRole('button', { name: 'Got it: Maintenance at 18:00' }).click()
+  await expect(banner).toHaveCount(0)
   await context.close()
 })

@@ -95,7 +95,7 @@ function Matrix({ matrix }: { matrix: PermissionMatrix }) {
         ))}
       </DataTable>
 
-      <div className="sticky bottom-3 z-10 flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface p-3 shadow-[var(--shadow-lift)]">
+      <div data-save-bar className="sticky bottom-3 z-10 flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface p-3 shadow-[var(--shadow-lift)]">
         <p role="status" className="min-w-0 flex-1 text-sm text-muted">
           {count === 0 ? 'No unsaved changes.' : `${count} unsaved ${count === 1 ? 'change' : 'changes'}.`}
         </p>

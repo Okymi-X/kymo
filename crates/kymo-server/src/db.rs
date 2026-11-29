@@ -55,6 +55,58 @@ pub struct ChallengeSettings {
     pub seed: i64,
     /// Seconds a match stays open once it starts, or none for no limit.
     pub time_limit: Option<i64>,
+    pub round_start: RoundStart,
+    pub win: WinRule,
+}
+
+/// When a match's clock starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoundStart {
+    /// When either player first opens the match.
+    #[default]
+    Auto,
+    /// When an organizer or referee starts the match's round: every match of the round counts
+    /// down from the same moment, and a round nobody started stays closed.
+    Manual,
+}
+
+impl RoundStart {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RoundStart::Auto => "auto",
+            RoundStart::Manual => "manual",
+        }
+    }
+}
+
+/// How a challenge match is won.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WinRule {
+    /// The higher score once both sides are done or the time is up; a tie goes to whoever got
+    /// there first.
+    #[default]
+    Points,
+    /// The first side to solve every challenge of the match wins at once.
+    Race,
+}
+
+impl WinRule {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WinRule::Points => "points",
+            WinRule::Race => "race",
+        }
+    }
+}
+
+/// A round an organizer or referee started.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct RoundStarted {
+    pub stage: String,
+    pub round: i64,
+    pub started_at: i64,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -73,6 +125,8 @@ struct Row {
     challenges_team: i64,
     challenge_seed: i64,
     challenge_time_limit: Option<i64>,
+    challenge_round_start: String,
+    challenge_win: String,
     event_state: Option<String>,
     event_starts_at: Option<i64>,
     event_ends_at: Option<i64>,
@@ -99,6 +153,8 @@ pub struct Tournament {
     /// Games per match: 1, 3, 5 or 7.
     pub best_of: u8,
     pub challenges: ChallengeSettings,
+    /// Rounds an organizer or referee started (tournaments that start rounds by hand).
+    pub round_starts: Vec<RoundStarted>,
     /// True while the organizer has paused the tournament's event, so no page shows it as live.
     pub paused: bool,
     /// When the tournament's event starts and ends, for the countdown.
@@ -129,7 +185,30 @@ pub async fn connect(url: &str) -> Result<SqlitePool, sqlx::Error> {
         .connect_with(options)
         .await?;
     sqlx::migrate!().run(&pool).await?;
+    // It holds password hashes, sessions and the VPN authority's key: owner only.
+    if let Ok(path) = crate::restore::path_of_url(url) {
+        for suffix in ["", "-wal", "-shm"] {
+            let mut file = path.clone().into_os_string();
+            file.push(suffix);
+            owner_only(std::path::Path::new(&file));
+        }
+    }
     Ok(pool)
+}
+
+/// Makes a file readable and writable by its owner only. A missing file is left alone.
+pub fn owner_only(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if path.exists()
+            && let Err(e) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+        {
+            tracing::warn!("cannot make {} private: {e}", path.display());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 /// Starts a transaction that will write. `BEGIN IMMEDIATE` takes the write lock at once, so when
@@ -152,7 +231,11 @@ fn format_to_text(format: Format) -> &'static str {
     }
 }
 
-fn hydrate(row: Row, teams: Vec<Team>) -> Result<Tournament, ApiError> {
+fn hydrate(
+    row: Row,
+    teams: Vec<Team>,
+    round_starts: Vec<RoundStarted>,
+) -> Result<Tournament, ApiError> {
     let parse = |e: serde_json::Error| {
         tracing::error!(%e, "corrupt stored tournament");
         ApiError::Internal
@@ -210,7 +293,18 @@ fn hydrate(row: Row, teams: Vec<Team>) -> Result<Tournament, ApiError> {
             team: u8::try_from(row.challenges_team).unwrap_or(3),
             seed: row.challenge_seed,
             time_limit: row.challenge_time_limit,
+            round_start: if row.challenge_round_start == "manual" {
+                RoundStart::Manual
+            } else {
+                RoundStart::Auto
+            },
+            win: if row.challenge_win == "race" {
+                WinRule::Race
+            } else {
+                WinRule::Points
+            },
         },
+        round_starts,
         description: row.description,
         accent: row.accent,
         event_id: row.event_id,
@@ -219,6 +313,15 @@ fn hydrate(row: Row, teams: Vec<Team>) -> Result<Tournament, ApiError> {
         team_count: teams.len(),
         teams,
     })
+}
+
+async fn rounds_of(pool: &SqlitePool, id: i64) -> Result<Vec<RoundStarted>, ApiError> {
+    Ok(sqlx::query_as(
+        "SELECT stage, round, started_at FROM duel_round WHERE tournament_id = ? ORDER BY started_at",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?)
 }
 
 async fn teams_of(pool: &SqlitePool, id: i64) -> Result<Vec<Team>, ApiError> {
@@ -237,7 +340,8 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<Tournament>, ApiError> {
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let teams = teams_of(pool, row.id).await?;
-        out.push(hydrate(row, teams)?);
+        let rounds = rounds_of(pool, row.id).await?;
+        out.push(hydrate(row, teams, rounds)?);
     }
     Ok(out)
 }
@@ -248,7 +352,8 @@ pub async fn get(pool: &SqlitePool, id: i64) -> Result<Tournament, ApiError> {
         .fetch_one(pool)
         .await?;
     let teams = teams_of(pool, row.id).await?;
-    hydrate(row, teams)
+    let rounds = rounds_of(pool, row.id).await?;
+    hydrate(row, teams, rounds)
 }
 
 pub async fn get_by_slug(pool: &SqlitePool, slug: &str) -> Result<Tournament, ApiError> {
@@ -257,7 +362,8 @@ pub async fn get_by_slug(pool: &SqlitePool, slug: &str) -> Result<Tournament, Ap
         .fetch_one(pool)
         .await?;
     let teams = teams_of(pool, row.id).await?;
-    hydrate(row, teams)
+    let rounds = rounds_of(pool, row.id).await?;
+    hydrate(row, teams, rounds)
 }
 
 pub struct NewTournament<'a> {

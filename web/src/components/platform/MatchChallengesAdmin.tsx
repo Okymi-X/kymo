@@ -7,8 +7,9 @@ import { Pill } from './bits'
 
 const STATUS = {
   waiting: 'No challenges assigned yet',
+  waiting_round: 'Waiting for its round to be started',
   open: 'In play',
-  needs_decision: 'Everything answered, waiting to be finalized',
+  needs_decision: 'Over, result not recorded yet (a tie that needs a winner waits for you)',
   final: 'Decided',
 } as const
 

@@ -60,7 +60,19 @@ export interface ChallengeSettings {
   solo: number
   team: number
   seed: number
+  /** Seconds a match lasts once it opens, or null for no limit. */
   time_limit: number | null
+  /** `auto`: a match's clock starts when a player opens it. `manual`: an organizer or a referee starts each round. */
+  round_start?: 'auto' | 'manual'
+  /** `points`: the higher score wins. `race`: the first side to solve every challenge wins at once. */
+  win?: 'points' | 'race'
+}
+
+/** A round an organizer or a referee started. */
+export interface RoundStarted {
+  stage: Stage
+  round: number
+  started_at: number
 }
 
 export interface Tournament {
@@ -76,6 +88,8 @@ export interface Tournament {
   /** Games per match: 1, 3, 5 or 7. */
   best_of: number
   challenges: ChallengeSettings
+  /** Rounds started by hand, for tournaments whose rounds start that way. */
+  round_starts?: RoundStarted[]
   /** True while the organizer has paused the event, so no page shows it as live. */
   paused: boolean
   /** When the tournament's event starts and ends, for the countdown. */

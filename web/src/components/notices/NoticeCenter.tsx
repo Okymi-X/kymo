@@ -3,10 +3,12 @@ import { useLocation } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { session, useWho } from '../../api/client'
 import { NOTICES_KEY, notices, readNoticeStream } from '../../api/notices'
-import { nextLastShown, readLastShown, readMuteInfo, replayable, shouldToast, toastOf, writeBannedMark, writeLastShown, type Notice } from '../../lib/notices'
+import { isBannerNotice, nextLastShown, readLastShown, readMuteInfo, replayable, shouldToast, toastOf, writeBannedMark, writeLastShown, type Notice } from '../../lib/notices'
 import { useToast } from './toastContext'
 
 const POLL_MS = 30_000
+/** Toasts replayed when a page loads; older unread notices are summed up in one. */
+const REPLAY_MAX = 3
 const FIRST_RETRY_MS = 5_000
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
@@ -32,9 +34,11 @@ export function NoticeCenter() {
   const toast = useToast()
   const client = useQueryClient()
   const show = useRef(toast.showToast)
+  const close = useRef(toast.close)
   useEffect(() => {
     show.current = toast.showToast
-  }, [toast.showToast])
+    close.current = toast.close
+  }, [toast.showToast, toast.close])
 
   useEffect(() => {
     if (!token || quiet) return
@@ -46,7 +50,9 @@ export function NoticeCenter() {
 
     const handle = (n: Notice) => {
       if (n.kind === 'account_banned') writeBannedMark(true)
-      if (shouldToast(n, lastShown, readMuteInfo())) show.current(toastOf(n), n.replaces)
+      // A banner says it already when the top of the page is in view: no second copy on top of it.
+      const bannerInView = isBannerNotice(n) && window.scrollY < 120
+      if (!bannerInView && shouldToast(n, lastShown, readMuteInfo())) show.current(toastOf(n), n.replaces)
       if (n.id > 0) {
         lastSeen = Math.max(lastSeen, n.id)
         lastShown = nextLastShown(lastShown, [n])
@@ -73,7 +79,20 @@ export function NoticeCenter() {
     const run = async () => {
       try {
         const { notices: unread } = await notices.list({ unread: true, limit: 20 })
-        for (const n of replayable(unread, lastShown, readMuteInfo())) show.current(toastOf(n))
+        // On load the banners are on screen; only what they do not say becomes a toast.
+        // At most the newest three pop up; the rest wait in the inbox, said in one line.
+        const fresh = replayable(unread, lastShown, readMuteInfo()).filter((n) => !isBannerNotice(n))
+        const extra = fresh.length - REPLAY_MAX
+        if (extra > 0)
+          show.current({
+            key: 'replay-more',
+            severity: 'info',
+            source: 'Notifications',
+            title: `${extra} more unread`,
+            body: 'Older notifications are waiting in your inbox.',
+            action: { label: 'Open inbox', href: '/notifications' },
+          })
+        for (const n of fresh.slice(-REPLAY_MAX)) show.current(toastOf(n))
         lastShown = nextLastShown(lastShown, unread)
         lastSeen = Math.max(lastSeen, lastShown)
         writeLastShown(userId, lastShown)
@@ -92,6 +111,10 @@ export function NoticeCenter() {
               },
               onNotice: handle,
               onResync: () => void catchUp(),
+              onGone: (id) => {
+                close.current(`n${id}`)
+                refresh()
+              },
             },
             abort.signal,
           )

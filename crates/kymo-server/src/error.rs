@@ -20,6 +20,11 @@ pub enum ApiError {
     RateLimited {
         retry_after: i64,
     },
+    /// 429 for something other than flags ("messages"), with the seconds until the next try.
+    TooMany {
+        what: &'static str,
+        retry_after: i64,
+    },
     /// 429 from a monitor rate rule, with the seconds until the next try.
     Throttled {
         retry_after: i64,
@@ -57,6 +62,16 @@ impl IntoResponse for ApiError {
                     StatusCode::TOO_MANY_REQUESTS,
                     format!(
                         "too many submissions, try again in {} seconds",
+                        retry_after.max(1)
+                    ),
+                )
+            }
+            ApiError::TooMany { what, retry_after } => {
+                retry = Some(retry_after.max(1));
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    format!(
+                        "too many {what}, try again in {} seconds",
                         retry_after.max(1)
                     ),
                 )

@@ -57,7 +57,7 @@ function ChallengeLine({ c }: { c: ChallengeProgress }) {
 
 export function MyProgress({ event }: { event: EventInfo }) {
   const q = useQuery({ queryKey: ['progress', event.slug], queryFn: () => platform.progress(event.slug) })
-  const team = useMyTeam().data
+  const team = useMyTeam(event.mode === 'team').data
   // The board, to list what is left: progress only covers challenges with something found.
   const board = useQuery({ queryKey: ['challenges', event.slug], queryFn: () => platform.challenges(event.slug) })
   if (q.isPending) return <Loading />

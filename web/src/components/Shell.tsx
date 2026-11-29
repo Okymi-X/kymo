@@ -2,6 +2,7 @@ import { Menu, Search, X } from 'lucide-react'
 import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 import { useTournaments } from '../api/hooks'
+import { useEvents } from '../api/platformHooks'
 import { session, useIsAdmin, useIsReferee, useSignedIn, useWho } from '../api/client'
 import { DEFAULT_APPEARANCE } from '../lib/theme'
 import { AccountMenu } from './AccountMenu'
@@ -48,15 +49,17 @@ function Context() {
   )
 }
 
-/** How many tournaments are live right now, linking to that filter. */
+/** How many jeopardy events and tournaments are live right now, as the Events page lists them.
+ *  A tournament counts by its own status: its event's state does not follow the bracket. */
 function LiveBadge() {
-  const live = (useTournaments().data ?? []).filter((t) => t.status === 'live').length
+  const jeopardy = (useEvents().data ?? []).filter((e) => e.kind === 'jeopardy' && e.effective_state === 'live').length
+  const live = jeopardy + (useTournaments().data ?? []).filter((t) => t.status === 'live').length
   if (live === 0) return null
   return (
     <Link
       to="/events"
       className="hidden h-9 items-center gap-2 rounded-full border border-line px-3 text-sm font-medium text-ink transition-colors hover:bg-line/50 md:flex"
-      aria-label={`${live} tournaments live now`}
+      aria-label={`${live} ${live === 1 ? 'event' : 'events'} live now`}
     >
       <span className="relative flex size-2" aria-hidden="true">
         <span className="live-dot absolute inline-flex size-full rounded-full bg-win" />

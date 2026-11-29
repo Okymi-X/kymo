@@ -93,12 +93,14 @@ pub async fn restore(
         let kept = sibling(target, &format!(".pre-restore-{now}"));
         std::fs::copy(target, &kept)
             .map_err(|e| format!("cannot keep the current database: {e}"))?;
+        crate::db::owner_only(&kept);
         Some(kept)
     } else {
         None
     };
     let staging = sibling(target, ".restoring");
     std::fs::copy(backup, &staging).map_err(|e| format!("cannot copy the backup: {e}"))?;
+    crate::db::owner_only(&staging);
     // The database holds password hashes and keys: owner only, whatever the backup's mode was.
     #[cfg(unix)]
     {

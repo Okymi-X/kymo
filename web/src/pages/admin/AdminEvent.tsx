@@ -108,7 +108,15 @@ function Overview({ event, onOpen }: { event: EventInfo; onOpen: (view: View) =>
     void client.invalidateQueries({ queryKey: ['admin-event', event.id] })
     void client.invalidateQueries({ queryKey: ['admin-events'] })
   }
-  const move = useMutation({ mutationFn: (state: string) => platform.setEventState(event.id, state), onSuccess: done })
+  const move = useMutation({
+    mutationFn: (state: string) => platform.setEventState(event.id, state),
+    onSuccess: () => {
+      setConfirming(null)
+      done()
+    },
+  })
+  // Ending stops play for everyone, and archiving cannot be undone: both are asked first.
+  const [confirming, setConfirming] = useState<'ended' | 'archived' | null>(null)
   const regSwitch = useMutation({ mutationFn: (closed: boolean) => platform.setRegistrationClosed(event.id, closed), onSuccess: done })
   const [removing, setRemoving] = useState(false)
   const remove = useMutation({
@@ -136,7 +144,7 @@ function Overview({ event, onOpen }: { event: EventInfo; onOpen: (view: View) =>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {movesFrom(event.state).map((m) => (
-              <Button key={m.to} variant={m.tone === 'primary' ? 'primary' : m.tone === 'danger' ? 'danger' : undefined} onClick={() => move.mutate(m.to)} disabled={move.isPending}>
+              <Button key={m.to} variant={m.tone === 'primary' ? 'primary' : m.tone === 'danger' ? 'danger' : undefined} onClick={() => (m.to === 'ended' || m.to === 'archived' ? setConfirming(m.to) : move.mutate(m.to))} disabled={move.isPending}>
                 {m.label}
               </Button>
             ))}
@@ -176,6 +184,22 @@ function Overview({ event, onOpen }: { event: EventInfo; onOpen: (view: View) =>
         </div>
       )}
 
+      {confirming && (
+        <ConfirmDialog
+          title={confirming === 'ended' ? `End ${event.name}?` : `Archive ${event.name}?`}
+          message={
+            confirming === 'ended'
+              ? 'Play stops for every player now and the scoreboard becomes final. You can reopen it later.'
+              : 'An archived event is frozen for good: it cannot be reopened, edited or messaged, only exported or deleted.'
+          }
+          confirmLabel={confirming === 'ended' ? 'End event' : 'Archive'}
+          danger
+          pending={move.isPending}
+          error={move.error}
+          onConfirm={() => move.mutate(confirming)}
+          onClose={() => setConfirming(null)}
+        />
+      )}
       {removing && (
         <ConfirmDialog
           title={`Delete ${event.name}?`}

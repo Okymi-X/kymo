@@ -63,7 +63,7 @@ export function Scoreboard({ slug }: { slug: string }) {
       {board.frozen_at && (
         <p role="status" className="flex items-center gap-2 rounded-control border border-line bg-surface px-3 py-2 text-sm text-muted">
           <Snowflake size={15} aria-hidden="true" className="text-accent" />
-          Frozen at {new Date(board.frozen_at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. The final board appears when the event ends.
+          Frozen at {new Date(board.frozen_at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. The final board appears when the event ends; until then it hides everyone's later points, yours included.
         </p>
       )}
       {podium.length > 0 && <Podium rows={podium} mine={mine} total={total} unit={unit} />}
@@ -77,7 +77,7 @@ export function Scoreboard({ slug }: { slug: string }) {
           </div>
         )}
         <div className="overflow-x-auto rounded-card border border-line bg-surface">
-          <table className="w-full min-w-[26rem] text-sm">
+          <table className="w-full text-sm sm:min-w-[26rem]">
             <caption className="sr-only">Scoreboard</caption>
             <thead>
               <tr className="border-b border-line text-left text-xs text-muted">

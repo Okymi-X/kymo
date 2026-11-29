@@ -6,9 +6,9 @@ import type { Permission } from './platformTypes'
 
 export const useEvents = () => useQuery({ queryKey: ['events'], queryFn: platform.events, refetchInterval: 30_000 })
 
-export const useEvent = (slug: string) => {
+export const useEvent = (slug: string, enabled = true) => {
   const signedIn = useSignedIn()
-  return useQuery({ queryKey: ['event', slug, signedIn], queryFn: () => platform.event(slug), refetchInterval: 15_000 })
+  return useQuery({ queryKey: ['event', slug, signedIn], queryFn: () => platform.event(slug), refetchInterval: 15_000, enabled })
 }
 
 export const useMe = () => {
@@ -16,7 +16,9 @@ export const useMe = () => {
   return useQuery({ queryKey: ['me', who?.id], queryFn: platform.me, enabled: who !== null })
 }
 
-export const useMyTeam = () => {
+/** The player's team. Pass `false` where only team events need it, to skip the call (a solo
+ *  player has none, and the lookup answers 404). */
+export const useMyTeam = (needed = true) => {
   const who = useWho()
   return useQuery({
     queryKey: ['team', who?.id],
@@ -29,7 +31,7 @@ export const useMyTeam = () => {
         throw e
       }
     },
-    enabled: who !== null,
+    enabled: who !== null && needed,
   })
 }
 

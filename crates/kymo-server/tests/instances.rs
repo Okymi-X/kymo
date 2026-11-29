@@ -2239,3 +2239,204 @@ async fn players_are_handed_over_when_their_lab_host_is_switched_off_or_goes_dow
     assert_eq!(c.act(&bob, "POST", id, "").await.0, StatusCode::CREATED);
     assert_eq!(a.runtime.running(), 1, "bob's new run is on Lab A");
 }
+
+/// In a tournament match a solved challenge stops its instance, so the next one can start under a
+/// one-at-a-time policy, and the end of the match stops what the losing side still runs.
+#[tokio::test]
+async fn a_match_stops_solved_instances_and_everything_once_it_is_over() {
+    let fake = Arc::new(FakeRuntime::new());
+    let (w, _state) = world(Some((Arc::clone(&fake), roomy()))).await;
+    let app = &w.app;
+    let admin = admin_token(app).await;
+    let api = |m: &'static str, uri: String, token: String, body: Option<Value>| async move {
+        call(app, m, &format!("/api/v1{uri}"), Some(&token), body).await
+    };
+    let (_, t) = api(
+        "POST",
+        "/tournaments".into(),
+        admin.clone(),
+        Some(json!({ "name": "Box Cup", "format": "single_elimination" })),
+    )
+    .await;
+    let (tid, eid, slug) = (
+        t["id"].as_i64().unwrap(),
+        t["event_id"].as_i64().unwrap(),
+        t["slug"].as_str().unwrap().to_owned(),
+    );
+    api(
+        "PUT",
+        format!("/admin/events/{eid}"),
+        admin.clone(),
+        Some(json!({ "mode": "solo" })),
+    )
+    .await;
+    api(
+        "POST",
+        format!("/admin/events/{eid}/state"),
+        admin.clone(),
+        Some(json!({ "state": "registration_open" })),
+    )
+    .await;
+    let (_, cat) = api(
+        "POST",
+        format!("/admin/events/{eid}/categories"),
+        admin.clone(),
+        Some(json!({ "name": "Web" })),
+    )
+    .await;
+    let mut ids = Vec::new();
+    for (title, flag) in [("One", "KYMO{one}"), ("Two", "KYMO{two}")] {
+        let (status, c) = api(
+            "POST",
+            format!("/admin/events/{eid}/challenges"),
+            admin.clone(),
+            Some(json!({
+                "category_id": cat["id"], "title": title, "description": "box",
+                "scoring": { "kind": "static", "points": 100 },
+                "flag": { "kind": "static", "value": flag },
+                "requires_instance": true, "instance_config": spec(600),
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{c}");
+        let id = c["id"].as_i64().unwrap();
+        api(
+            "POST",
+            format!("/admin/challenges/{id}/publish"),
+            admin.clone(),
+            None,
+        )
+        .await;
+        ids.push(id);
+    }
+    let (status, s) = api(
+        "PUT",
+        format!("/admin/tournaments/{tid}/challenge-settings"),
+        admin.clone(),
+        Some(json!({ "assignment": "per_match", "solo": 2, "team": 2, "time_limit": 1800, "win": "race" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    let (alice, _) = player(app, "alice").await;
+    let (bob, _) = player(app, "bob").await;
+    for token in [&alice, &bob] {
+        api(
+            "POST",
+            format!("/events/{slug}/register"),
+            token.clone(),
+            None,
+        )
+        .await;
+    }
+    api(
+        "POST",
+        format!("/admin/tournaments/{tid}/roster/from-registrations"),
+        admin.clone(),
+        None,
+    )
+    .await;
+    api(
+        "POST",
+        format!("/admin/events/{eid}/state"),
+        admin.clone(),
+        Some(json!({ "state": "live" })),
+    )
+    .await;
+    let (status, started) = api(
+        "POST",
+        format!("/admin/tournaments/{tid}/start"),
+        admin.clone(),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+
+    let start = |token: &String, id: i64| {
+        api(
+            "POST",
+            format!("/events/{slug}/challenges/{id}/instance"),
+            token.clone(),
+            None,
+        )
+    };
+    let answer = |token: &String, id: i64, flag: &'static str| {
+        api(
+            "POST",
+            format!("/tournaments/{slug}/matches/0/challenges/{id}/submit"),
+            token.clone(),
+            Some(json!({ "value": flag })),
+        )
+    };
+    let settle = || async {
+        for _ in 0..50 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    // Opening the match draws its challenges and starts its clock.
+    for token in [&alice, &bob] {
+        let (status, v) = api(
+            "GET",
+            format!("/tournaments/{slug}/matches/0/play"),
+            token.clone(),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+    }
+    let (status, body) = start(&alice, ids[0]).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(start(&bob, ids[0]).await.0, StatusCode::CREATED);
+    assert_eq!(fake.running_count(), 2);
+
+    // Alice solves the first box: its instance stops, so she can start the second.
+    let (status, r) = answer(&alice, ids[0], "KYMO{one}").await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(
+        fake.running_count(),
+        1,
+        "alice's solved box is stopped, bob's still runs"
+    );
+    let (status, body) = start(&alice, ids[1]).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // She solves the second too and wins the race: bob's box stops with the match.
+    let (status, r) = answer(&alice, ids[1], "KYMO{two}").await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["finished"], true, "{r}");
+    settle().await;
+    assert_eq!(
+        fake.running_count(),
+        0,
+        "nothing runs once the match is over"
+    );
+}
+
+/// A lab host used only by events that are over can be removed: they let it go. A live event
+/// keeps it, and the refusal names that event.
+#[tokio::test]
+async fn a_lab_host_used_only_by_ended_events_can_be_removed() {
+    let lab = lab_host().await;
+    let c = Ctx::new(roomy()).await;
+    let (_, added) = c.add_lab("Lab A", &lab.url, LAB_TOKEN).await;
+    let lab_id = added["lab"]["id"].as_i64().unwrap();
+    c.set_state("live").await;
+    c.use_lab(Some(lab_id)).await;
+    let (status, body) = c
+        .admin("DELETE", &format!("/admin/labs/{lab_id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        body["error"].as_str().unwrap().contains("Spring CTF"),
+        "{body}"
+    );
+
+    c.set_state("ended").await;
+    let (status, body) = c
+        .admin("DELETE", &format!("/admin/labs/{lab_id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (_, event) = c
+        .admin("GET", &format!("/admin/events/{}", c.event_id), None)
+        .await;
+    assert!(event["lab_host_id"].is_null(), "{event}");
+}

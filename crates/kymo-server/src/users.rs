@@ -337,13 +337,13 @@ pub async fn list(
 ) -> Result<UserPage, ApiError> {
     let pattern = like_pattern(query.unwrap_or(""));
     let total: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM user WHERE username LIKE ?1 ESCAPE '\\' OR COALESCE(email, '') LIKE ?1 ESCAPE '\\'",
+        "SELECT COUNT(*) FROM user WHERE username != 'kymo:organizer' AND (username LIKE ?1 ESCAPE '\\' OR COALESCE(email, '') LIKE ?1 ESCAPE '\\')",
     )
     .bind(&pattern)
     .fetch_one(pool)
     .await?;
     let rows: Vec<UserRow> = sqlx::query_as(
-        "SELECT * FROM user WHERE username LIKE ?1 ESCAPE '\\' OR COALESCE(email, '') LIKE ?1 ESCAPE '\\' ORDER BY id LIMIT ?2 OFFSET ?3",
+        "SELECT * FROM user WHERE username != 'kymo:organizer' AND (username LIKE ?1 ESCAPE '\\' OR COALESCE(email, '') LIKE ?1 ESCAPE '\\') ORDER BY id LIMIT ?2 OFFSET ?3",
     )
     .bind(&pattern)
     .bind(per_page)
@@ -388,4 +388,15 @@ pub async fn moderate(
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// The built-in account that holds the notices of the server-password organizer (migration 0051).
+pub const CONSOLE_USERNAME: &str = "kymo:organizer";
+
+/// Its id, if the migration has made it.
+pub async fn console_id(pool: &SqlitePool) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM user WHERE username = ?")
+        .bind(CONSOLE_USERNAME)
+        .fetch_optional(pool)
+        .await
 }

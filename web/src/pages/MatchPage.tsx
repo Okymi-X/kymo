@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Download, Lock } from 'lucide-react'
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { useParams } from 'react-router'
 import { platform } from '../api/platform'
 import type { AnswerResult, DuelChallenge, MatchView } from '../api/platformTypes'
@@ -13,11 +13,13 @@ import { Markdown } from '../components/Markdown'
 import { VpnPanel } from '../components/platform/VpnPanel'
 import { fileSize, flagHint } from '../lib/platform'
 import { usePageTitle } from '../lib/usePageTitle'
+import { formatDuration } from '../lib/duration'
 
 const STATUS: Record<MatchView['status'], string> = {
   waiting: 'The organizer has not assigned challenges to this match yet.',
+  waiting_round: 'This round has not started yet. It opens when the organizer starts it; the challenges appear then.',
   open: 'Both sides are answering. Anyone on your team can submit.',
-  needs_decision: 'Everything is answered. An organizer will confirm the result.',
+  needs_decision: 'Everything is answered. The result is recorded in a moment; a tie that needs a winner is decided by an organizer.',
   final: 'This match is over.',
 }
 
@@ -38,13 +40,19 @@ function AnswerBox({ slug, matchId, challenge, itemId, label, placeholder, locke
     void client.invalidateQueries({ queryKey: ['play', slug, matchId] })
     void client.invalidateQueries({ queryKey: ['tournament', slug] })
   })
+  // A double click sends one answer: the second click lands before the button is disabled.
+  const sending = useRef(false)
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (!value.trim()) return
+    if (!value.trim() || sending.current) return
+    sending.current = true
     send.mutate(value, {
       onSuccess: (r) => {
         setResult(r)
         if (r.correct) setValue('')
+      },
+      onSettled: () => {
+        sending.current = false
       },
     })
   }
@@ -53,7 +61,7 @@ function AnswerBox({ slug, matchId, challenge, itemId, label, placeholder, locke
       <div className="flex gap-2">
         <Input value={value} onChange={(e) => setValue(e.target.value)} aria-label={label} placeholder={placeholder} disabled={locked} autoComplete="off" spellCheck={false} className="min-w-0 flex-1 font-mono" />
         <Button type="submit" variant="primary" disabled={locked || !value.trim() || send.isPending}>
-          Submit
+          {send.isPending ? 'Checking...' : 'Submit'}
         </Button>
       </div>
       <div aria-live="polite" className="min-h-5 text-sm">
@@ -156,6 +164,11 @@ export function MatchBoard({ slug, matchId: id, embedded = false }: { slug: stri
   const q = useQuery({ queryKey: ['play', slug, id], queryFn: () => platform.playMatch(slug, id), refetchInterval: 4000 })
   const now = useNow()
   const event = useQuery({ queryKey: ['event-info', slug], queryFn: () => platform.event(slug) })
+  // In a tournament spread over several lab hosts, the player's own host decides their VPN
+  // profile and where their instances run, as on the event page.
+  const pooled = event.data !== undefined && event.data.placement !== 'single'
+  const lab = useQuery({ queryKey: ['player-vpns', slug], queryFn: () => platform.playerVpns(slug), enabled: pooled && event.data?.network_mode === 'vpn', refetchInterval: 30_000 })
+  const labHost = pooled ? (lab.data?.pooled ? lab.data.current : null) : (event.data?.lab_host_id ?? null)
   const [openId, setOpenId] = useState<number | null>(null)
   const view = q.data
   usePageTitle(view ? `${view.sides[0].name} versus ${view.sides[1].name}` : 'Match')
@@ -192,13 +205,35 @@ export function MatchBoard({ slug, matchId: id, embedded = false }: { slug: stri
           </div>
         ))}
       </div>
-      {event.data?.network_mode === 'vpn' && view.you !== null && <VpnPanel labHost={event.data.lab_host_id ?? null} />}
-      <p className="text-sm text-muted">
-        {STATUS[view.status]}
+      {event.data?.network_mode === 'vpn' && view.you !== null && <VpnPanel labHost={labHost} event={slug} />}
+      <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm" aria-label="Round">
+        {view.round && (
+          <div className="flex gap-1.5">
+            <dt className="text-muted">Round</dt>
+            <dd className="font-medium">{view.round.number}</dd>
+          </div>
+        )}
+        <div className="flex gap-1.5">
+          <dt className="text-muted">Duration</dt>
+          <dd className="font-medium">{view.duration ? formatDuration(view.duration) : 'No limit'}</dd>
+        </div>
+        <div className="flex gap-1.5">
+          <dt className="text-muted">Starts</dt>
+          <dd className="font-medium">{view.round_start === 'manual' ? 'When the organizer starts the round' : 'When a player opens the match'}</dd>
+        </div>
+        <div className="flex gap-1.5">
+          <dt className="text-muted">Winner</dt>
+          <dd className="font-medium">{view.win === 'race' ? 'First to solve everything' : 'Most points, ties to whoever got there first'}</dd>
+        </div>
+      </dl>
+      <p className={`text-sm ${view.status === 'waiting_round' ? 'rounded-control border border-line bg-surface px-3 py-2 text-ink' : 'text-muted'}`}>
+        {view.status === 'needs_decision' && left !== null && left <= 0
+          ? 'Time is up. The result is recorded in a moment; a tie that needs a winner is decided by an organizer.'
+          : STATUS[view.status]}
         {left !== null && view.status === 'open' && <span className="ml-2 font-mono tabular-nums text-ink">{clock(left)} left</span>}
       </p>
 
-      {groups.length === 0 ? (
+      {view.status === 'waiting_round' ? null : groups.length === 0 ? (
         <Empty>No challenges yet.</Empty>
       ) : (
         groups.map(([category, challenges]) => (
@@ -233,7 +268,7 @@ export function MatchBoard({ slug, matchId: id, embedded = false }: { slug: stri
           </section>
         ))
       )}
-      {selected && <ChallengeDialog slug={slug} view={view} challenge={selected} vpn={event.data?.network_mode === 'vpn'} labHost={event.data?.lab_host_id ?? null} onClose={() => setOpenId(null)} />}
+      {selected && <ChallengeDialog slug={slug} view={view} challenge={selected} vpn={event.data?.network_mode === 'vpn'} labHost={labHost} onClose={() => setOpenId(null)} />}
     </div>
   )
 }

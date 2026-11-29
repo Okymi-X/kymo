@@ -699,6 +699,58 @@ pub const TEXTS: &[Text] = &[
         fr: l("{title}", "{body}", ""),
     },
     Text {
+        kind: "round_started",
+        en: l(
+            "Round {round} has started",
+            "Your match in {tournament} is open now. You have {minutes} minutes: the clock is already running.",
+            "Open match",
+        ),
+        fr: l(
+            "La manche {round} a commencé",
+            "Votre match dans {tournament} est ouvert. Vous avez {minutes} minutes : le temps est déjà lancé.",
+            "Ouvrir le match",
+        ),
+    },
+    Text {
+        kind: "rounds_by_hand",
+        en: l(
+            "Rounds in {tournament} now start on a signal",
+            "From now on the organizers start each round. Your next match opens when they do, and the clock starts then for both sides.",
+            "Open the tournament",
+        ),
+        fr: l(
+            "Les manches de {tournament} démarrent désormais sur signal",
+            "Désormais, les organisateurs lancent chaque manche. Votre prochain match s'ouvre à ce moment-là, et le temps démarre alors pour les deux camps.",
+            "Ouvrir le tournoi",
+        ),
+    },
+    Text {
+        kind: "round_ready",
+        en: l(
+            "Round {round} is ready to start",
+            "{count} match(es) of round {round} in {tournament} have both players and wait for you to start the round.",
+            "Start the round",
+        ),
+        fr: l(
+            "La manche {round} peut commencer",
+            "{count} match(s) de la manche {round} dans {tournament} ont leurs deux joueurs et attendent que vous lanciez la manche.",
+            "Lancer la manche",
+        ),
+    },
+    Text {
+        kind: "match_needs_decision",
+        en: l(
+            "A match needs your decision",
+            "{teams} in {tournament} ended level at {score} and nobody can be told apart. Choose the winner.",
+            "Decide",
+        ),
+        fr: l(
+            "Un match attend votre décision",
+            "{teams} dans {tournament} s'est terminé à égalité {score} sans départage possible. Choisissez le vainqueur.",
+            "Décider",
+        ),
+    },
+    Text {
         kind: "rate_limited",
         en: l(
             "Slow down",

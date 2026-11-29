@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { request, session, useSignedIn } from './client'
-import { parseSse, type Banner, type Notice } from '../lib/notices'
+import { parseSse, type Banner, type Notice, type Severity } from '../lib/notices'
 
 /** The language notices are read in: the page's own, which is English today. */
 export function noticeLang(): 'en' | 'fr' {
@@ -35,6 +35,38 @@ export const notices = {
     request<{ sent: number }>('POST', `/admin/events/${eventId}/notices`, body),
 }
 
+/** A message an organizer sent to the platform or to one event. */
+export interface BroadcastSent {
+  id: number
+  created_at: number
+  sender_name: string
+  event_id: number | null
+  event_name: string | null
+  severity: Severity
+  title: string
+  body: string
+  banner: boolean
+  expires_at: number | null
+  recipients: number
+  read: number
+  withdrawn_at: number | null
+}
+
+export interface BroadcastBody {
+  title: string
+  body: string
+  severity: Severity
+  to: { kind: 'everyone' } | { kind: 'event'; event_id: number }
+  banner: boolean
+  expires_in_minutes: number | null
+}
+
+export const broadcasts = {
+  list: () => request<{ broadcasts: BroadcastSent[] }>('GET', '/admin/broadcasts'),
+  send: (body: BroadcastBody) => request<{ id: number; sent: number }>('POST', '/admin/broadcasts', body),
+  withdraw: (id: number) => request<void>('DELETE', `/admin/broadcasts/${id}`),
+}
+
 export const NOTICES_KEY = ['notices'] as const
 
 export const useInbox = () => {
@@ -56,6 +88,8 @@ export interface StreamHandlers {
   onOpen: () => void
   onNotice: (n: Notice) => void
   onResync: () => void
+  /** A notice was taken back (a withdrawn organizer message). */
+  onGone: (id: number) => void
 }
 
 /** Reads the caller's live notices until the stream ends or `signal` aborts. A browser's
@@ -79,6 +113,7 @@ export async function readNoticeStream(lastId: number, handlers: StreamHandlers,
     buffer = rest
     for (const m of messages) {
       if (m.event === 'resync') handlers.onResync()
+      if (m.event === 'gone' && Number.isFinite(Number(m.data))) handlers.onGone(Number(m.data))
       if (m.event !== 'notice') continue
       try {
         handlers.onNotice(JSON.parse(m.data) as Notice)

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { NOTICES_KEY, notices, useInbox } from '../api/notices'
@@ -13,7 +13,7 @@ import { usePageTitle } from '../lib/usePageTitle'
 function NoticeItem({ n, onRead, onDismiss, busy }: { n: Notice; onRead: () => void; onDismiss: () => void; busy: boolean }) {
   const unread = n.read_at === null
   return (
-    <li className={`flex flex-col gap-2 rounded-card border p-4 sm:flex-row sm:items-start sm:gap-4 ${unread ? 'border-field-line bg-surface' : 'border-line bg-surface/60'}`}>
+    <li data-notice={n.id} className={`flex flex-col gap-2 rounded-card border p-4 sm:flex-row sm:items-start sm:gap-4 ${unread ? 'border-field-line bg-surface' : 'border-line bg-surface/60'}`}>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <SeverityTag severity={n.severity} />
@@ -22,8 +22,8 @@ function NoticeItem({ n, onRead, onDismiss, busy }: { n: Notice; onRead: () => v
             {timeAgo(n.created_at)}
           </time>
         </div>
-        <p className={`mt-1 ${unread ? 'font-semibold' : 'font-medium'} text-ink`}>{n.title}</p>
-        {n.body && <p className="mt-0.5 whitespace-pre-line text-sm text-muted">{n.body}</p>}
+        <p className={`mt-1 ${unread ? 'font-semibold' : 'font-medium'} [overflow-wrap:anywhere] text-ink`}>{n.title}</p>
+        {n.body && <p className="mt-0.5 whitespace-pre-line text-sm [overflow-wrap:anywhere] text-muted">{n.body}</p>}
         {n.link && n.action && (
           <Link to={n.link} onClick={unread ? onRead : undefined} className="mt-2 inline-flex text-sm font-medium text-accent hover:underline">
             {n.action}
@@ -32,11 +32,11 @@ function NoticeItem({ n, onRead, onDismiss, busy }: { n: Notice; onRead: () => v
       </div>
       <div className="flex shrink-0 gap-2">
         {unread && (
-          <Button onClick={onRead} disabled={busy} aria-label={`Mark "${n.title}" as read`}>
+          <Button onClick={busy ? undefined : onRead} aria-disabled={busy} aria-label={`Mark "${n.title}" as read`}>
             Mark read
           </Button>
         )}
-        <Button variant="ghost" onClick={onDismiss} disabled={busy} aria-label={`Remove "${n.title}"`}>
+        <Button variant="ghost" data-remove onClick={busy ? undefined : onDismiss} aria-disabled={busy} aria-label={`Remove "${n.title}"`}>
           Remove
         </Button>
       </div>
@@ -61,6 +61,26 @@ export function Notifications() {
   const groups = groupNotices(filterNotices(list, filter), now)
   const unread = inbox.data?.unread ?? 0
   const busy = read.isPending || dismiss.isPending
+  // The control that was used goes away (Mark read) or takes its item with it (Remove): focus
+  // moves to what comes next instead of falling back to the top of the page.
+  const focusAfter = useRef<string | null>(null)
+  useEffect(() => {
+    const target = focusAfter.current
+    if (!target || read.isPending || dismiss.isPending || readAll.isPending) return
+    focusAfter.current = null
+    ;(document.querySelector<HTMLElement>(target) ?? document.getElementById('notice-status'))?.focus()
+  }, [list, read.isPending, dismiss.isPending, readAll.isPending])
+  const shownIds = groups.flatMap((g) => g.items.map((n) => n.id))
+  const onRead = (id: number) => {
+    focusAfter.current = `[data-notice="${id}"] [data-remove]`
+    read.mutate(id)
+  }
+  const onDismiss = (id: number) => {
+    const at = shownIds.indexOf(id)
+    const next = shownIds[at + 1] ?? shownIds[at - 1]
+    focusAfter.current = next === undefined ? '#notice-status' : `[data-notice="${next}"] button`
+    dismiss.mutate(id)
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -90,11 +110,17 @@ export function Notifications() {
           </Select>
         </Field>
         <div className="flex-1" />
-        <Button onClick={() => readAll.mutate()} disabled={unread === 0 || readAll.isPending}>
+        <Button
+          onClick={() => {
+            focusAfter.current = '#notice-status'
+            readAll.mutate()
+          }}
+          disabled={unread === 0 || readAll.isPending}
+        >
           Mark all read
         </Button>
       </div>
-      <p className="text-sm text-muted" aria-live="polite">
+      <p id="notice-status" tabIndex={-1} className="text-sm text-muted" aria-live="polite">
         {unread === 0 ? 'Nothing unread.' : `${unread} unread.`}
       </p>
       <ErrorText error={inbox.error ?? read.error ?? dismiss.error ?? readAll.error} />
@@ -110,7 +136,7 @@ export function Notifications() {
             </h2>
             <ul className="flex flex-col gap-2">
               {g.items.map((n) => (
-                <NoticeItem key={n.id} n={n} busy={busy} onRead={() => read.mutate(n.id)} onDismiss={() => dismiss.mutate(n.id)} />
+                <NoticeItem key={n.id} n={n} busy={busy} onRead={() => onRead(n.id)} onDismiss={() => onDismiss(n.id)} />
               ))}
             </ul>
           </section>

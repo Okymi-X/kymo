@@ -160,7 +160,7 @@ const SPECS: [Spec; 9] = [
     Spec {
         category: 3,
         title: "Sanity Check",
-        about: "Read the rules, find the flag in them.",
+        about: "A warm-up to see how answers work: the flag is KYMO{read_the_rules}. Paste it and submit.",
         kind: Kind::Flag {
             flag: "KYMO{read_the_rules}",
             scoring: fixed(10),
@@ -177,7 +177,15 @@ const SPECS: [Spec; 9] = [
                 ("Which protocol carries the exfiltrated data?", "dns", 15),
                 ("Which domain receives it?", "exfil.example.test", 25),
             ],
-            file: None,
+            file: Some((
+                "capture.txt",
+                "TIME      SRC           DST          PROTO  INFO\n\
+                 10:02:11  10.0.0.23     10.0.0.1     DNS    query A a3f9.exfil.example.test\n\
+                 10:02:11  10.0.0.1      10.0.0.23    DNS    response NXDOMAIN\n\
+                 10:02:12  10.0.0.23     10.0.0.1     DNS    query A 77c2.exfil.example.test\n\
+                 10:02:14  10.0.0.23     93.184.216.34 TCP   443 SYN\n\
+                 10:02:15  10.0.0.23     10.0.0.1     DNS    query A 0e1b.exfil.example.test\n",
+            )),
         },
     },
 ];
@@ -664,6 +672,8 @@ async fn duel_tournament(
             team: count,
             seed: 11,
             time_limit: limit,
+            round_start: crate::db::RoundStart::Auto,
+            win: crate::db::WinRule::Points,
         },
     )
     .await?;

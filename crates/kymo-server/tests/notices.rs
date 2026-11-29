@@ -233,7 +233,8 @@ async fn one_producer_resolves_recipients_fans_out_teams_and_dedupes() {
         "bob was excluded"
     );
 
-    // Every account holding a permission: only the admin account here.
+    // Every account holding a permission: the admin account here, and the built-in account that
+    // holds the server-password organizer's notices.
     let (status, created) = call(
         &app,
         "POST",
@@ -252,7 +253,11 @@ async fn one_producer_resolves_recipients_fans_out_teams_and_dedupes() {
     )
     .await
     .unwrap();
-    assert_eq!(ids.len(), 1);
+    assert_eq!(ids.len(), 2);
+    assert!(
+        kinds(&inbox(&app, &admin).await).contains(&"lab_host_down"),
+        "the password organizer reads it"
+    );
     assert!(
         !kinds(&inbox(&app, &carol).await).contains(&"lab_host_down"),
         "players are not staff"
@@ -681,4 +686,129 @@ async fn cleanup_removes_notices_past_retention() {
         .await
         .unwrap();
     assert_eq!(left, 1);
+}
+
+/// A message to the whole platform or to one event: everyone gets it, a banner one shows on every
+/// page until read, the sender sees how many read it, and withdrawing it takes it back everywhere.
+#[tokio::test]
+async fn organizers_message_everyone_or_one_event_and_can_withdraw_it() {
+    let (_, _, app) = setup().await;
+    let admin = admin_token(&app).await;
+    let (alice, alice_id) = player(&app, "alice").await;
+    let (bob, _) = player(&app, "bob").await;
+    player(&app, "carol").await;
+    let (event_id, _) = event(&app, &admin, "solo").await;
+    add_participant(&app, &admin, event_id, json!({ "user_id": alice_id })).await;
+
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/admin/broadcasts",
+        Some(&alice),
+        Some(json!({ "title": "x", "to": { "kind": "everyone" } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "players cannot broadcast");
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/admin/broadcasts",
+        Some(&admin),
+        Some(json!({ "title": " ", "to": { "kind": "everyone" } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, sent) = call(
+        &app,
+        "POST",
+        "/admin/broadcasts",
+        Some(&admin),
+        Some(json!({
+            "title": "Maintenance at 18:00",
+            "body": "The platform restarts for an update. Save your notes.",
+            "severity": "warning",
+            "banner": true,
+            "expires_in_minutes": 120,
+            "to": { "kind": "everyone" },
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{sent}");
+    assert_eq!(sent["sent"], 3);
+    let id = sent["id"].as_i64().unwrap();
+    let list = inbox(&app, &bob).await;
+    assert_eq!(list[0]["kind"], "announcement");
+    assert_eq!(list[0]["title"], "Maintenance at 18:00");
+    assert_eq!(list[0]["severity"], "warning");
+    let (_, banners) = call(&app, "GET", "/me/banners", Some(&bob), None).await;
+    assert!(
+        banners.to_string().contains("Maintenance at 18:00"),
+        "{banners}"
+    );
+
+    // Bob reads it: the banner goes for him, and the sender sees one read.
+    let notice = list[0]["id"].as_i64().unwrap();
+    call(
+        &app,
+        "POST",
+        &format!("/me/notices/{notice}/read"),
+        Some(&bob),
+        None,
+    )
+    .await;
+    let (_, banners) = call(&app, "GET", "/me/banners", Some(&bob), None).await;
+    assert!(!banners.to_string().contains("Maintenance"), "{banners}");
+    let (status, history) = call(&app, "GET", "/admin/broadcasts", Some(&admin), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(history["broadcasts"][0]["recipients"], 3);
+    assert_eq!(history["broadcasts"][0]["read"], 1);
+
+    // One event only.
+    let (_, sent) = call(
+        &app,
+        "POST",
+        "/admin/broadcasts",
+        Some(&admin),
+        Some(
+            json!({ "title": "Round 2 at 15:00", "to": { "kind": "event", "event_id": event_id } }),
+        ),
+    )
+    .await;
+    assert_eq!(sent["sent"], 1);
+    assert!(
+        inbox(&app, &bob)
+            .await
+            .iter()
+            .all(|n| n["title"] != "Round 2 at 15:00")
+    );
+    assert_eq!(inbox(&app, &alice).await[0]["title"], "Round 2 at 15:00");
+
+    // Withdrawn: gone from Alice's banners and inbox.
+    let (status, _) = call(
+        &app,
+        "DELETE",
+        &format!("/admin/broadcasts/{id}"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, banners) = call(&app, "GET", "/me/banners", Some(&alice), None).await;
+    assert!(!banners.to_string().contains("Maintenance"), "{banners}");
+    assert!(
+        inbox(&app, &alice)
+            .await
+            .iter()
+            .all(|n| n["title"] != "Maintenance at 18:00")
+    );
+    let (status, _) = call(
+        &app,
+        "DELETE",
+        &format!("/admin/broadcasts/{id}"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

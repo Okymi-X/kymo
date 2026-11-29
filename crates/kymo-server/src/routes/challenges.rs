@@ -448,6 +448,10 @@ pub async fn submit(
     Path((slug, challenge_id)): Path<(String, i64)>,
     Json(body): Json<SubmitBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    // A blank answer is a slip, not a guess: it never uses up a limited attempt.
+    if body.flag.trim().is_empty() {
+        return Err(ApiError::BadRequest("enter a flag".into()));
+    }
     let play = play_context(&state, &slug, player.id).await?;
     let challenge = challenge_of(&state, &play, challenge_id).await?;
     let attempt = Attempt {
@@ -486,6 +490,10 @@ pub async fn submit_item(
     Path((slug, challenge_id, item_id)): Path<(String, i64, i64)>,
     Json(body): Json<SubmitBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    // A blank answer is a slip, not a guess: it never uses up a limited attempt.
+    if body.flag.trim().is_empty() {
+        return Err(ApiError::BadRequest("enter a flag".into()));
+    }
     let play = play_context(&state, &slug, player.id).await?;
     let challenge = challenge_of(&state, &play, challenge_id).await?;
     let attempt = Attempt {
@@ -520,7 +528,7 @@ pub async fn stream(
         }
         _ => None,
     });
-    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+    Ok(Sse::new(crate::shutdown::until_shutdown(stream)).keep_alive(KeepAlive::default()))
 }
 
 /// `attachment` with an ASCII fallback name and the real name in UTF-8 (RFC 6266 and 5987), so a

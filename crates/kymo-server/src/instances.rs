@@ -754,6 +754,30 @@ pub async fn stop(
     Ok(view(setup, &ended, used, max_starts, now))
 }
 
+/// Stops this participant's run of a challenge if one is live; whether something was stopped.
+/// Failures are logged, never returned: the caller has already done what mattered.
+pub async fn stop_live(state: &AppState, play: &Play, challenge: &ChallengeRow) -> bool {
+    let live = match store::joined_shared(&state.pool, challenge.id, play.scorer).await {
+        Ok(Some(_)) => true,
+        Ok(None) => store::latest(&state.pool, challenge.id, play.scorer)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|r| r.state == "running" || r.state == "starting"),
+        Err(_) => false,
+    };
+    if !live {
+        return false;
+    }
+    match stop(state, play, challenge).await {
+        Ok(_) => true,
+        Err(e) => {
+            tracing::warn!("stopping the run of challenge {}: {e:?}", challenge.id);
+            false
+        }
+    }
+}
+
 /// Stops the participant's instance of a challenge they just finished, when the event says so:
 /// a single flag after the flag, a multi flag challenge after its last flag, a Responder after
 /// its held flag (its Verifier goes with it). It is the player's own stop, so a shared instance
@@ -770,38 +794,18 @@ pub async fn stop_on_solve(state: &AppState, play: &Play, challenge: &ChallengeR
             return false;
         }
     }
-    let live = match store::joined_shared(&state.pool, challenge.id, play.scorer).await {
-        Ok(Some(_)) => true,
-        Ok(None) => store::latest(&state.pool, challenge.id, play.scorer)
-            .await
-            .ok()
-            .flatten()
-            .is_some_and(|r| r.state == "running" || r.state == "starting"),
-        Err(_) => false,
-    };
-    if !live {
+    if !stop_live(state, play, challenge).await {
         return false;
     }
-    match stop(state, play, challenge).await {
-        Ok(_) => {
-            crate::notify::notify(
-                state,
-                crate::notify::Recipients::Scorer(play.scorer),
-                crate::notify::NoticeSpec::new(
-                    "instance_stopped_on_solve",
-                    crate::notify::Severity::Info,
-                )
-                .event(play.event.id)
-                .param("challenge", challenge.title.clone()),
-            )
-            .await;
-            true
-        }
-        Err(e) => {
-            tracing::warn!("stop on solve, challenge {}: {e:?}", challenge.id);
-            false
-        }
-    }
+    crate::notify::notify(
+        state,
+        crate::notify::Recipients::Scorer(play.scorer),
+        crate::notify::NoticeSpec::new("instance_stopped_on_solve", crate::notify::Severity::Info)
+            .event(play.event.id)
+            .param("challenge", challenge.title.clone()),
+    )
+    .await;
+    true
 }
 
 /// Why a live run must end now, if it must: its time is up, the challenge closed, or the

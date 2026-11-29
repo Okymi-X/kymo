@@ -13,10 +13,67 @@ export const SEVERITY_LABEL: Record<Severity, string> = {
 
 /** The text colour of each severity, from the design tokens. */
 export const SEVERITY_TONE: Record<Severity, string> = {
-  info: 'text-accent',
+  info: 'text-info',
   success: 'text-win',
   warning: 'text-warning',
   error: 'text-danger',
+}
+
+/** The coloured edge of a toast or banner, by severity. */
+export const SEVERITY_BAR: Record<Severity, string> = {
+  info: 'bg-info',
+  success: 'bg-win',
+  warning: 'bg-warning',
+  error: 'bg-danger',
+}
+
+/** Notices whose toast stays until closed whatever their severity: an organizer's message, a
+ *  round that started, a decision that waits. */
+export const STICKY_KINDS = new Set(['announcement', 'round_started', 'round_ready', 'match_needs_decision'])
+
+/** An organizer message stays until closed when it is important or urgent, as the Messages page
+ *  says; news and good news close on their own. Round and decision notices always stay. */
+export function isSticky(n: Pick<Notice, 'kind' | 'severity'>): boolean {
+  if (n.kind === 'announcement') return n.severity === 'warning' || n.severity === 'error'
+  return STICKY_KINDS.has(n.kind)
+}
+
+/** The kinds as an organizer picks them on the Messages page. */
+export const MESSAGE_KIND_LABEL: Record<Severity, string> = {
+  info: 'Information',
+  success: 'Good news',
+  warning: 'Important',
+  error: 'Urgent',
+}
+
+/** The round badge behind a toast or banner icon, by severity. */
+export const SEVERITY_BADGE: Record<Severity, string> = {
+  info: 'bg-info/15 text-info',
+  success: 'bg-win/15 text-win',
+  warning: 'bg-warning/15 text-warning',
+  error: 'bg-danger/15 text-danger',
+}
+
+/** Where a notice comes from, shown above its title. */
+export function sourceOf(n: Pick<Notice, 'kind' | 'data'>): string {
+  if (n.kind === 'announcement') return 'From the organizers'
+  if (n.kind.startsWith('round_') || n.kind === 'rounds_by_hand' || n.kind === 'match_needs_decision') return 'Tournament'
+  if (n.kind.startsWith('match_') || n.kind === 'team_advanced') return 'Match'
+  if (n.kind.startsWith('instance_') || n.kind.startsWith('host_') || n.kind.startsWith('lab_host') || n.kind === 'all_hosts_full') return 'Lab'
+  if (n.kind.startsWith('vpn_')) return 'VPN'
+  if (n.kind.startsWith('team_')) return 'Team'
+  if (n.kind.startsWith('account_') || n.kind.startsWith('flag_sharing')) return 'Account'
+  if (n.kind.startsWith('challenge_') || n.kind === 'points_changed' || n.kind === 'solve_revoked') return 'Challenges'
+  if (n.kind.startsWith('event_') || n.kind === 'scoreboard_frozen' || n.kind === 'rules_changed') return 'Event'
+  return 'Kymo'
+}
+
+/** Kinds the server also shows as a banner while their state lasts. */
+const STATE_BANNER_KINDS = new Set(['account_banned', 'account_disqualified', 'event_paused'])
+
+/** Whether the notice is also on the banner at the top of every page. */
+export function isBannerNotice(n: Pick<Notice, 'kind' | 'data'>): boolean {
+  return n.data?.banner === true || STATE_BANNER_KINDS.has(n.kind)
 }
 
 /** A notice as the server sends it, in the reader's language. Live-only notices have a negative id. */
@@ -59,6 +116,12 @@ export interface Toast {
   action?: { label: string; href: string }
   /** For a notice toast: the notice id, so the toast of a replaced notice can go. */
   noticeId?: number
+  /** Stays until closed, even when its severity would close it on its own. */
+  sticky?: boolean
+  /** Where it comes from ("From the organizers", "Match"), above the title. */
+  source?: string
+  /** When the notice was made (unix seconds); a toast of a live message has none. */
+  at?: number
 }
 
 /** How long a toast stays, in ms; null stays until dismissed. */
@@ -88,6 +151,9 @@ export function toastOf(n: Notice): Toast {
     body: n.body || undefined,
     action: n.link && n.action ? { label: n.action, href: n.link } : undefined,
     noticeId: n.id,
+    sticky: isSticky(n) || undefined,
+    source: sourceOf(n),
+    at: n.id > 0 ? n.created_at : undefined,
   }
 }
 

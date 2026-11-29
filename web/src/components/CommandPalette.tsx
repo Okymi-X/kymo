@@ -125,7 +125,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       />
       </div>
       <ul id="palette-list" role="listbox" className="palette-scroll max-h-[22rem] overflow-y-auto p-1.5">
-        {results.length === 0 && <li className="px-3 py-6 text-center text-muted">Nothing matches &ldquo;{query}&rdquo;</li>}
+        {results.length === 0 && <li className="px-3 py-6 text-center [overflow-wrap:anywhere] text-muted">Nothing matches &ldquo;{query.length > 60 ? `${query.slice(0, 60)}...` : query}&rdquo;</li>}
         {results.map((c, i) => (
           <Fragment key={c.id}>
             {c.group && c.group !== results[i - 1]?.group && (

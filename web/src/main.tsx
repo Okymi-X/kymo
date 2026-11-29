@@ -37,6 +37,7 @@ const OrganizerLogin = lazy(() => import('./pages/organizer/OrganizerLogin').the
 const OrganizerHome = lazy(() => import('./pages/organizer/OrganizerHome').then((m) => ({ default: m.OrganizerHome })))
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })))
 const Tokens = lazy(() => import('./pages/Tokens').then((m) => ({ default: m.Tokens })))
+const Messages = lazy(() => import('./pages/admin/Messages').then((m) => ({ default: m.Messages })))
 const EmbedPage = lazy(() => import('./pages/EmbedPage').then((m) => ({ default: m.EmbedPage })))
 const ReportPage = lazy(() => import('./pages/ReportPage').then((m) => ({ default: m.ReportPage })))
 const StagePage = lazy(() => import('./pages/StagePage').then((m) => ({ default: m.StagePage })))
@@ -83,6 +84,7 @@ createRoot(document.getElementById('root')!).render(
                   <Route path="ops" element={<Ops />} />
                   <Route path="labs" element={<Labs />} />
                   <Route path="monitor" element={<Monitor />} />
+                  <Route path="messages" element={<Messages />} />
                   <Route path="appearance" element={<Settings />} />
                   <Route path="tokens" element={<Tokens />} />
                   <Route path="*" element={<NotFound />} />

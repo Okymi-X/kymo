@@ -93,7 +93,10 @@ test('command palette jumps to a tournament from the keyboard', async ({ page })
 
   await page.goto('/')
   await page.keyboard.press('Control+k')
-  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('palette')
+  const palette = page.getByRole('dialog', { name: 'Command palette' })
+  await palette.getByRole('combobox').fill('palette')
+  // Enter opens what is listed: wait until the tournament list has loaded and shows it.
+  await expect(palette.getByRole('option', { name: /Palette Cup/ })).toBeVisible()
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/t\/palette-cup$/)
 })
@@ -473,7 +476,7 @@ test('nav bar: live badge, search bar, light and dark switch that is remembered'
   await makePublic(page, 'live-badge-cup')
   await page.goto('/')
 
-  const live = page.getByRole('link', { name: /tournaments? live now/ })
+  const live = page.getByRole('link', { name: /events? live now/ })
   await expect(live).toBeVisible()
   await live.click()
   await expect(page).toHaveURL(/\/events$/)
@@ -960,4 +963,68 @@ test('a match saved from the Matches tab leaves Playing now at once and appears 
   await expect(page.getByRole('region', { name: 'Playing now' })).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Played' })).toContainText('Alpha')
   await expect(page.getByText('LIVE', { exact: true })).toHaveCount(0)
+})
+
+test('rounds started by hand: players wait with the round length shown, then count down together', async ({ page, browser, request }) => {
+  test.setTimeout(120_000)
+  const login = await request.post('/api/v1/auth/login', { data: { password: PASSWORD } })
+  const headers = { authorization: `Bearer ${((await login.json()) as { token: string }).token}` }
+  const t = (await (await request.post('/api/v1/tournaments', { headers, data: { name: 'Round Cup', format: 'single_elimination' } })).json()) as {
+    id: number
+    event_id: number
+    slug: string
+  }
+  await request.put(`/api/v1/admin/events/${t.event_id}`, { headers, data: { mode: 'solo' } })
+  await request.post(`/api/v1/admin/events/${t.event_id}/state`, { headers, data: { state: 'registration_open' } })
+  for (const name of ['roundone', 'roundtwo']) {
+    const made = (await (await request.post('/api/v1/auth/register', { data: { username: name, password: 'a long player password' } })).json()) as { token: string }
+    await request.post(`/api/v1/events/${t.slug}/register`, { headers: { authorization: `Bearer ${made.token}` } })
+  }
+  const cat = (await (await request.post(`/api/v1/admin/events/${t.event_id}/categories`, { headers, data: { name: 'Misc' } })).json()) as { id: number }
+  const ch = (await (
+    await request.post(`/api/v1/admin/events/${t.event_id}/challenges`, {
+      headers,
+      data: { category_id: cat.id, title: 'Hidden until start', kind: 'flag', scoring: { kind: 'static', points: 10 }, flag: { kind: 'static', value: 'alpha' } },
+    })
+  ).json()) as { id: number }
+  await request.post(`/api/v1/admin/challenges/${ch.id}/publish`, { headers })
+  await request.put(`/api/v1/admin/tournaments/${t.id}/challenge-settings`, { headers, data: { assignment: 'per_match', solo: 1, team: 1, time_limit: null } })
+
+  // The organizer chooses rounds started by hand, 30 minutes, first to capture.
+  await signIn(page)
+  await page.goto('/organizer/events')
+  await page.getByRole('link', { name: /Round Cup/ }).first().click()
+  await page.getByRole('tab', { name: 'Settings' }).click()
+  await page.getByLabel('Rounds start').selectOption('manual')
+  await expect(page.getByLabel('Round length')).toHaveValue('30')
+  await page.getByLabel('Winner').selectOption('race')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Rounds' })).toBeVisible()
+
+  await request.post(`/api/v1/admin/tournaments/${t.id}/roster/from-registrations`, { headers })
+  await request.post(`/api/v1/admin/tournaments/${t.id}/start`, { headers, data: {} })
+
+  // The player sees the round length and waits; the challenge is not shown yet.
+  const context = await browser.newContext()
+  const player = await context.newPage()
+  await player.goto('/signin')
+  await player.getByLabel('Username').fill('roundone')
+  await player.getByLabel(/^Password/).fill('a long player password')
+  await player.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(player.getByRole('heading', { name: 'Events' })).toBeVisible()
+  await player.goto(`/t/${t.slug}/match/0`)
+  await expect(player.getByText('This round has not started yet.')).toBeVisible()
+  await expect(player.getByLabel('Round').getByText('30 min')).toBeVisible()
+  await expect(player.getByText('Hidden until start')).toHaveCount(0)
+
+  // The organizer starts round 1; the player's clock runs and the challenge appears.
+  await page.reload()
+  await page.getByRole('tab', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Start round 1' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Start the round' }).click()
+  await expect(page.getByText(/Started at/)).toBeVisible()
+  await player.reload()
+  await expect(player.getByText(/\d+:\d\d left/)).toBeVisible()
+  await expect(player.getByText('Hidden until start')).toBeVisible()
+  await context.close()
 })

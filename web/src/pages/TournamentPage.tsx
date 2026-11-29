@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
+import { useEvent } from '../api/platformHooks'
+import { Registration } from './EventPage'
 import { useCanScore, useIsAdmin, useWho } from '../api/client'
 import { useLiveUpdates, useTournament } from '../api/hooks'
 import type { Match, Slot, Tournament } from '../api/types'
@@ -31,6 +33,7 @@ import { relativeStart } from '../lib/schedule'
 import { computeTeamRows, teamHistory } from '../lib/stats'
 import { CalendarPlus, Code, Monitor, Printer, Settings, X } from 'lucide-react'
 import { Link } from 'react-router'
+import { formatDuration } from '../lib/duration'
 
 function useTeamName(t: Tournament | undefined) {
   return useMemo(() => {
@@ -113,6 +116,8 @@ export function TournamentPage() {
   const admin = useIsAdmin()
   const who = useWho()
   const { data: t, isPending, error } = useTournament(slug)
+  // Before the start, players register here: the tournament's event carries the registration.
+  const registering = useEvent(slug, t?.status === 'draft' && t.event_id !== null)
   const canScore = useCanScore(t?.id)
   usePageTitle(t?.name)
   const teamName = useTeamName(t)
@@ -170,6 +175,19 @@ export function TournamentPage() {
             <StatusPill status={t.status} paused={t.paused} />
           </p>
           {t.description && <p className="mt-3 max-w-prose whitespace-pre-line text-sm text-muted">{t.description}</p>}
+          {t.status === 'draft' && registering.data && (
+            <div className="mt-4 max-w-2xl">
+              <Registration event={registering.data} />
+            </div>
+          )}
+          {playing && (
+            <p className="mt-2 text-sm text-muted" aria-label="Match rules">
+              Matches are played on challenges.{' '}
+              {t.challenges.time_limit ? `Each round lasts ${formatDuration(t.challenges.time_limit)}` : 'Rounds have no time limit'}
+              {t.challenges.round_start === 'manual' ? ' and starts when the organizer starts it.' : ', counted from when a player opens the match.'}{' '}
+              {t.challenges.win === 'race' ? 'The first to solve everything wins.' : 'Most points wins; a tie goes to whoever got there first.'}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {t.bracket?.matches.some((m) => m.scheduled_at !== null) && (

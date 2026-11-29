@@ -98,6 +98,9 @@ async fn run() -> Result<(), String> {
         state = state.with_backups(config);
     }
     state = state.with_trusted_proxy(env::var("KYMO_TRUST_PROXY").as_deref() == Ok("1"));
+    if let Err(e) = kymo_server::notify::forget_unsent_broadcasts(&state.pool).await {
+        tracing::warn!("checking organizer messages left unsent: {e}");
+    }
     spawn_maintenance(state.clone());
     spawn_detection(state.clone());
     spawn_match_sweep(state.clone());
@@ -105,7 +108,16 @@ async fn run() -> Result<(), String> {
     // `labs` runs none here and leaves everything to the lab hosts added in the admin pages.
     match env::var("KYMO_INSTANCES").as_deref() {
         Ok("docker") => {
-            state = state.with_instances(docker_setup()?);
+            // A container platform that is down at boot must not take the whole site with it:
+            // scoreboards, tournaments and static challenges still work, and lab hosts still run
+            // instances. Restart the server once the platform is up to run them here again.
+            let setup = docker_setup().unwrap_or_else(|e| {
+                tracing::error!(
+                    "{e}; starting without local challenge containers (restart kymo once it is up)"
+                );
+                labs_only_setup()
+            });
+            state = state.with_instances(setup);
             spawn_reaper(state.clone());
         }
         Ok("labs") => {
@@ -142,12 +154,30 @@ async fn run() -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .map_err(|e| format!("bind {addr}: {e}"))?;
-    tracing::info!("kymo listening on {addr}");
+    tracing::info!(
+        "kymo {} listening on {addr}; database {}; instances {}; backups {}",
+        env!("CARGO_PKG_VERSION"),
+        restore_db::path_of_url(&db_url)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| db_url.clone()),
+        env::var("KYMO_INSTANCES").unwrap_or_else(|_| "off".into()),
+        env::var("KYMO_BACKUP_DIR").unwrap_or_else(|_| "off".into()),
+    );
     axum::serve(
         listener,
         router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
+    .with_graceful_shutdown(async {
+        shutdown_signal().await;
+        // Live streams end now; anything still running after the deadline is cut off, so a
+        // stuck request never keeps the database locked against the next start.
+        kymo_server::shutdown::begin();
+        tokio::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            tracing::warn!("requests still open 10 s after the stop signal; exiting anyway");
+            std::process::exit(0);
+        });
+    })
     .await
     .map_err(|e| e.to_string())?;
     tracing::info!("kymo stopped");
@@ -314,8 +344,19 @@ async fn restore(args: &[String]) -> Result<(), String> {
     let [backup] = files.as_slice() else {
         return Err("usage: kymo-server restore <backup.db> [--force]".into());
     };
-    let url = env::var("KYMO_DATABASE_URL").unwrap_or_else(|_| "sqlite://kymo.db".into());
-    let target = restore_db::path_of_url(&url)?;
+    let url = env::var("KYMO_DATABASE_URL").ok();
+    let target = restore_db::path_of_url(url.as_deref().unwrap_or("sqlite://kymo.db"))?;
+    // Without the service's setting, the default is a file in the current directory: restoring
+    // there would report success while the real database stays as it was.
+    if url.is_none() && !target.exists() {
+        return Err(format!(
+            "KYMO_DATABASE_URL is not set and {} does not exist: set it to the server's database \
+             (the value in its service environment) and run restore again",
+            std::path::absolute(&target)
+                .unwrap_or(target.clone())
+                .display()
+        ));
+    }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());

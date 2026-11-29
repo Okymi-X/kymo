@@ -212,7 +212,7 @@ pub async fn events(
         }
         _ => None,
     });
-    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+    Ok(Sse::new(crate::shutdown::until_shutdown(stream)).keep_alive(KeepAlive::default()))
 }
 
 pub async fn appearance(State(state): State<AppState>) -> Result<Json<Appearance>, ApiError> {

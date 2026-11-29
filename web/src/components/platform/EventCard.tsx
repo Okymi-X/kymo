@@ -29,7 +29,7 @@ export function EventCard({ event, to, footer }: { event: CardEvent; to: string;
     >
       <div className="flex items-start justify-between gap-3">
         <h2 className="line-clamp-2 text-base font-semibold leading-snug tracking-tight">{event.name}</h2>
-        <StatePill state={event.effective_state} />
+        <StatePill state={event.effective_state} registrationClosed={event.registration_open === false} />
       </div>
       <p className="flex items-center gap-1.5 text-sm text-muted">
         <Icon size={14} aria-hidden="true" />

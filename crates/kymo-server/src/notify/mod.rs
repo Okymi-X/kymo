@@ -103,6 +103,8 @@ pub enum Recipients {
     Event(i64),
     /// Every account whose role holds the permission under the configured matrix.
     Permission(Permission),
+    /// Every account that is not banned: a message from the organizers to the whole platform.
+    Everyone,
     /// The inner set without one user, for example a team without the member who just joined.
     Except(Box<Recipients>, i64),
 }
@@ -271,6 +273,8 @@ impl NoticeRow {
 pub struct Live {
     pub row: NoticeRow,
     pub replaces: Option<i64>,
+    /// The notice was taken back (a withdrawn organizer message): open pages drop it.
+    pub gone: bool,
 }
 
 /// The live side: a broadcast channel every stream subscribes to and filters by user, and the
@@ -378,6 +382,7 @@ pub async fn deliver(
                     expires_at: spec.expires_at,
                 },
                 replaces: None,
+                gone: false,
             });
         }
         return Ok(ids);
@@ -447,6 +452,7 @@ pub async fn deliver(
                 expires_at: spec.expires_at,
             },
             replaces,
+            gone: false,
         });
     }
     tx.commit().await?;
@@ -510,6 +516,11 @@ async fn resolve(state: &AppState, to: &Recipients) -> Result<Vec<i64>, NotifyEr
                 }
             }
             out
+        }
+        Recipients::Everyone => {
+            sqlx::query_scalar("SELECT id FROM user WHERE banned = 0 AND username != 'kymo:organizer'")
+                .fetch_all(pool)
+                .await?
         }
         Recipients::Except(inner, skip) => {
             let mut inner = Box::pin(resolve(state, inner)).await?;
@@ -789,6 +800,49 @@ pub async fn banners(
     Ok(out)
 }
 
+/// Removes messages whose sending was cut short before any notice went out (the server stopped
+/// mid-send). Run at startup.
+pub async fn forget_unsent_broadcasts(pool: &sqlx::SqlitePool) -> Result<u64, sqlx::Error> {
+    let gone = sqlx::query(
+        "DELETE FROM broadcast WHERE recipients < 0 AND NOT EXISTS (SELECT 1 FROM notice n WHERE n.dedupe_key = 'broadcast:' || broadcast.id)",
+    )
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if gone > 0 {
+        tracing::warn!("removed {gone} organizer message(s) left unsent by an earlier stop");
+    }
+    Ok(gone)
+}
+
+/// Takes back every notice with this dedupe key (a withdrawn organizer message): dismissed in
+/// the inbox, and dropped from the pages its recipients have open. Returns how many.
+pub async fn take_back(state: &AppState, dedupe_key: &str) -> Result<u64, NotifyError> {
+    let now = state.now();
+    let rows: Vec<NoticeRow> =
+        sqlx::query_as("SELECT * FROM notice WHERE dedupe_key = ? AND dismissed_at IS NULL")
+            .bind(dedupe_key)
+            .fetch_all(&state.pool)
+            .await?;
+    sqlx::query(
+        "UPDATE notice SET dismissed_at = ?1, read_at = COALESCE(read_at, ?1) WHERE dedupe_key = ?2 AND dismissed_at IS NULL",
+    )
+    .bind(now)
+    .bind(dedupe_key)
+    .execute(&state.pool)
+    .await?;
+    let hub = state.notices();
+    let count = rows.len() as u64;
+    for row in rows {
+        hub.push(Live {
+            row,
+            replaces: None,
+            gone: true,
+        });
+    }
+    Ok(count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -846,6 +900,10 @@ mod tests {
         "team_advanced",
         "announcement",
         "rate_limited",
+        "round_started",
+        "round_ready",
+        "rounds_by_hand",
+        "match_needs_decision",
     ];
 
     #[test]

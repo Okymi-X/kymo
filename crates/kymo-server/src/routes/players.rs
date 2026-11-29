@@ -290,6 +290,9 @@ pub async fn update_user(
     Path(id): Path<i64>,
     Json(body): Json<ModerateBody>,
 ) -> Result<Json<UserOut>, ApiError> {
+    if crate::users::console_id(&state.pool).await? == Some(id) {
+        return Err(ApiError::NotFound);
+    }
     let role = body
         .role
         .as_deref()

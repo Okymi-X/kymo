@@ -52,6 +52,11 @@ pub fn router(state: AppState) -> Router {
         .route("/me/notices/{id}", delete(notices::dismiss))
         .route("/me/banners", get(notices::banners))
         .route("/admin/events/{id}/notices", post(notices::announce))
+        .route(
+            "/admin/broadcasts",
+            get(notices::broadcasts).post(notices::broadcast),
+        )
+        .route("/admin/broadcasts/{id}", delete(notices::withdraw))
         .route("/events", get(events::list))
         .route("/events/{slug}", get(events::show))
         .route(
@@ -136,6 +141,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/admin/tournaments/{id}/matches/{match_id}/duel",
             get(duel::staff_view),
+        )
+        .route(
+            "/admin/tournaments/{id}/rounds/start",
+            post(duel::start_round),
         )
         .route(
             "/admin/tournaments/{id}/matches/{match_id}/finalize",

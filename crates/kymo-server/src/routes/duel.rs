@@ -8,7 +8,7 @@ use kymo_duel::Assignment;
 use kymo_engine::Side;
 use serde::Deserialize;
 
-use crate::auth::{Account, ClientIp, Require, needs};
+use crate::auth::{Account, ClientIp, MaybeCaller, Require, needs};
 use crate::challenge_store as store;
 use crate::db::{self, ChallengeSettings, Tournament};
 use crate::duel::{self, Finish, MatchView, Submission, SubmitOut};
@@ -31,6 +31,12 @@ pub struct SettingsBody {
     seed: i64,
     /// Seconds a match stays open once it starts; none for no limit.
     time_limit: Option<i64>,
+    /// How the clock starts; automatic when left out.
+    #[serde(default)]
+    round_start: db::RoundStart,
+    /// How a match is won; by points when left out.
+    #[serde(default)]
+    win: db::WinRule,
 }
 
 pub async fn save_settings(
@@ -49,6 +55,11 @@ pub async fn save_settings(
     {
         return Err(bad("the time limit is between 1 minute and 7 days"));
     }
+    if body.round_start == db::RoundStart::Manual && body.time_limit.is_none() {
+        return Err(bad(
+            "rounds started by hand need a duration: choose how long each round lasts",
+        ));
+    }
     if body.assignment != Assignment::None && t.best_of > 1 {
         return Err(ApiError::Conflict(
             "challenge matches are single games: set the tournament to best of 1 first".into(),
@@ -66,8 +77,21 @@ pub async fn save_settings(
         team: body.team,
         seed: body.seed,
         time_limit: body.time_limit,
+        round_start: body.round_start,
+        win: body.win,
     };
     dstore::save_settings(&state.pool, id, &settings).await?;
+    if body.round_start == db::RoundStart::Manual
+        && t.challenges.round_start != db::RoundStart::Manual
+    {
+        let fresh = db::get(&state.pool, id).await?;
+        duel::adopt_rounds_under_way(&state, &fresh).await?;
+        let fresh = db::get(&state.pool, id).await?;
+        if fresh.status == db::Status::Live {
+            crate::notify::hooks::rounds_by_hand(&state, &fresh).await;
+        }
+        crate::notify::hooks::rounds_ready(&state, &fresh).await;
+    }
     monitor_store::audit(
         &state.pool,
         state.now(),
@@ -76,10 +100,13 @@ pub async fn save_settings(
         "tournament",
         id,
         &format!(
-            "assignment {}, {} solo, {} team",
+            "assignment {}, {} solo, {} team, rounds {}, win by {}, duration {:?}",
             body.assignment.as_str(),
             body.solo,
-            body.team
+            body.team,
+            body.round_start.as_str(),
+            body.win.as_str(),
+            body.time_limit
         ),
     )
     .await?;
@@ -221,6 +248,47 @@ pub async fn finalize(
     Ok(Json(
         duel::view(&state, &t, &event, match_id, None, true).await?,
     ))
+}
+
+#[derive(Deserialize)]
+pub struct RoundBody {
+    stage: String,
+    round: i64,
+}
+
+/// Starts a round of a tournament whose rounds start by hand: an organizer or a referee for it.
+pub async fn start_round(
+    official: crate::auth::Official,
+    who: MaybeCaller,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<RoundBody>,
+) -> Result<Json<Tournament>, ApiError> {
+    official.allows(id)?;
+    // No lock here: duel::start_round draws the challenges (which locks) and then locks.
+    let t = db::get(&state.pool, id).await?;
+    let opened = duel::start_round(
+        &state,
+        &t,
+        &body.stage,
+        body.round,
+        who.0.as_ref().and_then(|c| c.user_id),
+    )
+    .await?;
+    monitor_store::audit(
+        &state.pool,
+        state.now(),
+        who.0.as_ref(),
+        "round_started",
+        "tournament",
+        id,
+        &format!(
+            "{} round {}: {opened} matches, {:?} seconds",
+            body.stage, body.round, t.challenges.time_limit
+        ),
+    )
+    .await?;
+    Ok(Json(db::get(&state.pool, id).await?))
 }
 
 /// Forgets a match's answers and state so it can be played again. The result must be cleared first.

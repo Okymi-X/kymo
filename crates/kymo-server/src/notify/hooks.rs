@@ -164,6 +164,14 @@ pub async fn match_outcome(state: &AppState, t: &Tournament, match_id: usize) {
         return;
     }
     let event_id = t.event_id;
+    // The round banner of this match has done its job once the match has a result.
+    let _ = sqlx::query(
+        "UPDATE notice SET read_at = COALESCE(read_at, ?) WHERE dedupe_key = ? AND read_at IS NULL",
+    )
+    .bind(state.now())
+    .bind(format!("round_started:{}:{match_id}", t.id))
+    .execute(&state.pool)
+    .await;
     for (index, slot) in m.slots.iter().enumerate() {
         let Some(to) = side(t, *slot) else { continue };
         let (kind, severity) = if m.forfeit {
@@ -196,6 +204,7 @@ pub async fn match_outcome(state: &AppState, t: &Tournament, match_id: usize) {
             notify(state, to, spec).await;
         }
     }
+    rounds_ready(state, t).await;
 }
 
 /// A match got a planned time, or its time moved. `before` is the time it had.
@@ -255,6 +264,162 @@ fn utc_text(at: i64) -> String {
         part(9, 11),
         part(11, 13)
     )
+}
+
+/// Whether a notice with this dedupe key went out already, to anyone, read or not: for notices
+/// that are said once per cause even though their check runs again and again.
+async fn sent_before(state: &AppState, key: &str) -> bool {
+    sqlx::query_scalar::<_, i64>("SELECT 1 FROM notice WHERE dedupe_key = ? LIMIT 1")
+        .bind(key)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+fn organizer_link(t: &Tournament) -> String {
+    match t.event_id {
+        Some(id) => format!("/organizer/events/{id}?view=settings"),
+        None => format!("/t/{}", t.slug),
+    }
+}
+
+/// An organizer started a round: every side of every match that opened hears it, as a banner on
+/// every page until read, with the time it has.
+pub async fn round_started(state: &AppState, t: &Tournament, round: i64, matches: &[usize]) {
+    let Some(bracket) = t.bracket.as_ref() else {
+        return;
+    };
+    let minutes = t.challenges.time_limit.map_or(0, |s| s / 60);
+    for id in matches {
+        let Some(m) = bracket.matches.get(*id) else {
+            continue;
+        };
+        for slot in m.slots {
+            let Some(to) = side(t, slot) else { continue };
+            let mut spec = NoticeSpec::new("round_started", Severity::Warning)
+                .link(match_link(t, *id))
+                .param("tournament", t.name.as_str())
+                .param("round", round)
+                .param("minutes", minutes)
+                .dedupe(format!("round_started:{}:{id}", t.id))
+                .banner();
+            if let Some(limit) = t.challenges.time_limit {
+                spec = spec.expires_at(state.now() + limit);
+            }
+            if let Some(event) = t.event_id {
+                spec = spec.event(event);
+            }
+            notify(state, to, spec).await;
+        }
+    }
+}
+
+/// A tournament that is under way switched to rounds started by hand: its players hear that
+/// their next match waits for the organizers, instead of finding it closed.
+pub async fn rounds_by_hand(state: &AppState, t: &Tournament) {
+    let Some(event) = t.event_id else { return };
+    notify(
+        state,
+        Recipients::Event(event),
+        NoticeSpec::new("rounds_by_hand", Severity::Info)
+            .event(event)
+            .link(format!("/t/{}", t.slug))
+            .param("tournament", t.name.as_str())
+            .dedupe(format!("rounds_by_hand:{}", t.id)),
+    )
+    .await;
+}
+
+/// For tournaments whose rounds start by hand: tells the organizers once per round when it has
+/// matches ready to play and nobody has started it.
+pub async fn rounds_ready(state: &AppState, t: &Tournament) {
+    if t.challenges.round_start != crate::db::RoundStart::Manual
+        || t.challenges.assignment == kymo_duel::Assignment::None
+    {
+        return;
+    }
+    let Some(bracket) = t.bracket.as_ref() else {
+        return;
+    };
+    let mut rounds: Vec<(&'static str, i64, usize)> = Vec::new();
+    for m in &bracket.matches {
+        if !m.is_ready() || m.is_played() {
+            continue;
+        }
+        let key = (crate::duel::stage_key(m.stage), i64::from(m.round));
+        if crate::duel::round_started_at(t, m.id).is_some() {
+            continue;
+        }
+        match rounds.iter_mut().find(|r| (r.0, r.1) == key) {
+            Some(r) => r.2 += 1,
+            None => rounds.push((key.0, key.1, 1)),
+        }
+    }
+    for (stage, round, count) in rounds {
+        let key = format!("round_ready:{}:{stage}:{round}", t.id);
+        if sent_before(state, &key).await {
+            continue;
+        }
+        let mut spec = NoticeSpec::new("round_ready", Severity::Warning)
+            .link(organizer_link(t))
+            .param("tournament", t.name.as_str())
+            .param("round", round)
+            .param("count", count as i64)
+            .dedupe(key);
+        if let Some(event) = t.event_id {
+            spec = spec.event(event);
+        }
+        notify(
+            state,
+            Recipients::Permission(kymo_core::Permission::ManageEvents),
+            spec,
+        )
+        .await;
+    }
+}
+
+/// A challenge match ended level with no way to tell the sides apart: the organizers choose.
+pub async fn match_needs_decision(
+    state: &AppState,
+    t: &Tournament,
+    match_id: usize,
+    score: [u32; 2],
+) {
+    let key = format!("needs_decision:{}:{match_id}", t.id);
+    if sent_before(state, &key).await {
+        return;
+    }
+    let Some(m) = t.bracket.as_ref().and_then(|b| b.matches.get(match_id)) else {
+        return;
+    };
+    let name = |slot: Slot| match slot {
+        Slot::Team(id) => t
+            .teams
+            .iter()
+            .find(|x| x.id == i64::from(id))
+            .map_or_else(|| "?".to_owned(), |x| x.name.clone()),
+        _ => "?".to_owned(),
+    };
+    let mut spec = NoticeSpec::new("match_needs_decision", Severity::Warning)
+        .link(organizer_link(t))
+        .param("tournament", t.name.as_str())
+        .param(
+            "teams",
+            format!("{} v {}", name(m.slots[0]), name(m.slots[1])),
+        )
+        .param("score", format!("{}:{}", score[0], score[1]))
+        .dedupe(key);
+    if let Some(event) = t.event_id {
+        spec = spec.event(event);
+    }
+    notify(
+        state,
+        Recipients::Permission(kymo_core::Permission::ManageEvents),
+        spec,
+    )
+    .await;
 }
 
 #[cfg(test)]

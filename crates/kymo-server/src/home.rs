@@ -57,7 +57,7 @@ impl Default for Home {
                     .into(),
             signin_label: "Sign in".into(),
             signup_label: "Create account".into(),
-            welcome: "Welcome back".into(),
+            welcome: "Welcome".into(),
             continue_label: "Go to events".into(),
             banner: String::new(),
             about_title: "About".into(),
