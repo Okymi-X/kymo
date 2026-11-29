@@ -241,6 +241,34 @@ pub async fn match_schedule(
     }
 }
 
+/// A player was refused a challenge because their lab host lacks the tag it needs (`vm`,
+/// `windows`). Told to the organizers only, with the host, the tag and the challenge, once per
+/// host and tag however many players hit it.
+pub async fn lab_host_lacks_tag(
+    state: &AppState,
+    event: &EventRow,
+    host: &crate::lab_store::LabHostRow,
+    tag: &str,
+    challenge: &str,
+) {
+    if !super::may_tell_host_tag(state, host.id) {
+        return;
+    }
+    let spec = NoticeSpec::new("lab_host_lacks_tag", Severity::Warning)
+        .event(event.id)
+        .param("host", host.name.clone())
+        .param("tag", tag.to_owned())
+        .param("challenge", challenge.to_owned())
+        .param("event", event.name.clone())
+        .dedupe(format!("lab_host_lacks_tag:{}:{}:{tag}", event.id, host.id));
+    notify(
+        state,
+        Recipients::Permission(kymo_core::Permission::ManageEvents),
+        spec,
+    )
+    .await;
+}
+
 /// A signed in account tried to act (submit a flag, start an instance) with a role that may not:
 /// the server refused it, and this tells them so on screen. Only for an action they chose, never
 /// for a screen that merely looked something up. A toast only, never kept in the inbox, and at

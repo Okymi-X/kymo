@@ -549,6 +549,19 @@ pub const TEXTS: &[Text] = &[
         ),
     },
     Text {
+        kind: "lab_host_lacks_tag",
+        en: l(
+            "A lab host can't run {tag}",
+            "{host} has no {tag} tag, so a player on it cannot start {challenge} in {event}. Give it the tag, or take the host out of the event.",
+            "",
+        ),
+        fr: l(
+            "Un hôte de lab ne peut pas exécuter {tag}",
+            "{host} n'a pas l'étiquette {tag}: un joueur placé dessus ne peut pas démarrer {challenge} dans {event}. Ajoutez l'étiquette, ou retirez l'hôte de l'événement.",
+            "",
+        ),
+    },
+    Text {
         kind: "cannot_submit_flag",
         en: l(
             "Not allowed",

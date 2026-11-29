@@ -60,6 +60,8 @@ const RATE_NOTICE_COOLDOWN_SECS: i64 = 30;
 const MAX_TRACKED_RATE: usize = 10_000;
 /// A player who keeps pressing something their role may not do is told once a minute.
 const BLOCKED_NOTICE_COOLDOWN_SECS: i64 = 60;
+/// The organizers hear about a lab host missing a tag once every ten minutes.
+const HOST_TAG_NOTICE_COOLDOWN_SECS: i64 = 600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -314,20 +316,20 @@ impl Hub {
         let _ = self.tx.send(Arc::new(live));
     }
 
-    /// True when the user may be told that their role blocked this kind of action now, and
-    /// records it.
-    fn may_tell_blocked(&self, user_id: i64, kind: &'static str, now: i64) -> bool {
+    /// True when `subject` (a player, or a lab host) may be told about `kind` now, at most once
+    /// per `cooldown` seconds, and records it.
+    fn may_tell(&self, subject: i64, kind: &'static str, now: i64, cooldown: i64) -> bool {
         let mut told = self.blocked_told.lock().unwrap_or_else(|e| e.into_inner());
         if told
-            .get(&(user_id, kind))
-            .is_some_and(|at| now - at < BLOCKED_NOTICE_COOLDOWN_SECS)
+            .get(&(subject, kind))
+            .is_some_and(|at| now - at < cooldown)
         {
             return false;
         }
         if told.len() >= MAX_TRACKED_RATE {
             told.clear();
         }
-        told.insert((user_id, kind), now);
+        told.insert((subject, kind), now);
         true
     }
 
@@ -504,7 +506,15 @@ pub async fn rate_limited(state: &AppState, user_id: i64, retry_after: i64) {
 pub fn may_tell_blocked(state: &AppState, user_id: i64, kind: &'static str) -> bool {
     state
         .notices()
-        .may_tell_blocked(user_id, kind, state.now())
+        .may_tell(user_id, kind, state.now(), BLOCKED_NOTICE_COOLDOWN_SECS)
+}
+
+/// Whether the organizers may be told that this lab host lacks a tag its event needs: once in a
+/// while per host, however many players run into it.
+pub fn may_tell_host_tag(state: &AppState, host_id: i64) -> bool {
+    state
+        .notices()
+        .may_tell(host_id, "lab_host_lacks_tag", state.now(), HOST_TAG_NOTICE_COOLDOWN_SECS)
 }
 
 async fn resolve(state: &AppState, to: &Recipients) -> Result<Vec<i64>, NotifyError> {
@@ -915,6 +925,7 @@ mod tests {
         "team_kicked",
         "team_captain_changed",
         "account_role_changed",
+        "lab_host_lacks_tag",
         "cannot_submit_flag",
         "cannot_start_instance",
         "account_password_changed",
@@ -963,12 +974,12 @@ mod tests {
     #[test]
     fn a_blocked_action_is_told_once_a_minute_per_kind() {
         let hub = Hub::default();
-        assert!(hub.may_tell_blocked(1, "cannot_submit_flag", 100));
-        assert!(!hub.may_tell_blocked(1, "cannot_submit_flag", 130));
+        assert!(hub.may_tell(1, "cannot_submit_flag", 100, BLOCKED_NOTICE_COOLDOWN_SECS));
+        assert!(!hub.may_tell(1, "cannot_submit_flag", 130, BLOCKED_NOTICE_COOLDOWN_SECS));
         // Another kind, or another player, is its own count.
-        assert!(hub.may_tell_blocked(1, "cannot_start_instance", 130));
-        assert!(hub.may_tell_blocked(2, "cannot_submit_flag", 130));
-        assert!(hub.may_tell_blocked(1, "cannot_submit_flag", 100 + BLOCKED_NOTICE_COOLDOWN_SECS));
+        assert!(hub.may_tell(1, "cannot_start_instance", 130, BLOCKED_NOTICE_COOLDOWN_SECS));
+        assert!(hub.may_tell(2, "cannot_submit_flag", 130, BLOCKED_NOTICE_COOLDOWN_SECS));
+        assert!(hub.may_tell(1, "cannot_submit_flag", 100 + BLOCKED_NOTICE_COOLDOWN_SECS, BLOCKED_NOTICE_COOLDOWN_SECS));
     }
 
     #[test]

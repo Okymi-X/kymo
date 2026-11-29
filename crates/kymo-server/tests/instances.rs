@@ -1918,8 +1918,55 @@ async fn a_host_without_the_challenges_tag_refuses_it_with_a_clear_message() {
     c.set_state("live").await;
     let (status, body) = c.act(&alice, "POST", id, "").await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(body.to_string().contains("can run windows"), "{body}");
+    // The player gets one short line, with no word about tags, windows or lab hosts.
+    let said = body.to_string();
+    assert!(said.contains("can't start on your VPN"), "{body}");
+    assert!(!said.contains("windows") && !said.contains("lab host"), "{body}");
     assert_eq!(a.runtime.running(), 0);
+}
+
+#[tokio::test]
+async fn players_are_placed_on_a_host_that_can_run_the_events_challenges() {
+    let (a, b) = (lab_host().await, lab_host().await);
+    let c = Ctx::new(roomy()).await;
+    // Lab A comes first and is as empty as Lab B, but it cannot run what the event needs.
+    let ha = c.lab("Lab A", &a, &["docker"]).await;
+    let hb = c.lab("Lab B", &b, &["docker", "windows"]).await;
+    let id = c.challenge(json!({})).await;
+    let (status, body) = c
+        .admin(
+            "PUT",
+            &format!("/admin/challenges/{id}/placement"),
+            Some(json!({ "requires_tag": "windows" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    c.lab_hosts(json!({ "placement": "load_balance", "lab_hosts": [ha, hb] }))
+        .await;
+    let (alice, alice_id) = c.joined("alice").await;
+    let (_, bob_id) = c.joined("bob").await;
+    assert_eq!(c.assigned(alice_id).await, Some(hb), "the tie would have gone to Lab A");
+    assert_eq!(c.assigned(bob_id).await, Some(hb));
+
+    // The player sees both VPNs, and which challenges each one cannot run.
+    let c_title = "Box".to_owned();
+    let view = c.player_view(&alice).await;
+    let hosts = view["hosts"].as_array().unwrap();
+    assert_eq!(hosts.len(), 2, "{view}");
+    let blocked = |host: i64| -> Vec<String> {
+        hosts
+            .iter()
+            .find(|h| h["id"].as_i64() == Some(host))
+            .unwrap()["blocked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t.as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert!(blocked(hb).is_empty(), "{view}");
+    assert_eq!(blocked(ha), vec![c_title], "{view}");
+    assert!(!view.to_string().contains("lab host"), "{view}");
 }
 
 #[tokio::test]

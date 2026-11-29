@@ -12,7 +12,7 @@ import { MyProgress } from '../components/platform/MyProgress'
 import { RulesButton } from '../components/platform/RulesButton'
 import { MyInstances } from '../components/platform/MyInstances'
 import { VpnPanel } from '../components/platform/VpnPanel'
-import { LabServerPanel } from '../components/platform/LabServerPanel'
+import { VpnServers } from '../components/platform/VpnServers'
 import { Scoreboard } from '../components/platform/Scoreboard'
 import { EventCountdown } from '../components/platform/EventCountdown'
 import { Tabs, type TabItem } from '../components/Tabs'
@@ -207,8 +207,14 @@ export function EventPage() {
         <Schedule e={event} />
       </div>
       {live !== 'archived' && <Registration event={event} />}
-      {pooled && event.registered && <LabServerPanel slug={event.slug} lab={lab} />}
-      {event.network_mode === 'vpn' && event.registered && <VpnPanel labHost={labHost} event={event.slug} />}
+      {event.network_mode === 'vpn' && event.registered && <VpnPanel labHost={labHost} event={event.slug} lab={pooled ? lab : undefined} />}
+      {/* Without the private network there is no panel to hold the choice of VPN: it stands alone. */}
+      {event.network_mode !== 'vpn' && pooled && event.registered && (
+        <Panel className="flex flex-col gap-3">
+          <h2 className="text-lg font-semibold tracking-tight">Your VPN</h2>
+          <VpnServers slug={event.slug} lab={lab} />
+        </Panel>
+      )}
       {event.registered && <MyInstances slug={event.slug} />}
       <Tabs<View> items={tabs} value={view} label="Event" onChange={(v) => setParams({ view: v }, { replace: true })}>
         {view === 'challenges' &&

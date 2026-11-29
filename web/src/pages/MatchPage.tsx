@@ -205,7 +205,7 @@ export function MatchBoard({ slug, matchId: id, embedded = false }: { slug: stri
           </div>
         ))}
       </div>
-      {event.data?.network_mode === 'vpn' && view.you !== null && <VpnPanel labHost={labHost} event={slug} />}
+      {event.data?.network_mode === 'vpn' && view.you !== null && <VpnPanel labHost={labHost} event={slug} lab={pooled ? lab : undefined} />}
       <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm" aria-label="Round">
         {view.round && (
           <div className="flex gap-1.5">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadTone, move, parseTags, toggle } from './labPool'
+import { blockedText, loadTone, move, parseTags, toggle } from './labPool'
 
 describe('lab pool', () => {
   it('reads the load as calm, past the threshold, or full', () => {
@@ -25,5 +25,15 @@ describe('lab pool', () => {
   it('reads tags typed with commas or spaces', () => {
     expect(parseTags(' Docker, vm  windows,docker ')).toEqual(['docker', 'vm', 'windows'])
     expect(parseTags('')).toEqual([])
+  })
+})
+
+describe('blockedText', () => {
+  it('says all challenges when nothing is blocked', () => {
+    expect(blockedText([])).toBe('All challenges')
+  })
+  it('gives only the count of what a VPN cannot run', () => {
+    expect(blockedText(['Windows AD'])).toBe("1 can't run")
+    expect(blockedText(['A', 'B', 'C'])).toBe("3 can't run")
   })
 })

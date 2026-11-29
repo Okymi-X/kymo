@@ -2,17 +2,23 @@
 
 import type { InstanceMode, Placement } from '../api/platformTypes'
 
-export const PLACEMENT_LABEL: Record<Placement, string> = {
-  single: 'One lab host',
+/** The ways of spreading players over several hosts. One host or this server is not a way of
+ *  spreading: it is chosen as "Run on" and has no entry here. */
+export type Spread = Exclude<Placement, 'single'>
+
+export const SPREAD_LABEL: Record<Spread, string> = {
   load_balance: 'Load balance',
   fill_first: 'Fill first',
 }
 
-export const PLACEMENT_HINT: Record<Placement, string> = {
-  single: 'Every instance runs on the one lab host chosen above.',
+export const SPREAD_HINT: Record<Spread, string> = {
   load_balance: 'Each new player or team goes to the least full host, so the hosts fill evenly.',
   fill_first: 'New players and teams go to the first host until it reaches the threshold, then to the next one.',
 }
+
+/** The way shown for an event's placement: a single place shows the first way, which is what it
+ *  becomes when the organizer chooses several hosts. */
+export const spreadOf = (placement: Placement): Spread => (placement === 'single' ? 'load_balance' : placement)
 
 export const MODE_LABEL: Record<InstanceMode, string> = {
   dedicated: 'One instance per player or team',
@@ -56,4 +62,10 @@ export function parseTags(text: string): string[] {
     if (t !== '' && !out.includes(t)) out.push(t)
   }
   return out
+}
+
+/** What a VPN cannot run, as a count; the names are one click away. */
+export function blockedText(blocked: string[]): string {
+  if (blocked.length === 0) return 'All challenges'
+  return `${blocked.length} can't run`
 }

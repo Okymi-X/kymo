@@ -1,39 +1,60 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { ChevronDown, Download, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { platform } from '../../api/platform'
+import type { PlayerVpns } from '../../api/platformTypes'
 import { Button, ErrorText } from '../ui'
 import { Panel } from './bits'
+import { VpnServers } from './VpnServers'
 
 const when = (t: number) => new Date(t * 1000).toLocaleDateString([], { dateStyle: 'medium' })
 
 /** How a player gets their own VPN profile for an event whose instances live on private networks. */
-export function VpnPanel({ labHost = null, event }: { labHost?: number | null; event?: string }) {
+export function VpnPanel({ labHost = null, event, lab }: { labHost?: number | null; event?: string; lab?: UseQueryResult<PlayerVpns> }) {
   const client = useQueryClient()
   // Folded once the player has a profile; open until then, so a first visit shows the steps.
   const [toggled, setToggled] = useState<boolean | null>(null)
-  const q = useQuery({ queryKey: ['vpn', labHost], queryFn: () => platform.vpnStatus(labHost) })
+  // The VPN the player just moved to, until they download its profile.
+  const [movedTo, setMovedTo] = useState<string | null>(null)
+  const q = useQuery({ queryKey: ['vpn', labHost], queryFn: () => platform.vpnStatus(labHost), placeholderData: (previous) => previous })
   const download = useMutation({
     mutationFn: () => platform.vpnProfile(labHost, event),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['vpn'] }),
+    onSuccess: () => {
+      setMovedTo(null)
+      void client.invalidateQueries({ queryKey: ['vpn'] })
+    },
   })
   const v = q.data
   if (!v) return null
+  // Choosing another VPN is offered even when the current one is down: it may be the way out.
+  const servers =
+    event && lab ? (
+      <VpnServers
+        slug={event}
+        lab={lab}
+        onSwitched={(name) => {
+          setMovedTo(name)
+          setToggled(true)
+        }}
+      />
+    ) : null
   const open = toggled ?? !v.has_profile
   const setOpen = (next: (prev: boolean) => boolean) => setToggled(next(open))
   if (!v.enabled) {
     return (
-      <Panel>
+      <Panel className="flex flex-col gap-3">
         <p className="text-sm text-muted">This event uses a private network, but its VPN is not available{labHost === null ? ' on this server' : ' on the lab host that runs it'} right now. Try again shortly or ask the organizer.</p>
+        {servers}
       </Panel>
     )
   }
   if (v.available === false) {
     return (
-      <Panel>
+      <Panel className="flex flex-col gap-3">
         <p role="alert" className="text-sm text-danger">
           The VPN for this event is not available right now{v.reason ? `: ${v.reason}` : ''}. Try again shortly or ask the organizer.
         </p>
+        {servers}
       </Panel>
     )
   }
@@ -51,11 +72,17 @@ export function VpnPanel({ labHost = null, event }: { labHost?: number | null; e
         <ChevronDown size={18} aria-hidden="true" className={`shrink-0 text-muted transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       <div id="vpn-details" hidden={!open} className="flex flex-col gap-4">
+        {servers}
         <ol className="ml-5 list-decimal space-y-1 text-sm">
           <li>Install an OpenVPN client (version 2.5 or newer), for example OpenVPN Connect or the <code className="font-mono">openvpn</code> command.</li>
           <li>Download your profile below and import it. Keep the file private: it is your key.</li>
           <li>Connect, then start an instance. Its private address appears on the challenge.</li>
         </ol>
+        {movedTo !== null && (
+          <p role="status" className="rounded-control border border-accent/50 bg-accent/10 p-3 text-sm">
+            You are on {movedTo || 'your new VPN'} now. Download your new profile below and connect with it.
+          </p>
+        )}
         {v.has_profile && (
           <p className="rounded-control border border-line bg-bg p-3 text-sm">
             <strong>Heads up:</strong> downloading a new profile replaces your current one. The old file stops working at once, so only do it if you lost it or it stopped working.

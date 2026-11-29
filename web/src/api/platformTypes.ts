@@ -1156,7 +1156,7 @@ export type PlayerVpns =
       switch_note: string | null
       /** A team switches as a whole, by its captain. */
       team: boolean
-      hosts: { id: number; name: string; tags: string[]; percent: number; available: boolean; mine: boolean }[]
+      hosts: { id: number; name: string; tags: string[]; percent: number; available: boolean; /** Published challenges this VPN cannot run; empty when it runs them all. */ blocked: string[]; mine: boolean }[]
     }
 
 export interface HealthPoint {

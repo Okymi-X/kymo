@@ -81,12 +81,19 @@ pub struct Choice {
     pub percent: u32,
     /// Participants of the event placed there.
     pub assigned: i64,
+    /// Has every tag the event's instance challenges ask for, so nothing a player opens is refused.
+    pub capable: bool,
 }
 
 /// The host a participant is given, among `hosts` in the organizer's order. None when no host
 /// is eligible.
 pub fn choose(placement: &str, fill_threshold: u32, hosts: &[Choice]) -> Option<i64> {
     let open: Vec<&Choice> = hosts.iter().filter(|h| h.eligible).collect();
+    // A host that cannot run every kind of challenge of the event would refuse some of what its
+    // players open, so hosts that can come first. Only when none can does a player go to one that
+    // cannot, rather than to nowhere.
+    let capable: Vec<&Choice> = open.iter().copied().filter(|h| h.capable).collect();
+    let open = if capable.is_empty() { open } else { capable };
     // `min_by_key` keeps the first of equals, so a full tie goes to the earlier host.
     let least = || {
         open.iter()
@@ -124,6 +131,8 @@ pub struct PoolHost {
     pub participants: i64,
     /// Takes new players and starts.
     pub eligible: bool,
+    /// Has every tag the event's instance challenges ask for.
+    pub capable: bool,
     #[serde(skip)]
     pub row: LabHostRow,
 }
@@ -135,8 +144,20 @@ impl PoolHost {
             eligible: self.eligible,
             percent: self.percent,
             assigned: self.participants,
+            capable: self.capable,
         }
     }
+}
+
+/// The tags the event's instance challenges ask of a lab host (`vm`, `windows`, `gpu`), for the
+/// challenges that are not retired.
+pub async fn required_tags(state: &AppState, event_id: i64) -> Result<Vec<String>, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT requires_tag FROM challenge WHERE event_id = ? AND requires_instance = 1 AND state <> 'retired' AND requires_tag IS NOT NULL AND requires_tag <> '' ORDER BY requires_tag",
+    )
+    .bind(event_id)
+    .fetch_all(&state.pool)
+    .await?)
 }
 
 /// The average memory of the event's instance challenges, in MiB.
@@ -164,6 +185,7 @@ async fn average_instance_mb(state: &AppState, event_id: i64) -> Result<i64, Api
 pub async fn pool(state: &AppState, event: &EventRow) -> Result<Vec<PoolHost>, ApiError> {
     let ids = event_store::lab_pool(&state.pool, event.id).await?;
     let per_player_mb = average_instance_mb(state, event.id).await?;
+    let required = required_tags(state, event.id).await?;
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
         let row = lab_store::get(&state.pool, id).await?;
@@ -212,6 +234,7 @@ pub async fn pool(state: &AppState, event: &EventRow) -> Result<Vec<PoolHost>, A
             estimated: row.mem_total_mb.is_none(),
             participants,
             eligible: row.enabled && row.placement_enabled && healthy && !at_guard,
+            capable: required.iter().all(|tag| row.has_tag(tag)),
             row,
         });
     }
@@ -277,6 +300,8 @@ async fn places(state: &AppState, event: &EventRow) -> Result<bool, ApiError> {
 }
 
 const ALL_FULL: &str = "All VPNs are full right now. Try again in a few minutes.";
+const CANNOT_START_HERE: &str = "This challenge can't start on your VPN.";
+const SWITCH_TO_START: &str = "Switch to another VPN to start this challenge.";
 
 /// Picks a host for a participant and records it. Serialized by the platform's write lock, so
 /// two first requests of one participant cannot land on two hosts.
@@ -466,9 +491,22 @@ pub async fn host_for(
     if let (Some(tag), Some(id)) = (challenge.requires_tag.as_deref(), host) {
         let row = lab_store::get(&state.pool, id).await?;
         if !row.has_tag(tag) {
-            return Err(ApiError::Conflict(format!(
-                "This challenge needs a VPN that can run {tag}, and yours cannot. Switch to a VPN that has it."
-            )));
+            // The player gets one short line; the organizers get the reason and what to fix.
+            crate::notify::hooks::lab_host_lacks_tag(state, event, &row, tag, &challenge.title).await;
+            let elsewhere = event.pooled()
+                && event.host_switching
+                && pool(state, event)
+                    .await?
+                    .iter()
+                    .any(|h| h.id != id && h.eligible && h.row.has_tag(tag));
+            return Err(ApiError::Conflict(
+                if elsewhere {
+                    SWITCH_TO_START
+                } else {
+                    CANNOT_START_HERE
+                }
+                .into(),
+            ));
         }
     }
     Ok(host)
@@ -527,6 +565,13 @@ pub async fn view(state: &AppState, event: &EventRow, scorer: Scorer) -> Result<
     }
     let current = host_of(state, event, scorer).await.ok().flatten();
     let hosts = pool(state, event).await?;
+    // The published challenges that need a tag, so each VPN can say which ones it cannot run.
+    let tagged: Vec<(String, String)> = sqlx::query_as(
+        "SELECT title, requires_tag FROM challenge WHERE event_id = ? AND requires_instance = 1 AND state = 'published' AND requires_tag IS NOT NULL AND requires_tag <> '' ORDER BY title",
+    )
+    .bind(event.id)
+    .fetch_all(&state.pool)
+    .await?;
     let busy = live_runs(state, event.id, scorer).await? > 0;
     let note = if !event.host_switching {
         Some("The organizers chose your VPN for you.")
@@ -545,8 +590,16 @@ pub async fn view(state: &AppState, event: &EventRow, scorer: Scorer) -> Result<
             "id": h.id,
             "name": h.name,
             "tags": h.tags,
-            "percent": h.percent,
+            // What the machine reports now, not the placement estimate (which counts placed
+            // players who run nothing yet at their expected load): the player judges by this.
+            "percent": h.fullness,
             "available": h.eligible,
+            // The titles of the published challenges this VPN cannot run; empty when it runs all.
+            "blocked": tagged
+                .iter()
+                .filter(|(_, tag)| !h.row.has_tag(tag))
+                .map(|(title, _)| title.as_str())
+                .collect::<Vec<_>>(),
             "mine": Some(h.id) == current,
         })).collect::<Vec<_>>(),
     }))
@@ -715,7 +768,32 @@ mod tests {
             eligible: true,
             percent,
             assigned,
+            capable: true,
         }
+    }
+
+    #[test]
+    fn a_host_that_can_run_the_event_is_preferred_even_when_fuller() {
+        let cannot = Choice {
+            capable: false,
+            ..host(1, 0, 0)
+        };
+        let can = host(2, 70, 5);
+        assert_eq!(choose("load_balance", 80, &[cannot.clone(), can.clone()]), Some(2));
+        assert_eq!(choose("fill_first", 80, &[cannot, can]), Some(2));
+    }
+
+    #[test]
+    fn when_no_host_can_run_the_event_the_rest_still_take_players() {
+        let a = Choice {
+            capable: false,
+            ..host(1, 50, 0)
+        };
+        let b = Choice {
+            capable: false,
+            ..host(2, 10, 0)
+        };
+        assert_eq!(choose("load_balance", 80, &[a, b]), Some(2));
     }
 
     #[test]

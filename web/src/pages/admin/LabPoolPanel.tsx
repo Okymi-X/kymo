@@ -3,11 +3,11 @@ import { ArrowDown, ArrowUp } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { platform } from '../../api/platform'
-import type { EventHost, EventInfo, EventLabHostsBody, InstanceMode, Placement } from '../../api/platformTypes'
+import type { EventHost, EventInfo, EventLabHostsBody, InstanceMode } from '../../api/platformTypes'
 import { Loading, Panel, Toggle } from '../../components/platform/bits'
 import { Button, ErrorText, Field, Input, Select } from '../../components/ui'
 import { LoadMeter } from '../../components/platform/LoadMeter'
-import { MODE_LABEL, PLACEMENT_HINT, PLACEMENT_LABEL, move, toggle } from '../../lib/labPool'
+import { MODE_LABEL, SPREAD_HINT, SPREAD_LABEL, move, spreadOf, toggle, type Spread } from '../../lib/labPool'
 
 /** The event's lab hosts, how players are spread over them, and whether instances are shared. */
 export function LabPoolPanel({ event, several }: { event: EventInfo; several: boolean }) {
@@ -31,7 +31,7 @@ export function LabPoolPanel({ event, several }: { event: EventInfo; several: bo
       : null)
   // The choice above ("Run on") decides single or several; here only the way of spreading is picked.
   const draft: EventLabHostsBody | null = base
-    ? { ...base, placement: several ? (base.placement === 'single' ? 'load_balance' : base.placement) : 'single' }
+    ? { ...base, placement: several ? spreadOf(base.placement) : 'single' }
     : null
   const save = useMutation({
     mutationFn: (body: EventLabHostsBody) => platform.setEventLabHosts(event.id, body),
@@ -69,15 +69,13 @@ export function LabPoolPanel({ event, several }: { event: EventInfo; several: bo
         </p>
       )}
       {several && (
-        <Field label="How players are spread" hint={PLACEMENT_HINT[draft.placement]}>
-          <Select className="w-72" value={draft.placement} onChange={(e) => setDraft({ ...draft, placement: e.target.value as Placement })}>
-            {(Object.keys(PLACEMENT_LABEL) as Placement[])
-              .filter((s) => s !== 'single')
-              .map((s) => (
-                <option key={s} value={s}>
-                  {PLACEMENT_LABEL[s]}
-                </option>
-              ))}
+        <Field label="How players are spread" hint={SPREAD_HINT[spreadOf(draft.placement)]}>
+          <Select className="w-72" value={draft.placement} onChange={(e) => setDraft({ ...draft, placement: e.target.value as Spread })}>
+            {(Object.keys(SPREAD_LABEL) as Spread[]).map((s) => (
+              <option key={s} value={s}>
+                {SPREAD_LABEL[s]}
+              </option>
+            ))}
           </Select>
         </Field>
       )}
@@ -108,12 +106,13 @@ export function LabPoolPanel({ event, several }: { event: EventInfo; several: bo
                         {load && (
                           <>
                             <span className="text-xs text-muted">{load.participants} placed</span>
-                            <LoadMeter
-                              percent={load.percent}
-                              threshold={draft.placement === 'fill_first' ? draft.fill_threshold_pct : undefined}
-                              label={`${l.name} fullness${load.estimated ? ', estimated from its instance count' : ''}`}
-                            />
+                            <LoadMeter percent={load.fullness} label={`${l.name} fullness${load.estimated ? ', estimated from its instance count' : ''}`} />
                             {load.estimated && <span className="text-xs text-muted">estimated</span>}
+                            {load.percent !== load.fullness && (
+                              <span className="text-xs text-muted" title="Placed players who run nothing yet count at their expected load when the next player is placed.">
+                                placement counts {load.percent}%
+                              </span>
+                            )}
                           </>
                         )}
                         {on && (
@@ -132,7 +131,7 @@ export function LabPoolPanel({ event, several }: { event: EventInfo; several: bo
                 })}
               </ul>
               <p className="text-xs text-muted">
-                Fullness is the highest of memory, disk and instance slots. Placed players who run nothing yet count at the event's average instance memory times the expected instances below. Set tags, guards and draining on the lab hosts page.
+                Fullness is what the host reports now: the highest of memory, disk and instance slots, the same number the players and the Monitor see. When placing a player, those already placed who run nothing yet also count at the event's average instance memory times the expected instances below (shown as "placement counts"). Set tags, guards and draining on the lab hosts page.
               </p>
             </fieldset>
           )}
