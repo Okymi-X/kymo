@@ -426,3 +426,4 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [x] Flags compare in Unicode NFC (`kymo-jeopardy`, `unicode-normalization`). Test: `composed_and_decomposed_accents_are_the_same_flag`
 - [x] Toasts are drawn inside the open modal dialog, so they are above its backdrop, clickable and read out
 - [x] Reinstating a player who is not registered answers 409 "that player is not registered in this event", not the player-facing 403
+- [x] Release 0.6.0: version bumped so the release workflow publishes (it skips a version whose tag exists). Checks: clippy `-D warnings` workspace, `cargo test --workspace --locked` 703 passed
