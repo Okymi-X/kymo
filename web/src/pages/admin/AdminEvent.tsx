@@ -656,18 +656,19 @@ function JeopardySettingsForm({ eventId }: { eventId: number }) {
   )
 }
 
-type BulkAction = 'publish' | 'retire' | 'delete'
+type BulkAction = 'publish' | 'retire' | 'unpublish' | 'delete'
 
 const bulkLabel: Record<BulkAction, { verb: string; effect: string; why: string }> = {
   publish: { verb: 'Publish', effect: 'Players see them at once.', why: 'already published' },
   retire: { verb: 'Retire', effect: 'Players no longer see them; solves are kept.', why: 'not published' },
+  unpublish: { verb: 'Back to draft', effect: 'Players no longer see them and every running instance stops; solves are kept.', why: 'already a draft' },
   delete: { verb: 'Delete', effect: 'This cannot be undone.', why: 'published (retire first) or already solved' },
 }
 
 /** Which of the chosen challenges an action applies to, the same rules the single editor shows. */
 function bulkPlan(action: BulkAction, chosen: AdminChallenge[], tournament: boolean) {
   const fits = (c: AdminChallenge) =>
-    action === 'publish' ? c.state !== 'published' : action === 'retire' ? c.state === 'published' : c.state !== 'published' && (tournament || c.solves === 0)
+    action === 'publish' ? c.state !== 'published' : action === 'retire' ? c.state === 'published' : action === 'unpublish' ? c.state !== 'draft' : c.state !== 'published' && (tournament || c.solves === 0)
   const run = chosen.filter(fits)
   return { run, skipped: chosen.length - run.length }
 }
@@ -715,6 +716,7 @@ function Challenges({ event }: { event: EventInfo }) {
         try {
           if (action === 'publish') await platform.publishChallenge(c.id)
           else if (action === 'retire') await platform.retireChallenge(c.id)
+          else if (action === 'unpublish') await platform.unpublishChallenge(c.id)
           else await platform.deleteChallenge(c.id)
           ok.push(c.id)
         } catch (err) {
@@ -774,6 +776,9 @@ function Challenges({ event }: { event: EventInfo }) {
           </Button>
           <Button onClick={() => setBulk('retire')} disabled={bulkPlan('retire', chosen, tournament).run.length === 0}>
             Retire
+          </Button>
+          <Button variant="danger" onClick={() => setBulk('unpublish')} disabled={bulkPlan('unpublish', chosen, tournament).run.length === 0}>
+            Back to draft
           </Button>
           <Button variant="danger" onClick={() => setBulk('delete')} disabled={bulkPlan('delete', chosen, tournament).run.length === 0}>
             Delete

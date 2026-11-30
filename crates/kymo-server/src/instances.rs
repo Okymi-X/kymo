@@ -850,6 +850,10 @@ async fn due(
         return Ok(Some(InstanceState::Stopped));
     }
     let challenge = challenge_store::challenge_by_id(&state.pool, row.challenge_id).await?;
+    // A challenge taken back to draft keeps no run.
+    if challenge.state == "draft" {
+        return Ok(Some(InstanceState::Stopped));
+    }
     let (_, retire) = challenge.window();
     if retire.is_some_and(|t| now >= t) {
         return Ok(Some(InstanceState::Stopped));
@@ -951,6 +955,30 @@ pub async fn force_stop(state: &AppState, id: i64) -> Result<InstanceRow, ApiErr
         end_run(state, setup, &row, InstanceState::Stopped).await?;
     }
     store::by_id(&state.pool, id).await
+}
+
+/// Ends every live run of one challenge, whoever owns it, when it goes back to draft. Returns
+/// how many ended and how many could not be stopped (the reaper tries those again, because a
+/// draft challenge's runs are due).
+pub async fn stop_all_of_challenge(state: &AppState, challenge_id: i64) -> (usize, usize) {
+    let Some(setup) = state.instance_setup() else {
+        return (0, 0);
+    };
+    let rows = store::live_of_challenge(&state.pool, challenge_id)
+        .await
+        .unwrap_or_default();
+    let (mut ended, mut failed) = (0, 0);
+    for row in rows {
+        let _guard = state.write_lock.lock().await;
+        match end_run(state, setup, &row, InstanceState::Stopped).await {
+            Ok(()) => ended += 1,
+            Err(e) => {
+                failed += 1;
+                tracing::warn!("stopping instance {} of an unpublished challenge: {e:?}", row.id);
+            }
+        }
+    }
+    (ended, failed)
 }
 
 /// Ends everything a participant runs in an event, for a disqualification: their own instances

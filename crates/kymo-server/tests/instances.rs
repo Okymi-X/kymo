@@ -597,6 +597,26 @@ async fn a_retired_challenge_stops_its_instances_and_refuses_new_ones() {
 }
 
 #[tokio::test]
+async fn unpublishing_a_challenge_makes_it_a_draft_and_stops_every_instance_at_once() {
+    let c = Ctx::new(roomy()).await;
+    let id = c.challenge(json!({})).await;
+    let alice = c.live_player("alice").await;
+    let bob = c.live_player("bob").await;
+    c.set_state("live").await;
+    assert_eq!(c.act(&alice, "POST", id, "").await.0, StatusCode::CREATED);
+    assert_eq!(c.act(&bob, "POST", id, "").await.0, StatusCode::CREATED);
+    assert_eq!(c.fake.running_count(), 2);
+
+    let (status, body) = c
+        .admin("POST", &format!("/admin/challenges/{id}/unpublish"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "draft");
+    assert_eq!(c.fake.running_count(), 0, "no waiting for the reaper");
+    assert_eq!(c.act(&alice, "POST", id, "").await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn orphaned_containers_are_removed_but_live_ones_are_kept() {
     let c = Ctx::new(roomy()).await;
     let id = c.challenge(json!({})).await;

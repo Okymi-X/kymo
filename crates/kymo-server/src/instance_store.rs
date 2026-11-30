@@ -355,6 +355,19 @@ pub async fn by_id(pool: &SqlitePool, id: i64) -> Result<InstanceRow, ApiError> 
         .await?)
 }
 
+/// Every run of one challenge that is starting or running, for every player and team.
+pub async fn live_of_challenge(
+    pool: &SqlitePool,
+    challenge_id: i64,
+) -> Result<Vec<InstanceRow>, ApiError> {
+    Ok(sqlx::query_as(
+        "SELECT * FROM instance WHERE challenge_id = ? AND state IN ('starting', 'running') ORDER BY id",
+    )
+    .bind(challenge_id)
+    .fetch_all(pool)
+    .await?)
+}
+
 pub async fn live(pool: &SqlitePool) -> Result<Vec<InstanceRow>, ApiError> {
     Ok(
         sqlx::query_as("SELECT * FROM instance WHERE state IN ('starting', 'running')")

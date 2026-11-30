@@ -1,5 +1,5 @@
 {
-  "_comment": "A virtual machine players must fix, with a Verifier that releases the flag once every check passes. definition names a directory under the lab host's verifiers directory (see deploy/lab/verifiers/template). The machine and the Verifier each take one private address, so the event must run on the private VPN.",
+  "_comment": "A virtual machine players must fix, with a Verifier that releases the flag once every check passes. definition names a directory under the lab host's verifiers directory (see deploy/lab/verifiers/template). The machine holds no flag, so there is no inject block: the Verifier releases it. The machine and the Verifier each take one private address, so the event must run on the private VPN.",
   "artifact": "ghost-files",
   "runtime": "vm",
   "file": "ghost-files.qcow2",

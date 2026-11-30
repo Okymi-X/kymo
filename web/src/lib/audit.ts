@@ -22,6 +22,7 @@ const KNOWN: Record<string, { label: string; kind: AuditKind }> = {
   challenge_update: { label: 'Challenge edited', kind: 'config' },
   challenge_delete: { label: 'Challenge deleted', kind: 'config' },
   challenge_publish: { label: 'Challenge published', kind: 'event' },
+  challenge_unpublish: { label: 'Challenge moved back to draft', kind: 'event' },
   challenge_retire: { label: 'Challenge retired', kind: 'event' },
   challenge_schedule: { label: 'Challenge scheduled', kind: 'event' },
   hint_create: { label: 'Hint added', kind: 'config' },

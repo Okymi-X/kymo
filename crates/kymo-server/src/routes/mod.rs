@@ -339,6 +339,10 @@ pub fn router(state: AppState) -> Router {
             post(admin_challenges::publish),
         )
         .route(
+            "/admin/challenges/{id}/unpublish",
+            post(admin_challenges::unpublish),
+        )
+        .route(
             "/admin/challenges/{id}/retire",
             post(admin_challenges::retire),
         )

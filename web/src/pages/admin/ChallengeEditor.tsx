@@ -149,7 +149,8 @@ export function ChallengeEditor({ eventId, eventKind, categories, challenges, ev
         ? `${challenge.solves} ${challenge.solves === 1 ? 'player has' : 'players have'} solved it. Keep it as retired instead.`
         : null
   const state = useMutation({
-    mutationFn: (action: 'publish' | 'retire') => (action === 'publish' ? platform.publishChallenge(challenge!.id) : platform.retireChallenge(challenge!.id)),
+    mutationFn: (action: 'publish' | 'retire' | 'unpublish') =>
+      action === 'publish' ? platform.publishChallenge(challenge!.id) : action === 'retire' ? platform.retireChallenge(challenge!.id) : platform.unpublishChallenge(challenge!.id),
     onSuccess: refresh,
   })
 
@@ -178,6 +179,16 @@ export function ChallengeEditor({ eventId, eventKind, categories, challenges, ev
                 {challenge.state === 'published' && (
                   <Button variant="danger" onClick={() => state.mutate('retire')} disabled={state.isPending}>
                     Retire
+                  </Button>
+                )}
+                {challenge.state !== 'draft' && (
+                  <Button
+                    variant="danger"
+                    onClick={() => state.mutate('unpublish')}
+                    disabled={state.isPending}
+                    title="Back to draft: players no longer see it and every running instance stops"
+                  >
+                    Back to draft
                   </Button>
                 )}
                 {confirmDelete ? (

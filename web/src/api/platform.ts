@@ -262,6 +262,7 @@ export const platform = {
   updateChallenge: (id: number, body: ChallengeBody) => request<AdminChallenge>('PUT', `/admin/challenges/${id}`, body),
   deleteChallenge: (id: number) => request<void>('DELETE', `/admin/challenges/${id}`),
   publishChallenge: (id: number) => request<AdminChallenge>('POST', `/admin/challenges/${id}/publish`),
+  unpublishChallenge: (id: number) => request<AdminChallenge>('POST', `/admin/challenges/${id}/unpublish`),
   retireChallenge: (id: number) => request<AdminChallenge>('POST', `/admin/challenges/${id}/retire`),
   testFlag: (id: number, flag: string) => request<{ verdict: Verdict }>('POST', `/admin/challenges/${id}/test`, { flag }),
   addHint: (challenge: number, content: string, cost: number) =>

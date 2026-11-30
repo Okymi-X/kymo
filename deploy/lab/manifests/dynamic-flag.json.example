@@ -1,5 +1,5 @@
 {
-  "_comment": "A container that receives its flag as the environment variable FLAG when it starts, so every player or team gets their own value. Your image has to read FLAG (the sample flag-server image does not; it only shows how the delivery is declared). The flag name must match a flag of the challenge, and the challenge's flag mode must be dynamic.",
+  "_comment": "A container that receives its flag as the environment variable FLAG when it starts, so every player or team gets their own value. Use env ONLY for a service that reads its own variable and gives the player no shell (a web app, an API): the variable stays readable by root in the container (/proc/1/environ). For a machine with a shell, use path/owner/mode files instead (container-with-login.json.example). Your image has to read FLAG (the sample flag-server image does not; it only shows how the delivery is declared). The flag name must match a flag of the challenge, and the challenge's flag mode must be dynamic.",
   "artifact": "localhost/kymo-lab/flag-server:1",
   "runtime": "docker",
   "port": 8000,

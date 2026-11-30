@@ -725,6 +725,27 @@ pub async fn retire(
     Ok(out)
 }
 
+/// Takes a challenge back to draft, for one published by mistake: players no longer see it and
+/// every instance of it stops. Solves are kept. Unlike retire, which leaves it visible.
+pub async fn unpublish(
+    who: Require<needs::ManageChallenges>,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<AdminChallenge>, ApiError> {
+    let out = move_to(&state, id, "draft").await?;
+    let (stopped, failed) = crate::instances::stop_all_of_challenge(&state, id).await;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "challenge_unpublish",
+        "challenge",
+        id,
+        &format!("{} (stopped {stopped}, not stopped {failed})", out.0.title),
+    )
+    .await;
+    Ok(out)
+}
+
 #[derive(Deserialize)]
 pub struct ScheduleBody {
     release_at: Option<i64>,
