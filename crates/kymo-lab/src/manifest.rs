@@ -193,6 +193,15 @@ impl Manifest {
                 .cloned()
                 .collect();
             inject.check(self.is_vm(), &reserved)?;
+            if !self.is_vm()
+                && self.read_only.unwrap_or(true)
+                && inject.flags.iter().any(|f| f.path.is_some())
+            {
+                return Err(
+                    "a flag file in a container needs \"read_only\": false, the file is written into the container's own filesystem"
+                        .into(),
+                );
+            }
         }
         if let Some(verifier) = &self.verifier {
             verifier.check()?;

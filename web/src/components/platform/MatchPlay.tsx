@@ -30,7 +30,7 @@ export function PlayTab({ tournament, teamName }: { tournament: Tournament; team
   if (q.isPending) return <p className="text-muted">Loading your matches</p>
   const ids = q.data?.matches ?? []
   if (ids.length === 0) {
-    return note('No match is waiting for you. A match appears here as soon as both teams are known. If you expected one, ask an organizer to check that your team is on the roster.')
+    return note('No match is waiting for you yet.')
   }
   const current = picked !== null && ids.includes(picked) ? picked : ids[0]
   const name = (slot: { kind: string; team?: number }) => (slot.kind === 'team' && slot.team !== undefined ? teamName(slot.team) : '')

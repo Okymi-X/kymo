@@ -16,13 +16,15 @@ use bollard::models::{
 };
 use bollard::query_parameters::{
     CreateContainerOptionsBuilder, KillContainerOptionsBuilder, ListContainersOptionsBuilder,
-    RemoveContainerOptionsBuilder,
+    DownloadFromContainerOptionsBuilder, RemoveContainerOptionsBuilder,
+    UploadToContainerOptionsBuilder,
 };
+use futures_util::StreamExt;
 
 use crate::error::RuntimeError;
 use crate::hardening::{ALLOWED_CAPS, Hardening};
 use crate::runtime::{
-    InstanceRuntime, LabRoute, Managed, Placement, RuntimeStatus, StartRequest, Started,
+    ContainerFile, InstanceRuntime, LabRoute, Managed, Placement, RuntimeStatus, StartRequest, Started,
     VerifierSpec,
 };
 use crate::spec::InstanceSpec;
@@ -228,6 +230,95 @@ fn base_host_config(spec: &InstanceSpec, hardening: &Hardening) -> HostConfig {
 }
 
 /// Names that end up in API paths and filters stay simple.
+/// One regular file as a tar archive, ready for the daemon's archive upload.
+fn tar_file(name: &str, content: &[u8], mode: u32, uid: u32, gid: u32) -> Vec<u8> {
+    let mut header = [0u8; 512];
+    let put = |header: &mut [u8; 512], at: usize, text: &str| {
+        header[at..at + text.len()].copy_from_slice(text.as_bytes());
+    };
+    put(&mut header, 0, name);
+    put(&mut header, 100, &format!("{:07o}\0", mode & 0o7777));
+    put(&mut header, 108, &format!("{uid:07o}\0"));
+    put(&mut header, 116, &format!("{gid:07o}\0"));
+    put(&mut header, 124, &format!("{:011o}\0", content.len()));
+    put(&mut header, 136, "00000000000\0");
+    header[148..156].copy_from_slice(b"        ");
+    header[156] = b'0';
+    put(&mut header, 257, "ustar\0");
+    put(&mut header, 263, "00");
+    let sum: u32 = header.iter().map(|b| u32::from(*b)).sum();
+    put(&mut header, 148, &format!("{sum:06o}\0 "));
+    let mut tar = header.to_vec();
+    tar.extend_from_slice(content);
+    tar.resize(512 + content.len().div_ceil(512) * 512, 0);
+    tar.extend_from_slice(&[0u8; 1024]);
+    tar
+}
+
+/// The first file of a tar archive: its owner, permissions and content.
+#[derive(Debug, PartialEq, Eq)]
+struct TarEntry {
+    uid: u32,
+    gid: u32,
+    mode: u32,
+    content: Vec<u8>,
+}
+
+fn tar_octal(field: &[u8]) -> Option<u32> {
+    let text = std::str::from_utf8(field).ok()?;
+    u32::from_str_radix(text.trim_matches(|c: char| c == '\0' || c == ' '), 8).ok()
+}
+
+fn tar_first_entry(tar: &[u8]) -> Option<TarEntry> {
+    let header = tar.get(..512)?;
+    let size = tar_octal(&header[124..136])? as usize;
+    Some(TarEntry {
+        mode: tar_octal(&header[100..108])? & 0o7777,
+        uid: tar_octal(&header[108..116])?,
+        gid: tar_octal(&header[116..124])?,
+        content: tar.get(512..512 + size)?.to_vec(),
+    })
+}
+
+/// The id of an account in `/etc/passwd` (field 3) or `/etc/group` (field 3 as well), by name or
+/// as a number. For a user it also gives the primary group.
+fn account_id(table: &str, name: &str) -> Option<(u32, u32)> {
+    if let Ok(id) = name.parse::<u32>() {
+        return Some((id, id));
+    }
+    table.lines().find_map(|line| {
+        let mut parts = line.split(':');
+        (parts.next()? == name).then_some(())?;
+        parts.next()?;
+        let id = parts.next()?.parse().ok()?;
+        let gid = parts.next().and_then(|g| g.parse().ok()).unwrap_or(id);
+        Some((id, gid))
+    })
+}
+
+/// Resolves `user` or `user:group` against the image's own account files.
+fn resolve_owner(owner: &str, passwd: &str, group: &str) -> Option<(u32, u32)> {
+    let (user, group_name) = match owner.split_once(':') {
+        Some((u, g)) => (u, Some(g)),
+        None => (owner, None),
+    };
+    let (uid, primary) = account_id(passwd, user)?;
+    let gid = match group_name {
+        Some(g) => account_id(group, g)?.0,
+        None => primary,
+    };
+    Some((uid, gid))
+}
+
+fn not_placed(path: &str) -> RuntimeError {
+    RuntimeError::Failed(format!("the flag file {path} could not be placed in the container"))
+}
+
+/// A flag file that is not in the container as written, with what differs (never its content).
+fn not_as_written(path: &str, why: &str) -> RuntimeError {
+    RuntimeError::Failed(format!("the flag file {path} is not in the container as written: {why}"))
+}
+
 fn valid_network_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
@@ -360,6 +451,111 @@ impl DockerRuntime {
         Err(route_failed("ip took too long"))
     }
 
+    /// The content of one file of a container, through the daemon's archive download (which
+    /// works on a container that has not started and needs nothing inside the image).
+    async fn read_tar(&self, id: &str, path: &str) -> Result<Vec<u8>, RuntimeError> {
+        let options = DownloadFromContainerOptionsBuilder::new().path(path).build();
+        let mut stream = self.docker.download_from_container(id, Some(options));
+        let mut tar = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            tar.extend_from_slice(&chunk.map_err(failed)?);
+        }
+        Ok(tar)
+    }
+
+    /// The image's `/etc/passwd` and `/etc/group`, when a file names an owner; empty otherwise.
+    async fn accounts(
+        &self,
+        id: &str,
+        files: &[ContainerFile],
+    ) -> Result<(String, String), RuntimeError> {
+        if !files.iter().any(|f| f.owner.is_some()) {
+            return Ok((String::new(), String::new()));
+        }
+        let mut tables = Vec::new();
+        for path in ["/etc/passwd", "/etc/group"] {
+            let tar = self.read_tar(id, path).await?;
+            tables.push(
+                tar_first_entry(&tar)
+                    .map(|e| String::from_utf8_lossy(&e.content).into_owned())
+                    .unwrap_or_default(),
+            );
+        }
+        let group = tables.pop().unwrap_or_default();
+        let passwd = tables.pop().unwrap_or_default();
+        Ok((passwd, group))
+    }
+
+    /// Writes the flag files into a created container, before its service runs, owned by the
+    /// accounts the image defines.
+    async fn put_files(&self, id: &str, files: &[ContainerFile]) -> Result<(), RuntimeError> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let (passwd, group) = self.accounts(id, files).await?;
+        for file in files {
+            let Some((dir, name)) = file.path.rsplit_once('/') else {
+                return Err(not_placed(&file.path));
+            };
+            let mode = u32::from_str_radix(&file.mode, 8).map_err(|_| not_placed(&file.path))?;
+            let (uid, gid) = match &file.owner {
+                Some(owner) => resolve_owner(owner, &passwd, &group).ok_or_else(|| {
+                    RuntimeError::Failed(format!(
+                        "the owner {owner} of {} is not an account of the image",
+                        file.path
+                    ))
+                })?,
+                None => (0, 0),
+            };
+            let dir = if dir.is_empty() { "/" } else { dir };
+            let archive = tar_file(name, file.content.as_bytes(), mode, uid, gid);
+            let options = UploadToContainerOptionsBuilder::new().path(dir).build();
+            self.docker
+                .upload_to_container(id, Some(options), bollard::body_full(archive.into()))
+                .await
+                .map_err(|e| {
+                    RuntimeError::Failed(format!(
+                        "the flag file {} could not be written into the container ({e})",
+                        file.path
+                    ))
+                })?;
+        }
+        Ok(())
+    }
+
+    /// Once the container runs: reads every flag file back and checks it holds exactly the flag,
+    /// with the owner and permissions the manifest asked for. A start whose flag is not in place
+    /// must not reach a player.
+    async fn settle_files(&self, id: &str, files: &[ContainerFile]) -> Result<(), RuntimeError> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let (passwd, group) = self.accounts(id, files).await?;
+        for file in files {
+            let found = self
+                .read_tar(id, &file.path)
+                .await
+                .map_err(|e| not_as_written(&file.path, &format!("it cannot be read ({e})")))?;
+            let entry = tar_first_entry(&found)
+                .ok_or_else(|| not_as_written(&file.path, "it is not a regular file"))?;
+            let want_mode = u32::from_str_radix(&file.mode, 8).unwrap_or(0);
+            let want_owner = match &file.owner {
+                Some(owner) => resolve_owner(owner, &passwd, &group),
+                None => Some((0, 0)),
+            };
+            if entry.content != file.content.as_bytes() {
+                return Err(not_as_written(&file.path, "the content differs"));
+            }
+            if entry.mode != want_mode {
+                return Err(not_as_written(&file.path, "the permissions differ"));
+            }
+            if Some((entry.uid, entry.gid)) != want_owner {
+                return Err(not_as_written(&file.path, "the owner differs"));
+            }
+        }
+        Ok(())
+    }
+
     async fn start_lab(
         &self,
         request: &StartRequest,
@@ -404,6 +600,10 @@ impl DockerRuntime {
             .create_container(Some(options), body)
             .await
             .map_err(failed)?;
+        if let Err(e) = self.put_files(&created.id, &request.files).await {
+            let _ = self.stop(&created.id).await;
+            return Err(e);
+        }
         if let Err(e) = self
             .docker
             .start_container(
@@ -414,6 +614,10 @@ impl DockerRuntime {
         {
             let _ = self.stop(&created.id).await;
             return Err(failed(e));
+        }
+        if let Err(e) = self.settle_files(&created.id, &request.files).await {
+            let _ = self.stop(&created.id).await;
+            return Err(e);
         }
         Ok(Started::new(created.id, spec.port, Some(ip.to_owned())))
     }
@@ -546,6 +750,10 @@ impl DockerRuntime {
                 return Err(failed(e));
             }
         };
+        if let Err(e) = self.put_files(&created.id, &request.files).await {
+            let _ = self.stop(&created.id).await;
+            return Err(e);
+        }
         if let Err(e) = self
             .docker
             .start_container(
@@ -556,6 +764,10 @@ impl DockerRuntime {
         {
             let _ = self.stop(&created.id).await;
             return Err(failed(e));
+        }
+        if let Err(e) = self.settle_files(&created.id, &request.files).await {
+            let _ = self.stop(&created.id).await;
+            return Err(e);
         }
         let inspected = self
             .docker
@@ -1130,6 +1342,38 @@ mod tests {
             env: vec![],
             read_only: true,
         }
+    }
+
+    #[test]
+    fn a_flag_file_is_a_valid_tar_entry() {
+        let tar = tar_file("user.txt", b"KYMO{x}\n", 0o640, 1000, 1001);
+        assert_eq!(tar.len(), 512 + 512 + 1024);
+        assert_eq!(&tar[0..8], b"user.txt");
+        assert_eq!(&tar[100..107], b"0000640");
+        assert_eq!(&tar[124..135], b"00000000010");
+        assert_eq!(&tar[257..262], b"ustar");
+        let sum: u32 = tar[..512]
+            .iter()
+            .enumerate()
+            .map(|(i, b)| if (148..156).contains(&i) { 32 } else { u32::from(*b) })
+            .sum();
+        assert_eq!(&tar[148..154], format!("{sum:06o}").as_bytes());
+        assert_eq!(&tar[512..520], b"KYMO{x}\n");
+        let entry = tar_first_entry(&tar).unwrap();
+        assert_eq!((entry.uid, entry.gid, entry.mode), (1000, 1001, 0o640));
+        assert_eq!(entry.content, b"KYMO{x}\n");
+    }
+
+    #[test]
+    fn an_owner_is_resolved_from_the_images_accounts() {
+        let passwd = "root:x:0:0:root:/root:/bin/bash\nctf:x:1000:1000::/home/ctf:/bin/bash\n";
+        let group = "root:x:0:\nctf:x:1000:\nops:x:2000:\n";
+        assert_eq!(resolve_owner("ctf", passwd, group), Some((1000, 1000)));
+        assert_eq!(resolve_owner("ctf:ops", passwd, group), Some((1000, 2000)));
+        assert_eq!(resolve_owner("root:root", passwd, group), Some((0, 0)));
+        assert_eq!(resolve_owner("501:502", passwd, group), Some((501, 502)));
+        assert_eq!(resolve_owner("nobody", passwd, group), None);
+        assert_eq!(resolve_owner("ctf:nogroup", passwd, group), None);
     }
 
     #[test]

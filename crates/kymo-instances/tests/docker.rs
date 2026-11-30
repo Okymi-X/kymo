@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use kymo_instances::docker::DockerRuntime;
-use kymo_instances::{InstanceRuntime, InstanceSpec, RuntimeStatus, StartRequest};
+use kymo_instances::{ContainerFile, InstanceRuntime, InstanceSpec, RuntimeStatus, StartRequest};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -102,4 +102,51 @@ async fn a_real_container_starts_answers_isolated_and_is_removed() {
         .await
         .expect("the same instance id can start again");
     runtime.stop(&again.handle).await.unwrap();
+}
+
+/// Flag files, written before the service starts and read back once it runs. Skipped unless
+/// `KYMO_TEST_LOGIN_IMAGE` names an image with a `ctf` account and a `/home/ctf` directory (the
+/// `ssh-user-root` test image). The image needs a writable root, so `read_only` is false.
+#[tokio::test]
+async fn flag_files_are_placed_with_their_owner_and_a_wrong_owner_leaves_nothing_behind() {
+    let Ok(image) = std::env::var("KYMO_TEST_LOGIN_IMAGE") else {
+        eprintln!("skipped: set KYMO_TEST_LOGIN_IMAGE to run against a daemon");
+        return;
+    };
+    let runtime = DockerRuntime::connect("127.0.0.1").expect("connect to the daemon");
+    let spec = InstanceSpec {
+        image,
+        port: 22,
+        cpu_millis: 250,
+        memory_mb: 128,
+        pids: 128,
+        ttl_secs: 120,
+        env: Vec::new(),
+        read_only: false,
+    };
+    let file = |path: &str, owner: Option<&str>, mode: &str| ContainerFile {
+        path: path.into(),
+        content: "TEST{from_the_lab_host}\n".into(),
+        owner: owner.map(str::to_owned),
+        mode: mode.into(),
+    };
+
+    let mut request = StartRequest::new(format!("fl{}", std::process::id()), spec.clone());
+    request.files = vec![
+        file("/home/ctf/user.txt", Some("ctf:ctf"), "0640"),
+        file("/root/root.txt", Some("root:root"), "0600"),
+    ];
+    let started = runtime.start(&request).await.expect("start with flag files");
+    assert_eq!(
+        runtime.status(&started.handle).await.unwrap(),
+        RuntimeStatus::Running
+    );
+    runtime.stop(&started.handle).await.unwrap();
+
+    // An owner the image does not have: the start is refused and no container stays.
+    let mut bad = StartRequest::new(format!("fb{}", std::process::id()), spec);
+    bad.files = vec![file("/home/ctf/user.txt", Some("nobody-here"), "0640")];
+    assert!(runtime.start(&bad).await.is_err());
+    let left = runtime.list_managed().await.unwrap();
+    assert!(left.iter().all(|m| m.instance_id != bad.instance_id));
 }

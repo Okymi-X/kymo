@@ -41,6 +41,29 @@ pub struct LabRoute {
     pub via: String,
 }
 
+/// A file the runtime puts into a container before its service starts: a flag, with the owner
+/// and permissions it needs. It is never stored and its content never appears in a log.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContainerFile {
+    /// Absolute path inside the container. Its directory must exist in the image.
+    pub path: String,
+    pub content: String,
+    /// `user` or `user:group`, names from the image's own accounts. `None` leaves it to root.
+    pub owner: Option<String>,
+    /// Octal permissions, for example `0640`.
+    pub mode: String,
+}
+
+impl std::fmt::Debug for ContainerFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContainerFile")
+            .field("path", &self.path)
+            .field("owner", &self.owner)
+            .field("mode", &self.mode)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct StartRequest {
     /// Platform side id, stored as a label so orphans can be found after a crash.
@@ -53,6 +76,9 @@ pub struct StartRequest {
     /// Who and what this instance is for (event, challenge, owner), kept as labels so a lab
     /// host can tell what it is running and log it.
     pub meta: Vec<(String, String)>,
+    /// Files written into the container before it starts, then checked once it runs. The
+    /// start fails, and nothing is left behind, when one cannot be placed.
+    pub files: Vec<ContainerFile>,
 }
 
 impl StartRequest {
@@ -64,6 +90,7 @@ impl StartRequest {
             placement: Placement::Published,
             name: None,
             meta: Vec::new(),
+            files: Vec::new(),
         }
     }
 }
@@ -552,6 +579,7 @@ mod tests {
 
     fn lab_request(network: &str, ip: &str) -> StartRequest {
         StartRequest {
+            files: Vec::new(),
             instance_id: "9".into(),
             spec: spec(),
             placement: Placement::Lab {

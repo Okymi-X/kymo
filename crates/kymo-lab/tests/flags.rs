@@ -72,6 +72,7 @@ fn client(f: &Fixture) -> RemoteRuntime {
 
 fn request(id: &str, name: &str) -> StartRequest {
     StartRequest {
+        files: Vec::new(),
         instance_id: id.into(),
         spec: spec(),
         placement: Placement::Published,

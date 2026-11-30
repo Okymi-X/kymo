@@ -687,6 +687,7 @@ async fn begin(
         }
     }
     let request = StartRequest {
+        files: Vec::new(),
         instance_id: run_id.to_string(),
         spec,
         placement,

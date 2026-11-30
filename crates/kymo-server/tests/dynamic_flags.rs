@@ -1322,21 +1322,6 @@ async fn sharing_a_flag_sanctions_the_giver_and_the_user() {
     );
 
     // The rules say both sides are sanctioned.
-    let (_, rules) = call(
-        &c.w.app,
-        "GET",
-        &format!("/api/v1/events/{}/rules", c.slug),
-        Some(&alice),
-        None,
-    )
-    .await;
-    assert!(
-        rules["fair_play"]
-            .as_str()
-            .is_some_and(|t| t.contains("both are sanctioned")),
-        "{rules}"
-    );
-
     // Past the warnings, both are sanctioned.
     let (_, second) = c.submit(&bob, id, "KYMO{box_aaaa1111}").await;
     assert_eq!(second["sharing"]["status"], "banned", "{second}");

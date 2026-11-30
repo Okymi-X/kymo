@@ -9,7 +9,7 @@ import { RulesDialog } from './RulesDialog'
 export function RulesButton({ slug }: { slug: string }) {
   const [open, setOpen] = useState(false)
   const q = useQuery({ queryKey: ['rules', slug], queryFn: () => platform.eventRules(slug), staleTime: 60_000, retry: false })
-  if (!q.data || (q.data.body.trim() === '' && !q.data.fair_play)) return null
+  if (!q.data || (q.data.body.trim() === '')) return null
   return (
     <>
       <Button onClick={() => setOpen(true)} className="h-8 px-3 text-sm">

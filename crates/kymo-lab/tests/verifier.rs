@@ -107,6 +107,7 @@ async fn start(with_definition: bool) -> Fixture {
 
 fn request(name: &str, ip: &str) -> StartRequest {
     StartRequest {
+        files: Vec::new(),
         instance_id: "1".into(),
         spec: spec(),
         placement: Placement::Lab {

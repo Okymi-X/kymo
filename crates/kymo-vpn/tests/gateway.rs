@@ -205,6 +205,7 @@ async fn scenario(env: Env) {
         let flag_ip = labs.instance_slots(&lab)[0];
         let started = runtime
             .start(&StartRequest {
+                files: Vec::new(),
                 instance_id: format!("test{t}{i}"),
                 spec: spec.clone(),
                 placement: Placement::Lab {

@@ -675,6 +675,7 @@ async fn a_lab_host_runs_a_virtual_machine_through_its_api_from_preparation_to_e
     let client = RemoteRuntime::new(&url, TOKEN, None, "127.0.0.1").unwrap();
 
     let request = |id: &str, name: &str| StartRequest {
+        files: Vec::new(),
         instance_id: id.into(),
         spec: kymo_instances::InstanceSpec {
             image: "box".into(),

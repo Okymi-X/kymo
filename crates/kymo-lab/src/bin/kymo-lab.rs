@@ -426,8 +426,12 @@ fn check_flag_delivery(s: &Settings) -> Result<(), String> {
                 inject.flags.len(),
                 if m.is_vm() {
                     "in files over SSH"
-                } else {
+                } else if inject.flags.iter().all(|f| f.path.is_some()) {
+                    "in files before the container starts"
+                } else if inject.flags.iter().all(|f| f.path.is_none()) {
                     "in environment variables"
+                } else {
+                    "in files and environment variables"
                 }
             );
             if let Some(key) = &inject.ssh_key

@@ -508,13 +508,6 @@ async fn each_event_has_its_own_rules() {
         (&gone["title"], &gone["body"]),
         (&json!("Rules"), &json!(""))
     );
-    // The platform's own fair play line stays while the event sanctions flag sharing.
-    assert!(
-        gone["fair_play"]
-            .as_str()
-            .is_some_and(|t| t.contains("both are sanctioned")),
-        "{gone}"
-    );
 }
 
 #[tokio::test]

@@ -939,7 +939,6 @@ export interface EventRules {
   title: string
   body: string
   /** Added by the platform when the event sanctions flag sharing: both sides are sanctioned. */
-  fair_play?: string | null
 }
 
 /** Whether the player's tunnel is up right now. `has_profile` is false until they download one. */

@@ -59,7 +59,7 @@ The platform sends the flags; the **manifest** says where each goes, so the plat
 }
 ```
 
-- **Containers** put a flag in an environment variable (`{ "name": "flag", "env": "FLAG" }`).
+- **Containers** get the flag as a file the lab host writes before the service starts (`{ "name": "user", "path": "/home/ctf/user.txt", "owner": "ctf", "mode": "0640" }`). The lab host reads the file back once the container runs and refuses the start if it is not exactly there, so no flag is left in any environment. A service that can only read its flag from a variable may use `{ "name": "flag", "env": "FLAG" }` instead, but then the variable stays in the container's first process: do not use it on a machine where a player gets a shell. A flag file needs `"read_only": false` and an existing directory in the image.
 - **Virtual machines** get a file written over SSH after the guest answers (VirtualBox exports, `.ova`, `.qcow2` and the other image types work the same). If both a key and a password are declared the key is used first. The value is sent on standard input, never in a command line. The instance reports as starting until every file is written, and is removed if it cannot be done in time, so no player gets a machine without its flag.
 - The flag names in the challenge must match the manifest's. A name the manifest has no place for is refused.
 - Manifests may hold an SSH password, so the installer makes them readable by the service group only. Keep keys in `/etc/kymo-lab/keys/`.

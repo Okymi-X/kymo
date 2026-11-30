@@ -55,12 +55,12 @@ pub const TEXTS: &[Text] = &[
         kind: "flag_sharing_warning",
         en: l(
             "Flag sharing warning",
-            "A flag made for one participant of {event} was submitted by another, and you were one of the two. Flags are personal: giving one away and using one are both sanctioned, and another case can get you disqualified.",
+            "A flag was shared in {event} and you were involved. Flags are personal; another case can get you disqualified.",
             "Read the rules",
         ),
         fr: l(
             "Avertissement : partage de flag",
-            "Un flag destiné à un participant de {event} a été envoyé par un autre, et vous étiez l'un des deux. Les flags sont personnels : les donner comme les utiliser est sanctionné, et un nouveau cas peut entraîner votre disqualification.",
+            "Un flag a été partagé dans {event} et vous êtes concerné. Les flags sont personnels ; un nouveau cas peut entraîner votre disqualification.",
             "Lire le règlement",
         ),
     },
@@ -68,12 +68,12 @@ pub const TEXTS: &[Text] = &[
         kind: "flag_sharing_banned",
         en: l(
             "Account banned for flag sharing",
-            "Your account was banned after repeated flag sharing in {event}. Contact the organizers if you think this is a mistake.",
+            "You were banned for repeated flag sharing in {event}.",
             "",
         ),
         fr: l(
             "Compte banni pour partage de flags",
-            "Votre compte a été banni après des partages de flags répétés dans {event}. Contactez les organisateurs si vous pensez qu'il s'agit d'une erreur.",
+            "Vous avez été banni pour partage répété de flags dans {event}.",
             "",
         ),
     },
@@ -81,12 +81,12 @@ pub const TEXTS: &[Text] = &[
         kind: "flag_sharing_disqualified",
         en: l(
             "Disqualified for flag sharing",
-            "You were removed from {event} after repeated flag sharing. Contact the organizers if you think this is a mistake.",
+            "You were removed from {event} for repeated flag sharing.",
             "",
         ),
         fr: l(
             "Disqualifié pour partage de flags",
-            "Vous avez été retiré de {event} après des partages de flags répétés. Contactez les organisateurs si vous pensez qu'il s'agit d'une erreur.",
+            "Vous avez été retiré de {event} pour partage répété de flags.",
             "",
         ),
     },
@@ -108,12 +108,12 @@ pub const TEXTS: &[Text] = &[
         kind: "instance_expiring",
         en: l(
             "Instance stops soon",
-            "Your instance for {challenge} stops in {minutes} minutes. Save your work now; you can start it again afterwards.",
+            "{challenge} stops in {minutes} minutes. Save your work.",
             "Open challenge",
         ),
         fr: l(
             "Instance bientôt arrêtée",
-            "Votre instance pour {challenge} s'arrête dans {minutes} minutes. Sauvegardez votre travail maintenant ; vous pourrez la relancer ensuite.",
+            "{challenge} s'arrête dans {minutes} minutes. Sauvegardez votre travail.",
             "Ouvrir le défi",
         ),
     },
@@ -121,12 +121,12 @@ pub const TEXTS: &[Text] = &[
         kind: "instance_expired",
         en: l(
             "Instance expired",
-            "Your instance for {challenge} reached its time limit and was stopped. Start it again from the challenge if you still need it.",
+            "{challenge} reached its time limit and stopped. Start it again if needed.",
             "Open challenge",
         ),
         fr: l(
             "Instance expirée",
-            "Votre instance pour {challenge} a atteint sa limite de temps et a été arrêtée. Relancez-la depuis le défi si vous en avez encore besoin.",
+            "{challenge} a atteint sa limite de temps. Relancez-la si besoin.",
             "Ouvrir le défi",
         ),
     },
@@ -134,12 +134,12 @@ pub const TEXTS: &[Text] = &[
         kind: "instance_stopped_by_admin",
         en: l(
             "Instance stopped by an organizer",
-            "An organizer stopped your instance for {challenge}. Start it again from the challenge, or ask the organizers why.",
+            "An organizer stopped {challenge}. You can start it again.",
             "Open challenge",
         ),
         fr: l(
             "Instance arrêtée par un organisateur",
-            "Un organisateur a arrêté votre instance pour {challenge}. Relancez-la depuis le défi, ou demandez la raison aux organisateurs.",
+            "Un organisateur a arrêté {challenge}. Vous pouvez la relancer.",
             "Ouvrir le défi",
         ),
     },
@@ -147,12 +147,12 @@ pub const TEXTS: &[Text] = &[
         kind: "instance_failed",
         en: l(
             "Instance could not start",
-            "Your instance for {challenge} could not start. Try again in a few minutes and tell the organizers if it keeps failing.",
+            "{challenge} could not start. Try again in a few minutes.",
             "Open challenge",
         ),
         fr: l(
             "L'instance n'a pas pu démarrer",
-            "Votre instance pour {challenge} n'a pas pu démarrer. Réessayez dans quelques minutes et prévenez les organisateurs si l'échec se répète.",
+            "{challenge} n'a pas pu démarrer. Réessayez dans quelques minutes.",
             "Ouvrir le défi",
         ),
     },
@@ -161,12 +161,12 @@ pub const TEXTS: &[Text] = &[
         kind: "host_assigned",
         en: l(
             "VPN server assigned",
-            "Your challenges in {event} run behind the VPN server {host}. Download your VPN profile before you start.",
+            "You play on VPN {host}. Download your VPN profile.",
             "Open event",
         ),
         fr: l(
             "Serveur VPN attribué",
-            "Vos défis dans {event} passent par le serveur VPN {host}. Téléchargez votre profil VPN avant de commencer.",
+            "Vous jouez sur le VPN {host}. Téléchargez votre profil VPN.",
             "Ouvrir l'événement",
         ),
     },
@@ -213,12 +213,12 @@ pub const TEXTS: &[Text] = &[
         kind: "vpn_profile_changed",
         en: l(
             "VPN profile changed",
-            "Your VPN profile was replaced. Download the new profile and import it before you reconnect.",
+            "Your VPN profile was replaced. Download the new one.",
             "Open event",
         ),
         fr: l(
             "Profil VPN modifié",
-            "Votre profil VPN a été remplacé. Téléchargez le nouveau profil et importez-le avant de vous reconnecter.",
+            "Votre profil VPN a été remplacé. Téléchargez le nouveau.",
             "Ouvrir l'événement",
         ),
     },
@@ -226,12 +226,12 @@ pub const TEXTS: &[Text] = &[
         kind: "vpn_profile_revoked",
         en: l(
             "VPN profile revoked",
-            "Your VPN profile no longer works. Download a new profile from the event page to reconnect.",
+            "Your VPN profile no longer works. Download a new one.",
             "Open event",
         ),
         fr: l(
             "Profil VPN révoqué",
-            "Votre profil VPN ne fonctionne plus. Téléchargez un nouveau profil depuis la page de l'événement pour vous reconnecter.",
+            "Votre profil VPN ne fonctionne plus. Téléchargez-en un nouveau.",
             "Ouvrir l'événement",
         ),
     },
@@ -306,12 +306,12 @@ pub const TEXTS: &[Text] = &[
         kind: "event_paused",
         en: l(
             "{event} is paused",
-            "Play is on hold until the organizers resume the event. Keep this page open: you will be told when it resumes.",
+            "Play is on hold. You will be told when it resumes.",
             "",
         ),
         fr: l(
             "{event} est en pause",
-            "Le jeu est suspendu jusqu'à la reprise de l'événement par les organisateurs. Gardez cette page ouverte : vous serez prévenu de la reprise.",
+            "Le jeu est suspendu. Vous serez prévenu de la reprise.",
             "",
         ),
     },
@@ -341,12 +341,12 @@ pub const TEXTS: &[Text] = &[
         kind: "scoreboard_frozen",
         en: l(
             "Scoreboard freeze in {event}",
-            "The public scoreboard of {event} freezes before the end. Solves after the freeze stay hidden until the event ends.",
+            "The scoreboard of {event} will freeze before the end.",
             "",
         ),
         fr: l(
             "Gel du classement dans {event}",
-            "Le classement public de {event} sera gelé avant la fin. Les résolutions après le gel restent cachées jusqu'à la fin de l'événement.",
+            "Le classement de {event} sera gelé avant la fin.",
             "",
         ),
     },
@@ -394,12 +394,12 @@ pub const TEXTS: &[Text] = &[
         kind: "challenge_points_changed",
         en: l(
             "Points changed: {challenge}",
-            "{challenge} in {event} is now worth {points} points instead of {was}. Scores that include it were recounted.",
+            "{challenge} is now worth {points} points (was {was}).",
             "Open challenge",
         ),
         fr: l(
             "Points modifiés : {challenge}",
-            "{challenge} dans {event} vaut maintenant {points} points au lieu de {was}. Les scores qui l'incluent ont été recalculés.",
+            "{challenge} vaut maintenant {points} points (avant : {was}).",
             "Ouvrir le défi",
         ),
     },
@@ -420,12 +420,12 @@ pub const TEXTS: &[Text] = &[
         kind: "participant_removed",
         en: l(
             "Removed from {event}",
-            "An organizer removed you from {event}. Your past submissions stay on record. Contact the organizers if you think this is a mistake.",
+            "You were removed from {event}.",
             "",
         ),
         fr: l(
             "Retiré de {event}",
-            "Un organisateur vous a retiré de {event}. Vos soumissions passées restent enregistrées. Contactez les organisateurs si vous pensez qu'il s'agit d'une erreur.",
+            "Vous avez été retiré de {event}.",
             "",
         ),
     },
@@ -446,12 +446,12 @@ pub const TEXTS: &[Text] = &[
         kind: "points_changed",
         en: l(
             "Your points changed",
-            "Your score in {event} changed by {points} points after an organizer correction. Open the scoreboard to see where you stand.",
+            "Your score in {event} changed by {points} points.",
             "See scoreboard",
         ),
         fr: l(
             "Vos points ont changé",
-            "Votre score dans {event} a changé de {points} points après une correction des organisateurs. Ouvrez le classement pour voir votre position.",
+            "Votre score dans {event} a changé de {points} points.",
             "Voir le classement",
         ),
     },
@@ -459,12 +459,12 @@ pub const TEXTS: &[Text] = &[
         kind: "solve_revoked",
         en: l(
             "Solves revoked",
-            "An organizer revoked solves in {event} (count: {count}). Your score was updated; ask the organizers if you have questions.",
+            "{count} of your solves in {event} were revoked.",
             "See scoreboard",
         ),
         fr: l(
             "Résolutions annulées",
-            "Un organisateur a annulé des résolutions dans {event} (nombre : {count}). Votre score a été mis à jour ; posez vos questions aux organisateurs.",
+            "{count} de vos résolutions dans {event} ont été annulées.",
             "Voir le classement",
         ),
     },
@@ -604,12 +604,12 @@ pub const TEXTS: &[Text] = &[
         kind: "account_password_changed",
         en: l(
             "Password changed",
-            "Your password was changed and your other sessions were signed out. If this was not you, contact the organizers at once.",
+            "Your password was changed. If this was not you, contact the organizers.",
             "",
         ),
         fr: l(
             "Mot de passe modifié",
-            "Votre mot de passe a été modifié et vos autres sessions ont été fermées. Si ce n'était pas vous, contactez immédiatement les organisateurs.",
+            "Votre mot de passe a été modifié. Si ce n'était pas vous, contactez les organisateurs.",
             "",
         ),
     },
@@ -643,12 +643,12 @@ pub const TEXTS: &[Text] = &[
         kind: "account_disqualified",
         en: l(
             "Disqualified from {event}",
-            "You can no longer play in {event} or appear on its scoreboard. Contact the organizers if you think this is a mistake.",
+            "You were disqualified from {event}.",
             "",
         ),
         fr: l(
             "Disqualifié de {event}",
-            "Vous ne pouvez plus jouer dans {event} ni figurer à son classement. Contactez les organisateurs si vous pensez qu'il s'agit d'une erreur.",
+            "Vous avez été disqualifié de {event}.",
             "",
         ),
     },
@@ -683,12 +683,12 @@ pub const TEXTS: &[Text] = &[
         kind: "match_rescheduled",
         en: l(
             "Match moved",
-            "Your match in {tournament} moved to {time}. Check that you can still play then and tell the organizers if not.",
+            "Your match in {tournament} moved to {time}.",
             "Open match",
         ),
         fr: l(
             "Match déplacé",
-            "Votre match dans {tournament} a été déplacé au {time}. Vérifiez que vous pouvez toujours jouer et prévenez les organisateurs sinon.",
+            "Votre match dans {tournament} a été déplacé au {time}.",
             "Ouvrir le match",
         ),
     },
@@ -696,12 +696,12 @@ pub const TEXTS: &[Text] = &[
         kind: "match_starting_soon",
         en: l(
             "Match starting soon",
-            "Your match in {tournament} starts in {minutes} minutes. Get ready and open the match page.",
+            "Your match in {tournament} starts in {minutes} minutes.",
             "Open match",
         ),
         fr: l(
             "Le match commence bientôt",
-            "Votre match dans {tournament} commence dans {minutes} minutes. Préparez-vous et ouvrez la page du match.",
+            "Votre match dans {tournament} commence dans {minutes} minutes.",
             "Ouvrir le match",
         ),
     },
@@ -722,12 +722,12 @@ pub const TEXTS: &[Text] = &[
         kind: "match_forfeit",
         en: l(
             "Match decided by forfeit",
-            "Your match in {tournament} was decided by forfeit. Contact the organizers if this is wrong.",
+            "Your match in {tournament} was decided by forfeit.",
             "Open match",
         ),
         fr: l(
             "Match décidé par forfait",
-            "Votre match dans {tournament} a été décidé par forfait. Contactez les organisateurs si c'est une erreur.",
+            "Votre match dans {tournament} a été décidé par forfait.",
             "Ouvrir le match",
         ),
     },
@@ -767,12 +767,12 @@ pub const TEXTS: &[Text] = &[
         kind: "rounds_by_hand",
         en: l(
             "Rounds in {tournament} now start on a signal",
-            "From now on the organizers start each round. Your next match opens when they do, and the clock starts then for both sides.",
+            "Organizers now start each round. Your next match opens then.",
             "Open the tournament",
         ),
         fr: l(
             "Les manches de {tournament} démarrent désormais sur signal",
-            "Désormais, les organisateurs lancent chaque manche. Votre prochain match s'ouvre à ce moment-là, et le temps démarre alors pour les deux camps.",
+            "Les organisateurs lancent désormais chaque manche. Votre prochain match s'ouvrira alors.",
             "Ouvrir le tournoi",
         ),
     },

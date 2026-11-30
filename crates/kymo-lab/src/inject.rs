@@ -25,8 +25,9 @@ fn verifier_port() -> u16 {
     DEFAULT_VERIFIER_PORT
 }
 
-/// How the lab host puts a run's flags into an instance. Containers get an environment
-/// variable, virtual machines get a file written over SSH.
+/// How the lab host puts a run's flags into an instance. Containers get a file written before
+/// the service starts (or, for a service that reads one, an environment variable), virtual
+/// machines get a file written over SSH.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inject {
     /// A virtual machine's SSH port.
@@ -55,9 +56,11 @@ pub struct Inject {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlagTarget {
     pub name: String,
-    /// A container: the environment variable that carries it.
+    /// A container, instead of a path: the environment variable that carries it. The variable
+    /// stays in the environment of the container's first process, so use it only for a service
+    /// that reads its flag from the variable. A machine a player logs in to takes a path.
     pub env: Option<String>,
-    /// A virtual machine: the absolute path of the file.
+    /// The absolute path of the file, in a virtual machine or a container.
     pub path: Option<String>,
     /// A virtual machine, instead of a path: a command that receives the flag on its standard
     /// input, for example `docker exec -i web sh -c 'cat > /flag.txt'`. The flag never touches
@@ -239,31 +242,56 @@ impl Inject {
                     }
                 }
             } else {
-                if flag.path.is_some()
-                    || flag.owner.is_some()
-                    || flag.mode.is_some()
-                    || flag.command.is_some()
-                    || flag.remove
-                {
+                if flag.command.is_some() || flag.remove {
                     return Err(format!(
-                        "flag {}: a container takes an env variable; paths are for virtual machines",
+                        "flag {}: a container takes a path or an env variable; command and remove are for virtual machines",
                         flag.name
                     ));
                 }
-                let Some(env) = &flag.env else {
-                    return Err(format!("flag {} needs an env variable", flag.name));
-                };
-                if !env_name_ok(env) {
-                    return Err(format!(
-                        "flag {}: {env} is not a valid variable name",
-                        flag.name
-                    ));
-                }
-                if reserved.contains(env) {
-                    return Err(format!(
-                        "flag {}: {env} is already set by the manifest",
-                        flag.name
-                    ));
+                match (&flag.path, &flag.env) {
+                    (Some(_), Some(_)) => {
+                        return Err(format!(
+                            "flag {}: give a path or an env variable, not both",
+                            flag.name
+                        ));
+                    }
+                    (None, None) => {
+                        return Err(format!("flag {} needs a path or an env variable", flag.name));
+                    }
+                    (Some(path), None) => {
+                        if !path_ok(path) {
+                            return Err(format!(
+                                "flag {}: the path is absolute, without .. and with only letters, digits and / . _ -",
+                                flag.name
+                            ));
+                        }
+                        if flag.owner.as_deref().is_some_and(|o| !owner_ok(o)) {
+                            return Err(format!("flag {}: owner is user or user:group", flag.name));
+                        }
+                        if flag.mode.as_deref().is_some_and(|m| !mode_ok(m)) {
+                            return Err(format!("flag {}: mode is octal, like 0640", flag.name));
+                        }
+                    }
+                    (None, Some(env)) => {
+                        if flag.owner.is_some() || flag.mode.is_some() {
+                            return Err(format!(
+                                "flag {}: owner and mode belong to a path",
+                                flag.name
+                            ));
+                        }
+                        if !env_name_ok(env) {
+                            return Err(format!(
+                                "flag {}: {env} is not a valid variable name",
+                                flag.name
+                            ));
+                        }
+                        if reserved.contains(env) {
+                            return Err(format!(
+                                "flag {}: {env} is already set by the manifest",
+                                flag.name
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -369,6 +397,8 @@ impl GuestPlan {
 pub struct FlagPlan {
     /// Environment variables for a container.
     pub env: Vec<(String, String)>,
+    /// Files for a container, written before it starts.
+    pub container_files: Vec<FileWrite>,
     /// Files for a virtual machine.
     pub files: Vec<FileWrite>,
     /// Flags handed to a command inside a virtual machine.
@@ -444,12 +474,20 @@ pub fn plan_flags(
                             remove: target.remove,
                         });
                     }
+                } else if let Some(path) = &target.path {
+                    plan.container_files.push(FileWrite {
+                        path: path.clone(),
+                        owner: target.owner.clone(),
+                        mode: target.mode.clone().unwrap_or_else(|| "0600".into()),
+                        value: flag.value.clone(),
+                        remove: false,
+                    });
                 } else {
                     plan.env.push((
                         target
                             .env
                             .clone()
-                            .ok_or_else(|| refuse("flag has no env"))?,
+                            .ok_or_else(|| refuse("flag has no path or env"))?,
                         flag.value.clone(),
                     ));
                 }
@@ -621,6 +659,27 @@ mod tests {
     }
 
     #[test]
+    fn a_container_flag_with_a_path_becomes_a_file_and_never_a_variable() {
+        let inject: Inject = serde_json::from_str(
+            r#"{"flags":[{"name":"user","path":"/home/ctf/user.txt","owner":"ctf","mode":"0640"},{"name":"root","path":"/root/root.txt"}]}"#,
+        )
+        .unwrap();
+        let flags = [
+            RunFlag { name: "user".into(), value: "KYMO{u}".into(), deliver: FlagDelivery::Inject },
+            RunFlag { name: "root".into(), value: "KYMO{r}".into(), deliver: FlagDelivery::Inject },
+        ];
+        let plan = plan_flags(&flags, Some(&inject), None, false, None).unwrap();
+        assert!(plan.env.is_empty());
+        assert!(!plan.has_guest_work());
+        assert_eq!(plan.container_files.len(), 2);
+        assert_eq!(plan.container_files[0].owner.as_deref(), Some("ctf"));
+        assert_eq!(plan.container_files[0].mode, "0640");
+        assert_eq!(plan.container_files[1].mode, "0600");
+        // The values stay out of Debug.
+        assert!(!format!("{plan:?}").contains("KYMO{"));
+    }
+
+    #[test]
     fn a_container_flag_becomes_an_environment_variable() {
         let plan = plan_flags(
             &[flag("flag", FlagDelivery::Inject)],
@@ -715,13 +774,20 @@ mod tests {
     fn inject_blocks_are_checked() {
         assert!(container().check(false, &[]).is_ok());
         assert!(machine().check(true, &[]).is_ok());
-        // A container with a path, a machine with an env variable, and mixed settings.
+        // A machine with an env variable, a container with both or with a bad path, and mixed
+        // settings.
         let bad = |json: &str, vm: bool| {
             serde_json::from_str::<Inject>(json)
                 .unwrap()
                 .check(vm, &["MODE".to_owned()])
         };
-        assert!(bad(r#"{"flags":[{"name":"f","path":"/x"}]}"#, false).is_err());
+        assert!(bad(r#"{"flags":[{"name":"f","path":"/home/ctf/user.txt","owner":"ctf","mode":"0640"}]}"#, false).is_ok());
+        assert!(bad(r#"{"flags":[{"name":"f","path":"/x","env":"FLAG"}]}"#, false).is_err());
+        assert!(bad(r#"{"flags":[{"name":"f","path":"relative"}]}"#, false).is_err());
+        assert!(bad(r#"{"flags":[{"name":"f","path":"/x","owner":"a b"}]}"#, false).is_err());
+        assert!(bad(r#"{"flags":[{"name":"f","path":"/x","remove":true}]}"#, false).is_err());
+        assert!(bad(r#"{"flags":[{"name":"f","env":"FLAG","mode":"0640"}]}"#, false).is_err());
+        assert!(bad(r#"{"flags":[{"name":"f"}]}"#, false).is_err());
         assert!(
             bad(
                 r#"{"flags":[{"name":"f","env":"FLAG"}],"user":"root"}"#,

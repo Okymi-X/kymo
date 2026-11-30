@@ -8,10 +8,10 @@ import { Button, ErrorText } from '../ui'
 import { CopyButton, useNow } from './bits'
 
 const failureText: Record<string, string> = {
-  start_failed: 'The instance could not be started. Try again; if it keeps failing, tell an organizer.',
-  never_ready: 'It started but never answered, so it was stopped. Try again.',
-  exited: 'Your instance stopped unexpectedly. Start a new one.',
-  host_lost: 'The server running your instance went down, so you were moved to another one. Download your new VPN profile, reconnect and start again: this start was not counted.',
+  start_failed: 'The instance could not start. Try again.',
+  never_ready: 'It never answered and was stopped. Try again.',
+  exited: 'Your instance stopped. Start a new one.',
+  host_lost: 'Your server went down. Download your new VPN profile, reconnect and start again.',
 }
 
 /** Shown on a private-network challenge when the player has no profile yet. */
@@ -21,7 +21,7 @@ function NeedsProfile({ labHost, onDone }: { labHost: number | null; onDone: () 
     <div role="alert" className="flex flex-col gap-2 rounded-control border border-line bg-bg p-3 text-sm">
       <p className="flex items-start gap-2">
         <AlertTriangle size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-danger" />
-        <span>This event uses a private network. You have no VPN profile yet, so you could not reach your instance. Download it, import it into OpenVPN and connect.</span>
+        <span>You need a VPN profile to reach your instance. Download it and connect.</span>
       </p>
       <Button className="self-start" onClick={() => download.mutate()} disabled={download.isPending}>
         <Download size={15} aria-hidden="true" /> Download my VPN profile

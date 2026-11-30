@@ -70,9 +70,6 @@ async fn visible_event(
 }
 
 /// The rules of an event, for a signed in player. Empty text when it has none.
-/// What the platform itself adds to every event's rules when it sanctions flag sharing.
-pub const FAIR_PLAY: &str = "Flags are personal. When a flag made for one participant is submitted by another, both are sanctioned: the one who gave it and the one who used it.";
-
 pub async fn rules(
     MaybeCaller(caller): MaybeCaller,
     State(state): State<AppState>,
@@ -80,13 +77,9 @@ pub async fn rules(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let event = visible_event(&state, &caller, &slug).await?;
     let rules = rules::get(&state.pool, event.id).await?;
-    let settings = crate::jeopardy_store::settings(&state.pool, event.id).await?;
-    let fair_play =
-        (settings.sharing_action != crate::sharing::SharingAction::Off).then_some(FAIR_PLAY);
     Ok(Json(serde_json::json!({
         "title": rules.title,
         "body": rules.body,
-        "fair_play": fair_play,
     })))
 }
 

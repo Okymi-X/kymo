@@ -25,36 +25,3 @@ export function scoreboardPath(kind: 'jeopardy' | 'tournament', slug: string, si
   if (!signedIn) return `/s/${encodeURIComponent(slug)}`
   return kind === 'tournament' ? `/t/${encodeURIComponent(slug)}` : `/e/${encodeURIComponent(slug)}?view=scoreboard`
 }
-
-/** The rules text as blocks: `# Title` lines are headings, `- ` lines are list items, and blank lines separate paragraphs. */
-export type RulesBlock = { kind: 'heading'; text: string } | { kind: 'list'; items: string[] } | { kind: 'paragraph'; text: string }
-
-export function parseRules(text: string): RulesBlock[] {
-  const blocks: RulesBlock[] = []
-  let paragraph: string[] = []
-  let list: string[] = []
-  const flush = () => {
-    if (paragraph.length > 0) blocks.push({ kind: 'paragraph', text: paragraph.join('\n') })
-    if (list.length > 0) blocks.push({ kind: 'list', items: list })
-    paragraph = []
-    list = []
-  }
-  for (const raw of text.replace(/\r\n/g, '\n').split('\n')) {
-    const line = raw.trimEnd()
-    const heading = /^#{1,3}\s+(.+)$/.exec(line)
-    const item = /^\s*[-*]\s+(.+)$/.exec(line)
-    if (line.trim() === '') flush()
-    else if (heading) {
-      flush()
-      blocks.push({ kind: 'heading', text: heading[1] })
-    } else if (item) {
-      if (paragraph.length > 0) flush()
-      list.push(item[1])
-    } else {
-      if (list.length > 0) flush()
-      paragraph.push(line)
-    }
-  }
-  flush()
-  return blocks
-}

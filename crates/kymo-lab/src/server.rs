@@ -1061,6 +1061,16 @@ impl Lab {
                         .iter()
                         .map(|(k, v)| (k.clone(), v.clone()))
                         .collect(),
+                    files: flag_plan
+                        .container_files
+                        .iter()
+                        .map(|f| kymo_instances::ContainerFile {
+                            path: f.path.clone(),
+                            content: format!("{}\n", f.value),
+                            owner: f.owner.clone(),
+                            mode: f.mode.clone(),
+                        })
+                        .collect(),
                 };
                 self.runtime.start(&start).await
             }

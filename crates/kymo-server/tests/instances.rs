@@ -1289,6 +1289,7 @@ async fn the_reaper_removes_orphans_on_a_lab_host_but_keeps_what_the_platform_ow
 
     // A run the lab host has but the platform does not list, as a crash between the two leaves.
     let orphan = |instance_id: &str, name: &str| kymo_instances::StartRequest {
+        files: Vec::new(),
         instance_id: instance_id.into(),
         spec: InstanceSpecLike::spec(),
         placement: kymo_instances::Placement::Published,

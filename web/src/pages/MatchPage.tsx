@@ -17,7 +17,7 @@ import { formatDuration } from '../lib/duration'
 
 const STATUS: Record<MatchView['status'], string> = {
   waiting: 'The organizer has not assigned challenges to this match yet.',
-  waiting_round: 'This round has not started yet. It opens when the organizer starts it; the challenges appear then.',
+  waiting_round: 'This round has not started yet.',
   open: 'Both sides are answering. Anyone on your team can submit.',
   needs_decision: 'Everything is answered. The result is recorded in a moment; a tie that needs a winner is decided by an organizer.',
   final: 'This match is over.',

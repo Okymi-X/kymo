@@ -11,6 +11,13 @@
   "_comment_cap_add": "Added back after ALL capabilities are dropped, from a fixed allowlist (Docker's default set): AUDIT_WRITE, CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, MKNOD, NET_BIND_SERVICE, NET_RAW, SETFCAP, SETGID, SETPCAP, SETUID, SYS_CHROOT. Anything else (SYS_ADMIN, NET_ADMIN, SYS_PTRACE, SYS_MODULE, DAC_READ_SEARCH...) is refused when the manifest loads, because those are what turn a container escape into a host takeover. Grant only what the image needs; the list above is what sshd plus sudo usually need.",
   "no_new_privileges": false,
   "_comment_no_new_privileges": "false lets setuid programs such as sudo and su work. Default true. A process that breaks out of the container then has root-in-container and the capabilities above, but never privileged mode, devices, host mounts, the Docker socket or the host's namespaces, and it stays on the player's private lab network with no route out.",
+  "inject": {
+    "flags": [
+      { "name": "user", "path": "/home/ctf/user.txt", "owner": "ctf:ctf", "mode": "0640" },
+      { "name": "root", "path": "/root/root.txt", "owner": "root:root", "mode": "0600" }
+    ]
+  },
+  "_comment_inject": "Optional. Gives the machine a user flag and a root flag as files, written before sshd starts and read back once it runs. Nothing is put in the environment, so a player with a shell finds a flag only by reaching its file. Delete this block for a machine with no per-player flag.",
   "memory_mb": 512,
   "cpu_millis": 1000,
   "pids": 256,
