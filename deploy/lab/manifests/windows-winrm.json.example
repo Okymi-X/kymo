@@ -1,0 +1,29 @@
+{
+  "_comment": "A Windows virtual machine whose flags are written over WinRM when a player starts it. The machine must allow NTLM over HTTPS (run deploy/lab/windows/enable-winrm.ps1 once, before exporting the .ova; add -Plain for HTTP and leave out https). The lab host logs in with a password or an NT hash. Set exactly one of password, password_file, nt_hash, nt_hash_file; a file keeps the secret out of the manifest.",
+  "artifact": "windows-box",
+  "runtime": "vm",
+  "file": "windows-box.ova",
+  "ports": [
+    { "name": "winrm", "port": 5986 },
+    { "name": "http", "port": 80 }
+  ],
+  "display": "machine",
+  "memory_mb": 4096,
+  "cpu_millis": 2000,
+  "boot_timeout_secs": 600,
+  "max_ttl_secs": 7200,
+  "inject": {
+    "protocol": "winrm",
+    "https": true,
+    "user": "Administrator",
+    "_comment_user": "Also DOMAIN\\Administrator or Administrator@domain.",
+    "nt_hash_file": "/etc/kymo-lab/keys/windows-box.hash",
+    "_comment_login": "Or \"password_file\": \"/etc/kymo-lab/keys/windows-box.pw\", or \"password\", or \"nt_hash\" (32 hex digits, or LM:NT).",
+    "flags": [
+      { "name": "user", "path": "C:/Users/Public/user.txt", "owner": "ctf", "mode": "0644" },
+      { "name": "root", "path": "C:/Users/Administrator/Desktop/root.txt", "owner": "Administrator", "mode": "0600" }
+    ],
+    "_comment_after": "To close WinRM once the flags are in, so players cannot use it, add: \"after\": [\"Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','Start-Sleep 5; Stop-Service WinRM -Force; Set-Service WinRM -StartupType Disabled'\"]. The machine is booted from the image for each player, so the next start has WinRM again. Do not use it with a file marked remove, which needs WinRM at the end.",
+    "_comment_flags": "Paths start with a drive and use forward slashes. Windows has no Unix modes: the owner may read the file when the owner digit has the read bit, every local user may read it when the last digit has the read bit, and Administrators and SYSTEM always have full control. before and after take PowerShell. An owner must be an account that exists in the machine, otherwise the write fails; leave owner out when there is no such account."
+  }
+}

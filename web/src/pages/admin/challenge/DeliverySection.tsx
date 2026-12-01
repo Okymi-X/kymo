@@ -151,7 +151,11 @@ export function DeliverySection(p: Props) {
 
           {artifact && <ArtifactSummary a={artifact} />}
 
-          {vm ? (
+          {artifact ? (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              <Num label="Lifetime" value={d.ttl} onChange={(v) => p.set('ttl', v)} min={1} error={p.shown.ttl} hint="Seconds, at most the manifest's." />
+            </div>
+          ) : vm ? (
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
               <Num label="Lifetime" value={d.ttl} onChange={(v) => p.set('ttl', v)} min={1} error={p.shown.ttl} hint="Seconds." />
               <Num label="CPU" value={d.cpu} onChange={(v) => p.set('cpu', v)} min={1} error={p.shown.cpu} hint={artifact ? "Millicores. The manifest's value." : 'Millicores. At most what the manifest gives.'} />
@@ -167,7 +171,9 @@ export function DeliverySection(p: Props) {
               <Num label="Lifetime" value={d.ttl} onChange={(v) => p.set('ttl', v)} min={1} error={p.shown.ttl} hint="Seconds." />
             </div>
           )}
-          <p className="text-xs text-muted">The lab host runs the smaller of these numbers and what the manifest allows.</p>
+          <p className="text-xs text-muted">
+            {artifact ? "Port, CPU, memory and processes come from the manifest." : 'The lab host runs the smaller of these numbers and what the manifest allows.'}
+          </p>
           <div className="grid gap-4 sm:grid-cols-2">
             <Num label="Start limit" value={d.maxStarts} onChange={(v) => p.set('maxStarts', v)} min={1} error={p.shown.maxStarts} hint="Starts plus restarts a player gets here. Empty uses the event's default." />
           </div>

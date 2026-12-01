@@ -1236,7 +1236,7 @@ impl Lab {
         inject: Option<&crate::inject::Inject>,
         started: &kymo_instances::Started,
     ) -> (String, u16) {
-        let guest_port = inject.map_or(22, |i| i.port);
+        let guest_port = inject.map_or(22, crate::inject::Inject::port);
         match &request.lab {
             Some(lab) => (lab.ip.clone(), guest_port),
             None => {
@@ -1266,20 +1266,39 @@ impl Lab {
         tokio::spawn(async move {
             let outcome = match inject {
                 Some(inject) => {
-                    let target = crate::ssh::SshTarget {
-                        host,
-                        port,
-                        user: inject.user.clone().unwrap_or_default(),
-                        key: inject.ssh_key.clone().map(std::path::PathBuf::from),
-                        password: inject.ssh_password.clone(),
-                        sudo: inject.sudo,
-                    };
                     let patience = std::time::Duration::from_secs(u64::from(
                         boot_secs.unwrap_or(DEFAULT_BOOT_SECS),
                     ));
-                    crate::ssh::deliver(&target, &plan, patience)
-                        .await
-                        .map_err(|e| e.to_string())
+                    match inject.protocol {
+                        crate::inject::Protocol::Ssh => {
+                            let target = crate::ssh::SshTarget {
+                                host,
+                                port,
+                                user: inject.user.clone().unwrap_or_default(),
+                                key: inject.ssh_key.clone().map(std::path::PathBuf::from),
+                                password: inject.ssh_password.clone(),
+                                sudo: inject.sudo,
+                            };
+                            crate::ssh::deliver(&target, &plan, patience)
+                                .await
+                                .map_err(|e| e.to_string())
+                        }
+                        crate::inject::Protocol::Winrm => match winrm_credential(&inject) {
+                            Ok(credential) => {
+                                let target = crate::winrm::WinrmTarget {
+                                    host,
+                                    port,
+                                    user: inject.user.clone().unwrap_or_default(),
+                                    credential,
+                                    tls: inject.https,
+                                };
+                                crate::winrm::deliver(&target, &plan, patience)
+                                    .await
+                                    .map_err(|e| e.to_string())
+                            }
+                            Err(why) => Err(why),
+                        },
+                    }
                 }
                 None => Err("the manifest has no inject block".to_owned()),
             };
@@ -1851,6 +1870,41 @@ async fn ready(
             vouched: false,
         }),
     }
+}
+
+/// What the lab host logs in to WinRM with: a password or an NT hash, read from its file on the
+/// lab host when there is one. The error never carries the secret.
+fn winrm_credential(inject: &crate::inject::Inject) -> Result<crate::winrm::Credential, String> {
+    use crate::winrm::Credential;
+    let read = |file: &str, what: &str| -> Result<String, String> {
+        let text = std::fs::read_to_string(file)
+            .map_err(|_| format!("the WinRM {what} file in the manifest cannot be read"))?;
+        let text = text.trim_end_matches(['\r', '\n']).to_owned();
+        if text.is_empty() {
+            return Err(format!("the WinRM {what} file in the manifest is empty"));
+        }
+        Ok(text)
+    };
+    let hash = |text: &str| {
+        crate::ntlm::parse_nt_hash(text)
+            .map(Credential::NtHash)
+            .ok_or_else(|| "the WinRM NT hash is not 32 hex digits".to_owned())
+    };
+    if let Some(file) = inject.password_file.as_deref().filter(|f| !f.is_empty()) {
+        return Ok(Credential::Password(read(file, "password")?));
+    }
+    if let Some(file) = inject.nt_hash_file.as_deref().filter(|f| !f.is_empty()) {
+        return hash(&read(file, "NT hash")?);
+    }
+    if let Some(text) = inject.nt_hash.as_deref().filter(|h| !h.is_empty()) {
+        return hash(text);
+    }
+    inject
+        .password
+        .clone()
+        .filter(|p| !p.is_empty())
+        .map(Credential::Password)
+        .ok_or_else(|| "the manifest has no WinRM password or hash".to_owned())
 }
 
 // ---------- the lab host's VPN gateway ----------

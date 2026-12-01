@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LabArtifact, LabCatalog } from '../api/platformTypes'
-import { artifactsFor, challengeType, deliveryOf, deliveryProblems, displayText, manifestDefaults, undeliveredFlags } from './delivery'
+import { artifactsFor, challengeType, deliveryOf, deliveryProblems, displayText, manifestDefaults, undeliveredFlags, withManifestNumbers } from './delivery'
 
 const box = (extra: Partial<LabArtifact> = {}): LabArtifact => ({ artifact: 'web:1', runtime: 'docker', port: 8000, max_ttl_secs: 3600, env_allow: [], ...extra })
 const machine = (extra: Partial<LabArtifact> = {}): LabArtifact => ({ artifact: 'kymera', runtime: 'vm', port: 443, max_ttl_secs: 7200, env_allow: [], memory_mb: 2048, cpu_millis: 2000, ...extra })
@@ -77,5 +77,16 @@ describe('challengeType', () => {
     expect(challengeType({ ...base, kind: 'code' })).toBe('Coding')
     expect(challengeType({ ...base, responder: true, requires_instance: true })).toBe('Responder')
     expect(challengeType({ ...base, requires_instance: true })).toBe('Flag + instance')
+  })
+})
+
+describe('numbers sent for an image the lab host lists', () => {
+  const d = { port: '8000', cpu: '500', memory: '256', pids: '128', ttl: '9000' }
+  it('are the manifest\'s, so a default never shrinks it, and the lifetime stays within it', () => {
+    const a = box({ port: 1337, cpu_millis: 100, memory_mb: 512, pids: 32, max_ttl_secs: 3600 })
+    expect(withManifestNumbers(d, a)).toEqual({ port: '1337', cpu: '100', memory: '512', pids: '32', ttl: '3600' })
+  })
+  it('are left alone when the image is not listed', () => {
+    expect(withManifestNumbers(d, undefined)).toBe(d)
   })
 })

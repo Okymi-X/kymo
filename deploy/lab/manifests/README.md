@@ -18,6 +18,8 @@ detail). `kymo-lab check` validates a manifest after you install it.
 | `judge-c.json.example`, `judge-cpp.json.example`, `judge-node.json.example`, `judge-python.json.example` | One image per language for a coding challenge (a `judge` block: compile, run, timeouts) | `docker` |
 | `responder.json.example` | A machine players must fix, with a Verifier that releases the flag once every check passes | `vm` or `docker` |
 
-Missing for now: a Windows virtual machine example. Everything above targets a Linux target or a
-Linux-only language image; a Windows `.ova` manifest (RDP or WinRM delivery, a Windows-shaped
-`inject` block) is planned for later.
+`windows-winrm.json.example` is a Windows machine whose flags go in over WinRM: `"protocol": "winrm"`,
+a `user`, and one of `password`, `password_file`, `nt_hash` or `nt_hash_file` (the NT hash works as
+well as the password). Run `deploy/lab/windows/enable-winrm.ps1` in the machine before exporting it, and add `"https": true` (port 5986, encrypted); with `-Plain` it uses HTTP on 5985 and the manifest leaves `https` out.
+Paths are `C:/...`; Windows has no Unix modes, so the mode only says whether the owner and every
+local user may read the file.

@@ -262,7 +262,7 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 
 ## Sample manifests index (2026-11-22)
 - [x] `deploy/lab/manifests/README.md`: a table of every sample manifest, what each is for and its runtime, and a note that a Windows virtual machine example is not available yet
-- [ ] A Windows `.ova` sample manifest (RDP or WinRM delivery, a Windows-shaped `inject` block)
+- [x] A Windows `.ova` sample manifest: WinRM delivery (NTLM, password or NT hash), `windows-winrm.json.example`. Untested against a real Windows machine; tested against a stand-in
 
 ## Configurable start budget (2026-11-22)
 - [x] `max_starts` (starts plus restarts a participant gets on a challenge) is now an event-wide

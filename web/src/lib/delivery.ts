@@ -78,6 +78,17 @@ export function manifestDefaults(a: LabArtifact, fallback: VmDefaults): VmDefaul
   }
 }
 
+/**
+ * The numbers to send for an instance whose image the lab host lists: the manifest decides the
+ * port, CPU, memory and processes, so the form does not ask. Sending the manifest's own values
+ * means a stale or default number can never shrink what the manifest gives.
+ */
+export function withManifestNumbers<T extends VmDefaults & { ttl: string }>(d: T, a: LabArtifact | undefined): T {
+  if (!a) return d
+  const m = manifestDefaults(a, d)
+  return { ...d, ...m, ttl: String(Math.min(Number(d.ttl) || a.max_ttl_secs, a.max_ttl_secs)) }
+}
+
 /** How players are told to reach it, in a sentence. A machine defaults to its address with every port open. */
 export function displayText(a: LabArtifact): string {
   const machine = a.display ? a.display === 'machine' : isMachine(a.runtime)

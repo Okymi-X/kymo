@@ -11,9 +11,12 @@ pub mod inject;
 pub mod judge;
 pub mod manifest;
 pub mod naming;
+pub mod ntlm;
 pub mod protocol;
 #[cfg(feature = "server")]
 pub mod ssh;
+#[cfg(feature = "server")]
+pub mod winrm;
 
 #[cfg(feature = "server")]
 pub mod capacity;

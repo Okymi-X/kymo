@@ -7,7 +7,7 @@ import { Modal, ModalBody, ModalCancel, ModalFooter, ModalHeader, modalForm } fr
 import { Pill, Toggle } from '../../components/platform/bits'
 import { Button, ErrorText, Field, Input, Select, Textarea } from '../../components/ui'
 import { resizeRows } from '../../lib/flags'
-import { artifactsFor, deliveryOf, deliveryProblems, findArtifact, isMachine, manifestDefaults, undeliveredFlags, type Delivery } from '../../lib/delivery'
+import { artifactsFor, deliveryOf, deliveryProblems, findArtifact, isMachine, manifestDefaults, undeliveredFlags, withManifestNumbers, type Delivery } from '../../lib/delivery'
 import { flagHint } from '../../lib/platform'
 import { DfirItems } from './DfirItems'
 import { CodeSection } from './challenge/CodeSection'
@@ -109,7 +109,7 @@ export function ChallengeEditor({ eventId, eventKind, categories, challenges, ev
   const refresh = () => void client.invalidateQueries({ queryKey: ['admin-challenges', eventId] })
   const save = useMutation({
     mutationFn: async () => {
-      const body = toBody(d, tournament)
+      const body = toBody(withManifestNumbers(d, artifact), tournament)
       const saved = challenge ? await platform.updateChallenge(challenge.id, body) : await platform.createChallenge(eventId, body)
       if (coding) await platform.putCode(saved.id, toCodeConfig(d))
       // The host is its own call: it has its own checks (the lab host must work with the event's network mode).

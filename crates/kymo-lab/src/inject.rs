@@ -13,28 +13,57 @@ const MAX_PATH: usize = 200;
 const MAX_COMMAND: usize = 500;
 const MAX_COMMANDS: usize = 8;
 const DEFAULT_SSH_PORT: u16 = 22;
+const DEFAULT_WINRM_PORT: u16 = 5985;
+const DEFAULT_WINRM_TLS_PORT: u16 = 5986;
 const DEFAULT_VERIFIER_PORT: u16 = 8080;
 const DEFAULT_VERIFIER_MEMORY_MB: u32 = 128;
 const DEFAULT_VERIFIER_CPU_MILLIS: u32 = 250;
 
-fn ssh_port() -> u16 {
-    DEFAULT_SSH_PORT
+/// The port is chosen by the protocol unless the manifest sets one.
+fn no_port() -> u16 {
+    0
 }
 
 fn verifier_port() -> u16 {
     DEFAULT_VERIFIER_PORT
 }
 
+/// How the lab host reaches a virtual machine to put the flags in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    /// Linux: SSH, with a key or a password.
+    #[default]
+    Ssh,
+    /// Windows: WinRM over HTTP, with the administrator's password.
+    Winrm,
+}
+
 /// How the lab host puts a run's flags into an instance. Containers get a file written before
 /// the service starts (or, for a service that reads one, an environment variable), virtual
-/// machines get a file written over SSH.
+/// machines get a file written over SSH or, for Windows, WinRM.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inject {
-    /// A virtual machine's SSH port.
-    #[serde(default = "ssh_port")]
+    /// A virtual machine's SSH or WinRM port. Left out, it is 22 for SSH and 5985 for WinRM.
+    #[serde(default = "no_port")]
     pub port: u16,
+    /// `ssh` (the default) or `winrm`.
+    #[serde(default)]
+    pub protocol: Protocol,
     /// The account the files are written as (a virtual machine).
     pub user: Option<String>,
+    /// WinRM over HTTPS (port 5986), encrypted by TLS. The machine's certificate is accepted
+    /// as it is, the way an SSH host key is.
+    #[serde(default)]
+    pub https: bool,
+    /// WinRM: the account's password.
+    pub password: Option<String>,
+    /// WinRM: a file on the lab host holding the password, so it stays out of the manifest.
+    pub password_file: Option<String>,
+    /// WinRM: the account's NT hash instead of its password (32 hex digits, or `LM:NT`).
+    pub nt_hash: Option<String>,
+    /// WinRM: a file on the lab host holding the NT hash.
+    pub nt_hash_file: Option<String>,
     /// Path to a private key. Preferred over the password when both are declared.
     pub ssh_key: Option<String>,
     pub ssh_password: Option<String>,
@@ -142,13 +171,31 @@ fn env_name_ok(name: &str) -> bool {
 /// A path that is safe to hand to a shell as one quoted word and cannot climb out of where it
 /// was meant to go.
 fn path_ok(path: &str) -> bool {
-    path.starts_with('/')
+    path_ok_for(path, Protocol::Ssh)
+}
+
+/// A Linux path starts with `/`; a Windows path with a drive letter, written with forward
+/// slashes (`C:/Users/Public/user.txt`).
+fn path_ok_for(path: &str, protocol: Protocol) -> bool {
+    let start = match protocol {
+        Protocol::Ssh => path.starts_with('/'),
+        Protocol::Winrm => {
+            let b = path.as_bytes();
+            b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/'
+        }
+    };
+    start
         && path.len() <= MAX_PATH
         && !path.ends_with('/')
         && path.split('/').all(|part| part != "." && part != "..")
         && path
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
+            .enumerate()
+            .all(|(i, c)| {
+                c.is_ascii_alphanumeric()
+                    || "/._-".contains(c)
+                    || (protocol == Protocol::Winrm && i == 1 && c == ':')
+            })
 }
 
 fn owner_ok(owner: &str) -> bool {
@@ -178,6 +225,16 @@ fn mode_ok(mode: &str) -> bool {
 }
 
 impl Inject {
+    /// The port the lab host connects to.
+    pub fn port(&self) -> u16 {
+        match (self.port, self.protocol) {
+            (0, Protocol::Ssh) => DEFAULT_SSH_PORT,
+            (0, Protocol::Winrm) if self.https => DEFAULT_WINRM_TLS_PORT,
+            (0, Protocol::Winrm) => DEFAULT_WINRM_PORT,
+            (port, _) => port,
+        }
+    }
+
     /// Checks the block for a container (`vm` false) or a virtual machine. `reserved` are the
     /// environment names the manifest already uses.
     pub fn check(&self, vm: bool, reserved: &[String]) -> Result<(), String> {
@@ -213,11 +270,17 @@ impl Inject {
                         return Err(format!("flag {} needs a path or a command", flag.name));
                     }
                     (Some(path), None) => {
-                        if !path_ok(path) {
-                            return Err(format!(
-                                "flag {}: the path is absolute, without .. and with only letters, digits and / . _ -",
-                                flag.name
-                            ));
+                        if !path_ok_for(path, self.protocol) {
+                            return Err(match self.protocol {
+                                Protocol::Ssh => format!(
+                                    "flag {}: the path is absolute, without .. and with only letters, digits and / . _ -",
+                                    flag.name
+                                ),
+                                Protocol::Winrm => format!(
+                                    "flag {}: a Windows path starts with a drive and uses forward slashes, like C:/Users/Public/user.txt, with only letters, digits and / . _ -",
+                                    flag.name
+                                ),
+                            });
                         }
                         if flag.owner.as_deref().is_some_and(|o| !owner_ok(o)) {
                             return Err(format!("flag {}: owner is user or user:group", flag.name));
@@ -311,17 +374,71 @@ impl Inject {
             }
         }
         if vm {
-            if self.port == 0 {
-                return Err("inject.port must be between 1 and 65535".into());
-            }
             if self.user.as_deref().is_none_or(str::is_empty) {
                 return Err("inject needs a user for a virtual machine".into());
             }
-            if self.ssh_key.is_none() && self.ssh_password.is_none() {
-                return Err("inject needs ssh_key or ssh_password".into());
+            match self.protocol {
+                Protocol::Ssh => {
+                    if self.https {
+                        return Err("https is for protocol winrm".into());
+                    }
+                    if self.ssh_key.is_none() && self.ssh_password.is_none() {
+                        return Err("inject needs ssh_key or ssh_password".into());
+                    }
+                    if self.password.is_some()
+                        || self.password_file.is_some()
+                        || self.nt_hash.is_some()
+                        || self.nt_hash_file.is_some()
+                    {
+                        return Err(
+                            "password, password_file, nt_hash and nt_hash_file are for protocol winrm; SSH uses ssh_password".into(),
+                        );
+                    }
+                }
+                Protocol::Winrm => {
+                    let given = [
+                        &self.password,
+                        &self.password_file,
+                        &self.nt_hash,
+                        &self.nt_hash_file,
+                    ]
+                    .iter()
+                    .filter(|v| v.as_deref().is_some_and(|t| !t.is_empty()))
+                    .count();
+                    if given != 1 {
+                        return Err(
+                            "a winrm inject needs exactly one of password, password_file, nt_hash, nt_hash_file".into(),
+                        );
+                    }
+                    if self.nt_hash.as_deref().is_some_and(|h| crate::ntlm::parse_nt_hash(h).is_none()) {
+                        return Err("inject.nt_hash is 32 hex digits, or LM:NT".into());
+                    }
+                    for file in [&self.password_file, &self.nt_hash_file].into_iter().flatten() {
+                        if !file.starts_with('/') {
+                            return Err("password_file and nt_hash_file are absolute paths on the lab host".into());
+                        }
+                    }
+                    if self.ssh_key.is_some() || self.ssh_password.is_some() || self.sudo {
+                        return Err(
+                            "ssh_key, ssh_password and sudo are for SSH; WinRM uses user and password".into(),
+                        );
+                    }
+                    if self.flags.iter().any(|f| f.owner.as_deref().is_some_and(|o| o.contains(':'))) {
+                        return Err("a Windows owner is just the account name, with no group".into());
+                    }
+                }
             }
-        } else if self.user.is_some() || self.ssh_key.is_some() || self.ssh_password.is_some() {
-            return Err("ssh settings in inject are for virtual machines".into());
+        } else if self.user.is_some()
+            || self.ssh_key.is_some()
+            || self.ssh_password.is_some()
+            || self.password.is_some()
+            || self.password_file.is_some()
+            || self.nt_hash.is_some()
+            || self.nt_hash_file.is_some()
+            || self.https
+            || self.protocol != Protocol::Ssh
+        {
+            return Err("ssh and winrm settings in inject are for virtual machines".into());
         }
         Ok(())
     }
@@ -635,6 +752,49 @@ mod tests {
         let empty =
             r#"{"user":"u","ssh_password":"p","after":["  "],"flags":[{"name":"a","path":"/f"}]}"#;
         assert!(check(empty, true).is_err());
+    }
+
+    #[test]
+    fn a_windows_machine_logs_in_with_a_password_or_a_hash_and_uses_drive_paths() {
+        let ok = |json: &str| serde_json::from_str::<Inject>(json).unwrap().check(true, &[]);
+        let flags = r#""flags":[{"name":"root","path":"C:/Users/Administrator/Desktop/root.txt","owner":"Administrator","mode":"0600"}]"#;
+        for login in [
+            r#""password":"pw""#,
+            r#""password_file":"/etc/kymo-lab/keys/ad.pw""#,
+            r#""nt_hash":"74e3ad5b3de0d7500114e727d4f073f9""#,
+            r#""nt_hash":"aad3b435b51404eeaad3b435b51404ee:74e3ad5b3de0d7500114e727d4f073f9""#,
+            r#""nt_hash_file":"/etc/kymo-lab/keys/ad.hash""#,
+        ] {
+            let json = format!(r#"{{"protocol":"winrm","user":"Administrator",{login},{flags}}}"#);
+            assert!(ok(&json).is_ok(), "{json}: {:?}", ok(&json));
+        }
+        let base = |extra: &str| format!(r#"{{"protocol":"winrm","user":"Administrator",{extra},{flags}}}"#);
+        assert!(ok(&base(r#""x":1"#)).is_err(), "no secret at all");
+        assert!(ok(&base(r#""password":"a","nt_hash":"74e3ad5b3de0d7500114e727d4f073f9""#)).is_err(), "only one secret");
+        assert!(ok(&base(r#""nt_hash":"zz""#)).is_err());
+        assert!(ok(&base(r#""password":"a","ssh_key":"/k""#)).is_err());
+        assert!(ok(&base(r#""password_file":"relative""#)).is_err());
+        // An SSH machine takes neither a drive path nor a WinRM secret.
+        let ssh = r#"{"user":"u","ssh_password":"p","flags":[{"name":"a","path":"C:/x/y.txt"}]}"#;
+        assert!(serde_json::from_str::<Inject>(ssh).unwrap().check(true, &[]).is_err());
+        let mixed = r#"{"user":"u","ssh_password":"p","password":"x","flags":[{"name":"a","path":"/x"}]}"#;
+        assert!(serde_json::from_str::<Inject>(mixed).unwrap().check(true, &[]).is_err());
+        let tls = r#"{"user":"u","ssh_password":"p","https":true,"flags":[{"name":"a","path":"/x"}]}"#;
+        assert!(serde_json::from_str::<Inject>(tls).unwrap().check(true, &[]).is_err());
+        let https = format!(r#"{{"protocol":"winrm","https":true,"user":"Administrator","password":"a",{flags}}}"#);
+        assert!(ok(&https).is_ok());
+        // A Windows path needs a drive and no parent steps.
+        let bad = base(r#""password":"a""#).replace("C:/Users", "/Users");
+        assert!(ok(&bad).is_err());
+    }
+
+    #[test]
+    fn the_port_follows_the_protocol_unless_the_manifest_sets_it() {
+        let port = |json: &str| serde_json::from_str::<Inject>(json).unwrap().port();
+        assert_eq!(port(r#"{"flags":[]}"#), 22);
+        assert_eq!(port(r#"{"protocol":"winrm","flags":[]}"#), 5985);
+        assert_eq!(port(r#"{"protocol":"winrm","port":15985,"flags":[]}"#), 15985);
+        assert_eq!(port(r#"{"protocol":"winrm","https":true,"flags":[]}"#), 5986);
     }
 
     #[test]
