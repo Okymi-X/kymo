@@ -139,7 +139,9 @@ fn response(
 /// lab host is only ever a client; this is for tests that stand in for a Windows machine.
 pub fn verify(message: &[u8], hash: &[u8; 16], server_challenge: &[u8; 8]) -> bool {
     let field = |at: usize| -> Option<&[u8]> {
-        let len = usize::from(u16::from_le_bytes(message.get(at..at + 2)?.try_into().ok()?));
+        let len = usize::from(u16::from_le_bytes(
+            message.get(at..at + 2)?.try_into().ok()?,
+        ));
         let offset = u32::from_le_bytes(message.get(at + 4..at + 8)?.try_into().ok()?) as usize;
         message.get(offset..offset.checked_add(len)?)
     };
@@ -150,7 +152,12 @@ pub fn verify(message: &[u8], hash: &[u8; 16], server_challenge: &[u8; 8]) -> bo
         return false;
     }
     let units = |b: &[u8]| -> String {
-        let u: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        let u: Vec<u16> = b
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
         String::from_utf16_lossy(&u)
     };
     let identity = utf16(&format!("{}{}", units(user).to_uppercase(), units(domain)));
@@ -180,8 +187,13 @@ pub fn authenticate(
     );
     let mut nt_response = proof.to_vec();
     nt_response.extend_from_slice(&blob);
-    let accepted =
-        UNICODE | REQUEST_TARGET | NTLM | EXTENDED_SESSION_SECURITY | TARGET_INFO | KEY_128 | KEY_56;
+    let accepted = UNICODE
+        | REQUEST_TARGET
+        | NTLM
+        | EXTENDED_SESSION_SECURITY
+        | TARGET_INFO
+        | KEY_128
+        | KEY_56;
     let flags = challenge.flags & accepted;
     let parts: [Vec<u8>; 6] = [
         vec![0; 24],
@@ -226,14 +238,18 @@ mod tests {
     #[test]
     fn the_nt_hash_of_a_password_is_the_md4_of_its_utf16() {
         // The value MS-NLMP gives for "Password".
-        assert_eq!(hex(&nt_hash("Password")), "a4f49c406510bdcab6824ee7c30fd852");
+        assert_eq!(
+            hex(&nt_hash("Password")),
+            "a4f49c406510bdcab6824ee7c30fd852"
+        );
     }
 
     #[test]
     fn a_hash_is_read_with_or_without_the_lm_half() {
         let plain = parse_nt_hash("a4f49c406510bdcab6824ee7c30fd852").unwrap();
         assert_eq!(hex(&plain), "a4f49c406510bdcab6824ee7c30fd852");
-        let pair = parse_nt_hash("aad3b435b51404eeaad3b435b51404ee:a4f49c406510bdcab6824ee7c30fd852");
+        let pair =
+            parse_nt_hash("aad3b435b51404eeaad3b435b51404ee:a4f49c406510bdcab6824ee7c30fd852");
         assert_eq!(pair, Some(plain));
         assert!(parse_nt_hash("not a hash").is_none());
         assert!(parse_nt_hash("a4f49c406510bdcab6824ee7c30fd85").is_none());
@@ -276,7 +292,14 @@ mod tests {
         let parsed = parse_challenge(&challenge).unwrap();
         assert_eq!(parsed.server_challenge, [7; 8]);
         assert_eq!(parsed.target_info.len(), 4);
-        let a = authenticate(&parsed, &nt_hash("pw"), "Administrator", "", [1; 8], filetime(0));
+        let a = authenticate(
+            &parsed,
+            &nt_hash("pw"),
+            "Administrator",
+            "",
+            [1; 8],
+            filetime(0),
+        );
         assert_eq!(&a[..8], SIGNATURE);
         assert_eq!(a[8..12], 3u32.to_le_bytes());
         assert!(parse_challenge(&a).is_none());

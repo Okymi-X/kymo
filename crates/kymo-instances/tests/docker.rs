@@ -136,7 +136,10 @@ async fn flag_files_are_placed_with_their_owner_and_a_wrong_owner_leaves_nothing
         file("/home/ctf/user.txt", Some("ctf:ctf"), "0640"),
         file("/root/root.txt", Some("root:root"), "0600"),
     ];
-    let started = runtime.start(&request).await.expect("start with flag files");
+    let started = runtime
+        .start(&request)
+        .await
+        .expect("start with flag files");
     assert_eq!(
         runtime.status(&started.handle).await.unwrap(),
         RuntimeStatus::Running

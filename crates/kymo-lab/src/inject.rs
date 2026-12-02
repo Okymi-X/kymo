@@ -188,14 +188,11 @@ fn path_ok_for(path: &str, protocol: Protocol) -> bool {
         && path.len() <= MAX_PATH
         && !path.ends_with('/')
         && path.split('/').all(|part| part != "." && part != "..")
-        && path
-            .chars()
-            .enumerate()
-            .all(|(i, c)| {
-                c.is_ascii_alphanumeric()
-                    || "/._-".contains(c)
-                    || (protocol == Protocol::Winrm && i == 1 && c == ':')
-            })
+        && path.chars().enumerate().all(|(i, c)| {
+            c.is_ascii_alphanumeric()
+                || "/._-".contains(c)
+                || (protocol == Protocol::Winrm && i == 1 && c == ':')
+        })
 }
 
 fn owner_ok(owner: &str) -> bool {
@@ -319,7 +316,10 @@ impl Inject {
                         ));
                     }
                     (None, None) => {
-                        return Err(format!("flag {} needs a path or an env variable", flag.name));
+                        return Err(format!(
+                            "flag {} needs a path or an env variable",
+                            flag.name
+                        ));
                     }
                     (Some(path), None) => {
                         if !path_ok(path) {
@@ -410,12 +410,22 @@ impl Inject {
                             "a winrm inject needs exactly one of password, password_file, nt_hash, nt_hash_file".into(),
                         );
                     }
-                    if self.nt_hash.as_deref().is_some_and(|h| crate::ntlm::parse_nt_hash(h).is_none()) {
+                    if self
+                        .nt_hash
+                        .as_deref()
+                        .is_some_and(|h| crate::ntlm::parse_nt_hash(h).is_none())
+                    {
                         return Err("inject.nt_hash is 32 hex digits, or LM:NT".into());
                     }
-                    for file in [&self.password_file, &self.nt_hash_file].into_iter().flatten() {
+                    for file in [&self.password_file, &self.nt_hash_file]
+                        .into_iter()
+                        .flatten()
+                    {
                         if !file.starts_with('/') {
-                            return Err("password_file and nt_hash_file are absolute paths on the lab host".into());
+                            return Err(
+                                "password_file and nt_hash_file are absolute paths on the lab host"
+                                    .into(),
+                            );
                         }
                     }
                     if self.ssh_key.is_some() || self.ssh_password.is_some() || self.sudo {
@@ -423,8 +433,14 @@ impl Inject {
                             "ssh_key, ssh_password and sudo are for SSH; WinRM uses user and password".into(),
                         );
                     }
-                    if self.flags.iter().any(|f| f.owner.as_deref().is_some_and(|o| o.contains(':'))) {
-                        return Err("a Windows owner is just the account name, with no group".into());
+                    if self
+                        .flags
+                        .iter()
+                        .any(|f| f.owner.as_deref().is_some_and(|o| o.contains(':')))
+                    {
+                        return Err(
+                            "a Windows owner is just the account name, with no group".into()
+                        );
                     }
                 }
             }
@@ -771,7 +787,11 @@ mod tests {
 
     #[test]
     fn a_windows_machine_logs_in_with_a_password_or_a_hash_and_uses_drive_paths() {
-        let ok = |json: &str| serde_json::from_str::<Inject>(json).unwrap().check(true, &[]);
+        let ok = |json: &str| {
+            serde_json::from_str::<Inject>(json)
+                .unwrap()
+                .check(true, &[])
+        };
         let flags = r#""flags":[{"name":"root","path":"C:/Users/Administrator/Desktop/root.txt","owner":"Administrator","mode":"0600"}]"#;
         for login in [
             r#""password":"pw""#,
@@ -783,20 +803,47 @@ mod tests {
             let json = format!(r#"{{"protocol":"winrm","user":"Administrator",{login},{flags}}}"#);
             assert!(ok(&json).is_ok(), "{json}: {:?}", ok(&json));
         }
-        let base = |extra: &str| format!(r#"{{"protocol":"winrm","user":"Administrator",{extra},{flags}}}"#);
+        let base = |extra: &str| {
+            format!(r#"{{"protocol":"winrm","user":"Administrator",{extra},{flags}}}"#)
+        };
         assert!(ok(&base(r#""x":1"#)).is_err(), "no secret at all");
-        assert!(ok(&base(r#""password":"a","nt_hash":"74e3ad5b3de0d7500114e727d4f073f9""#)).is_err(), "only one secret");
+        assert!(
+            ok(&base(
+                r#""password":"a","nt_hash":"74e3ad5b3de0d7500114e727d4f073f9""#
+            ))
+            .is_err(),
+            "only one secret"
+        );
         assert!(ok(&base(r#""nt_hash":"zz""#)).is_err());
         assert!(ok(&base(r#""password":"a","ssh_key":"/k""#)).is_err());
         assert!(ok(&base(r#""password_file":"relative""#)).is_err());
         // An SSH machine takes neither a drive path nor a WinRM secret.
         let ssh = r#"{"user":"u","ssh_password":"p","flags":[{"name":"a","path":"C:/x/y.txt"}]}"#;
-        assert!(serde_json::from_str::<Inject>(ssh).unwrap().check(true, &[]).is_err());
-        let mixed = r#"{"user":"u","ssh_password":"p","password":"x","flags":[{"name":"a","path":"/x"}]}"#;
-        assert!(serde_json::from_str::<Inject>(mixed).unwrap().check(true, &[]).is_err());
-        let tls = r#"{"user":"u","ssh_password":"p","https":true,"flags":[{"name":"a","path":"/x"}]}"#;
-        assert!(serde_json::from_str::<Inject>(tls).unwrap().check(true, &[]).is_err());
-        let https = format!(r#"{{"protocol":"winrm","https":true,"user":"Administrator","password":"a",{flags}}}"#);
+        assert!(
+            serde_json::from_str::<Inject>(ssh)
+                .unwrap()
+                .check(true, &[])
+                .is_err()
+        );
+        let mixed =
+            r#"{"user":"u","ssh_password":"p","password":"x","flags":[{"name":"a","path":"/x"}]}"#;
+        assert!(
+            serde_json::from_str::<Inject>(mixed)
+                .unwrap()
+                .check(true, &[])
+                .is_err()
+        );
+        let tls =
+            r#"{"user":"u","ssh_password":"p","https":true,"flags":[{"name":"a","path":"/x"}]}"#;
+        assert!(
+            serde_json::from_str::<Inject>(tls)
+                .unwrap()
+                .check(true, &[])
+                .is_err()
+        );
+        let https = format!(
+            r#"{{"protocol":"winrm","https":true,"user":"Administrator","password":"a",{flags}}}"#
+        );
         assert!(ok(&https).is_ok());
         // A Windows path needs a drive and no parent steps.
         let bad = base(r#""password":"a""#).replace("C:/Users", "/Users");
@@ -808,8 +855,14 @@ mod tests {
         let port = |json: &str| serde_json::from_str::<Inject>(json).unwrap().port();
         assert_eq!(port(r#"{"flags":[]}"#), 22);
         assert_eq!(port(r#"{"protocol":"winrm","flags":[]}"#), 5985);
-        assert_eq!(port(r#"{"protocol":"winrm","port":15985,"flags":[]}"#), 15985);
-        assert_eq!(port(r#"{"protocol":"winrm","https":true,"flags":[]}"#), 5986);
+        assert_eq!(
+            port(r#"{"protocol":"winrm","port":15985,"flags":[]}"#),
+            15985
+        );
+        assert_eq!(
+            port(r#"{"protocol":"winrm","https":true,"flags":[]}"#),
+            5986
+        );
     }
 
     #[test]
@@ -840,8 +893,16 @@ mod tests {
         )
         .unwrap();
         let flags = [
-            RunFlag { name: "user".into(), value: "KYMO{u}".into(), deliver: FlagDelivery::Inject },
-            RunFlag { name: "root".into(), value: "KYMO{r}".into(), deliver: FlagDelivery::Inject },
+            RunFlag {
+                name: "user".into(),
+                value: "KYMO{u}".into(),
+                deliver: FlagDelivery::Inject,
+            },
+            RunFlag {
+                name: "root".into(),
+                value: "KYMO{r}".into(),
+                deliver: FlagDelivery::Inject,
+            },
         ];
         let plan = plan_flags(&flags, Some(&inject), None, false, None).unwrap();
         assert!(plan.env.is_empty());
@@ -957,11 +1018,35 @@ mod tests {
                 .check(vm, &["MODE".to_owned()])
         };
         assert!(bad(r#"{"flags":[{"name":"f","path":"/home/ctf/user.txt","owner":"ctf","mode":"0640"}]}"#, false).is_ok());
-        assert!(bad(r#"{"flags":[{"name":"f","path":"/x","env":"FLAG"}]}"#, false).is_err());
+        assert!(
+            bad(
+                r#"{"flags":[{"name":"f","path":"/x","env":"FLAG"}]}"#,
+                false
+            )
+            .is_err()
+        );
         assert!(bad(r#"{"flags":[{"name":"f","path":"relative"}]}"#, false).is_err());
-        assert!(bad(r#"{"flags":[{"name":"f","path":"/x","owner":"a b"}]}"#, false).is_err());
-        assert!(bad(r#"{"flags":[{"name":"f","path":"/x","remove":true}]}"#, false).is_err());
-        assert!(bad(r#"{"flags":[{"name":"f","env":"FLAG","mode":"0640"}]}"#, false).is_err());
+        assert!(
+            bad(
+                r#"{"flags":[{"name":"f","path":"/x","owner":"a b"}]}"#,
+                false
+            )
+            .is_err()
+        );
+        assert!(
+            bad(
+                r#"{"flags":[{"name":"f","path":"/x","remove":true}]}"#,
+                false
+            )
+            .is_err()
+        );
+        assert!(
+            bad(
+                r#"{"flags":[{"name":"f","env":"FLAG","mode":"0640"}]}"#,
+                false
+            )
+            .is_err()
+        );
         assert!(bad(r#"{"flags":[{"name":"f"}]}"#, false).is_err());
         assert!(
             bad(

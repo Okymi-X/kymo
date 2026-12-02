@@ -1942,7 +1942,10 @@ async fn a_host_without_the_challenges_tag_refuses_it_with_a_clear_message() {
     // The player gets one short line, with no word about tags, windows or lab hosts.
     let said = body.to_string();
     assert!(said.contains("can't start on your VPN"), "{body}");
-    assert!(!said.contains("windows") && !said.contains("lab host"), "{body}");
+    assert!(
+        !said.contains("windows") && !said.contains("lab host"),
+        "{body}"
+    );
     assert_eq!(a.runtime.running(), 0);
 }
 
@@ -1966,7 +1969,11 @@ async fn players_are_placed_on_a_host_that_can_run_the_events_challenges() {
         .await;
     let (alice, alice_id) = c.joined("alice").await;
     let (_, bob_id) = c.joined("bob").await;
-    assert_eq!(c.assigned(alice_id).await, Some(hb), "the tie would have gone to Lab A");
+    assert_eq!(
+        c.assigned(alice_id).await,
+        Some(hb),
+        "the tie would have gone to Lab A"
+    );
     assert_eq!(c.assigned(bob_id).await, Some(hb));
 
     // The player sees both VPNs, and which challenges each one cannot run.
@@ -1991,7 +1998,11 @@ async fn players_are_placed_on_a_host_that_can_run_the_events_challenges() {
 
     // The organizer's list names the players, not their numbers.
     let (status, listed) = c
-        .admin("GET", &format!("/admin/events/{}/lab-hosts", c.event_id), None)
+        .admin(
+            "GET",
+            &format!("/admin/events/{}/lab-hosts", c.event_id),
+            None,
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{listed}");
     let mut who: Vec<&str> = listed["assignments"]

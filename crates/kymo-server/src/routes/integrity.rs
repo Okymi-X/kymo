@@ -174,12 +174,13 @@ pub async fn reinstate_participant(
 /// A user the participant stands for: the player in a solo event, the team's owner (or any
 /// member) in a team event. The rules then apply to the whole participant.
 async fn member_of(state: &AppState, event_id: i64, participant: i64) -> Result<i64, ApiError> {
-    let row: Option<(Option<i64>, Option<i64>)> =
-        sqlx::query_as("SELECT user_id, team_id FROM event_participant WHERE id = ? AND event_id = ?")
-            .bind(participant)
-            .bind(event_id)
-            .fetch_optional(&state.pool)
-            .await?;
+    let row: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT user_id, team_id FROM event_participant WHERE id = ? AND event_id = ?",
+    )
+    .bind(participant)
+    .bind(event_id)
+    .fetch_optional(&state.pool)
+    .await?;
     match row {
         Some((Some(user), _)) => Ok(user),
         Some((None, Some(team))) => sqlx::query_scalar(

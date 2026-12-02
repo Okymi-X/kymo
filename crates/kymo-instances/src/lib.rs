@@ -19,7 +19,8 @@ pub use policy::{
     effective_state, expires_at,
 };
 pub use runtime::{
-    ContainerFile, Endpoint, ExtraPort, FakeRuntime, FlagDelivery, InstanceRuntime, LabRoute, Managed, Placement,
-    RunFlag, RuntimeStatus, StartExtras, StartOutcome, StartRequest, Started, VerifierSpec,
+    ContainerFile, Endpoint, ExtraPort, FakeRuntime, FlagDelivery, InstanceRuntime, LabRoute,
+    Managed, Placement, RunFlag, RuntimeStatus, StartExtras, StartOutcome, StartRequest, Started,
+    VerifierSpec,
 };
 pub use spec::{InstanceSpec, ResourceCaps};

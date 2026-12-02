@@ -42,8 +42,10 @@ const ACTION_COMMAND: &str = "http://schemas.microsoft.com/wbem/wsman/1/windows/
 const ACTION_SEND: &str = "http://schemas.microsoft.com/wbem/wsman/1/windows/shell/Send";
 const ACTION_RECEIVE: &str = "http://schemas.microsoft.com/wbem/wsman/1/windows/shell/Receive";
 const ACTION_SIGNAL: &str = "http://schemas.microsoft.com/wbem/wsman/1/windows/shell/Signal";
-const SIGNAL_TERMINATE: &str = "http://schemas.microsoft.com/wbem/wsman/1/windows/shell/signal/terminate";
-const STATE_DONE: &str = "http://schemas.microsoft.com/wbem/wsman/1/windows/shell/CommandState/Done";
+const SIGNAL_TERMINATE: &str =
+    "http://schemas.microsoft.com/wbem/wsman/1/windows/shell/signal/terminate";
+const STATE_DONE: &str =
+    "http://schemas.microsoft.com/wbem/wsman/1/windows/shell/CommandState/Done";
 
 /// What proves who the lab host is.
 #[derive(Clone)]
@@ -317,7 +319,9 @@ impl Session<'_> {
     }
 
     async fn delete_shell(&self, shell: &str) -> Result<(), WinrmError> {
-        self.call(ACTION_DELETE, Some(shell), "", "").await.map(|_| ())
+        self.call(ACTION_DELETE, Some(shell), "", "")
+            .await
+            .map(|_| ())
     }
 
     /// One SOAP request. A refused login, an HTTP error and a SOAP fault each have a plain
@@ -367,7 +371,14 @@ impl Session<'_> {
                 if reason.is_empty() {
                     String::new()
                 } else {
-                    format!(": {}", scrub(reason.as_bytes(), &[], &self.target.credential.secret_text()))
+                    format!(
+                        ": {}",
+                        scrub(
+                            reason.as_bytes(),
+                            &[],
+                            &self.target.credential.secret_text()
+                        )
+                    )
                 }
             )));
         }
@@ -380,10 +391,13 @@ impl Session<'_> {
     /// three steps (Negotiate, Challenge, Authenticate with the request) share one.
     async fn post(&self, body: &str) -> Result<(u16, String), WinrmError> {
         let t = self.target;
-        let tcp = timeout(CONNECT_TIMEOUT, TcpStream::connect((t.host.as_str(), t.port)))
-            .await
-            .map_err(|_| failed("the guest did not answer on its WinRM port in time"))?
-            .map_err(|_| failed("the guest did not answer on its WinRM port"))?;
+        let tcp = timeout(
+            CONNECT_TIMEOUT,
+            TcpStream::connect((t.host.as_str(), t.port)),
+        )
+        .await
+        .map_err(|_| failed("the guest did not answer on its WinRM port in time"))?
+        .map_err(|_| failed("the guest did not answer on its WinRM port"))?;
         let mut stream: Conn = if t.tls {
             Box::new(secure(tcp, &t.host).await?)
         } else {
@@ -414,7 +428,10 @@ impl Session<'_> {
         let authorization = format!("NTLM {}", B64.encode(answer));
         send(&mut stream, &host, &authorization, body.as_bytes()).await?;
         let response = read_response(&mut stream).await?;
-        Ok((response.status, String::from_utf8_lossy(&response.body).into_owned()))
+        Ok((
+            response.status,
+            String::from_utf8_lossy(&response.body).into_owned(),
+        ))
     }
 }
 
@@ -503,13 +520,18 @@ async fn secure(
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
-    let name = ServerName::try_from(host.to_owned()).map_err(|_| failed("the guest's address is not valid for TLS"))?;
+    let name = ServerName::try_from(host.to_owned())
+        .map_err(|_| failed("the guest's address is not valid for TLS"))?;
     timeout(
         CONNECT_TIMEOUT,
         tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp),
     )
     .await
-    .map_err(|_| failed("the guest's HTTPS port did not complete a TLS handshake in time (is that port HTTPS?)"))?
+    .map_err(|_| {
+        failed(
+            "the guest's HTTPS port did not complete a TLS handshake in time (is that port HTTPS?)",
+        )
+    })?
     .map_err(|_| failed("the guest's HTTPS port did not complete a TLS handshake"))
 }
 
@@ -529,8 +551,7 @@ impl Response {
             .find_map(|part| {
                 let part = part.trim();
                 let (scheme, token) = part.split_once(' ')?;
-                if scheme.eq_ignore_ascii_case("ntlm") || scheme.eq_ignore_ascii_case("negotiate")
-                {
+                if scheme.eq_ignore_ascii_case("ntlm") || scheme.eq_ignore_ascii_case("negotiate") {
                     B64.decode(token.trim()).ok()
                 } else {
                     None
@@ -570,7 +591,9 @@ async fn read_response(stream: &mut Conn) -> Result<Response, WinrmError> {
             .map(|(_, v)| v.as_str())
     };
     let mut rest = buffer[split + 4..].to_vec();
-    let body = if header("transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked")) {
+    let body = if header("transfer-encoding")
+        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"))
+    {
         let mut body = Vec::new();
         loop {
             let line_end = loop {
@@ -580,7 +603,11 @@ async fn read_response(stream: &mut Conn) -> Result<Response, WinrmError> {
                 read_more(stream, &mut rest).await.map_err(|()| lost())?;
             };
             let size = usize::from_str_radix(
-                String::from_utf8_lossy(&rest[..line_end]).split(';').next().unwrap_or("").trim(),
+                String::from_utf8_lossy(&rest[..line_end])
+                    .split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim(),
                 16,
             )
             .map_err(|_| failed("the guest sent a broken HTTP chunk"))?;
@@ -813,14 +840,20 @@ mod tests {
         assert!(text.contains("'C:\\Users\\Public\\user.txt'"));
         assert!(!text.contains("KYMO"));
         assert!(text.contains("'ctf:(R)'"));
-        assert!(!text.contains("BUILTIN\\Users"), "0640 is not world readable");
+        assert!(
+            !text.contains("BUILTIN\\Users"),
+            "0640 is not world readable"
+        );
     }
 
     #[test]
     fn modes_become_who_may_read() {
         let admin_only = write_script(&file(Some("Administrator"), "0600"));
         assert!(admin_only.contains("'BUILTIN\\Administrators:(F)'"));
-        assert!(!admin_only.contains(":(R)"), "only administrators and the system");
+        assert!(
+            !admin_only.contains(":(R)"),
+            "only administrators and the system"
+        );
         assert!(write_script(&file(None, "0644")).contains("'BUILTIN\\Users:(R)'"));
         assert!(!write_script(&file(Some("ctf"), "0200")).contains("'ctf:(R)'"));
     }
@@ -842,7 +875,10 @@ mod tests {
         assert_eq!(streams[0].text, "aGk=");
         assert_eq!(streams[0].attr("Name"), Some("stdout"));
         assert_eq!(element_text(xml, "ExitCode").as_deref(), Some("3"));
-        assert_eq!(elements(xml, "CommandState")[0].attr("State"), Some(STATE_DONE));
+        assert_eq!(
+            elements(xml, "CommandState")[0].attr("State"),
+            Some(STATE_DONE)
+        );
     }
 
     #[test]

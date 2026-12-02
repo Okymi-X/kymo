@@ -445,16 +445,8 @@ pub const TEXTS: &[Text] = &[
     },
     Text {
         kind: "participant_removed",
-        en: l(
-            "Removed from {event}",
-            "You were removed from {event}.",
-            "",
-        ),
-        fr: l(
-            "Retiré de {event}",
-            "Vous avez été retiré de {event}.",
-            "",
-        ),
+        en: l("Removed from {event}", "You were removed from {event}.", ""),
+        fr: l("Retiré de {event}", "Vous avez été retiré de {event}.", ""),
     },
     Text {
         kind: "challenge_retired",
@@ -564,11 +556,7 @@ pub const TEXTS: &[Text] = &[
     // Account
     Text {
         kind: "account_role_changed",
-        en: l(
-            "Your role changed",
-            "Your account role is now {role}.",
-            "",
-        ),
+        en: l("Your role changed", "Your account role is now {role}.", ""),
         fr: l(
             "Votre rôle a changé",
             "Le rôle de votre compte est maintenant {role}.",
@@ -603,11 +591,7 @@ pub const TEXTS: &[Text] = &[
     },
     Text {
         kind: "cannot_submit_flag",
-        en: l(
-            "Not allowed",
-            "Your role can't submit flags.",
-            "",
-        ),
+        en: l("Not allowed", "Your role can't submit flags.", ""),
         fr: l(
             "Non autorisé",
             "Votre rôle ne peut pas soumettre de flags.",
@@ -616,11 +600,7 @@ pub const TEXTS: &[Text] = &[
     },
     Text {
         kind: "cannot_start_instance",
-        en: l(
-            "Not allowed",
-            "Your role can't start instances.",
-            "",
-        ),
+        en: l("Not allowed", "Your role can't start instances.", ""),
         fr: l(
             "Non autorisé",
             "Votre rôle ne peut pas démarrer d'instances.",

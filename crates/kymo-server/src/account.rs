@@ -29,7 +29,9 @@ pub async fn check(state: &AppState, actor: Option<i64>, id: i64) -> Result<Stri
             .await?
             .ok_or(ApiError::NotFound)?;
     if actor == Some(id) {
-        return Err(ApiError::Conflict("you cannot remove your own account".into()));
+        return Err(ApiError::Conflict(
+            "you cannot remove your own account".into(),
+        ));
     }
     if role == "admin" {
         let admins: i64 = sqlx::query_scalar(

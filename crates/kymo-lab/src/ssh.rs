@@ -430,7 +430,10 @@ mod tests {
         );
         assert_eq!(said, "cat: <flag>: no such file <flag> again");
         let long = "x".repeat(1000);
-        assert_eq!(scrub(long.as_bytes(), &[]).chars().count(), crate::inject::OUTPUT_KEPT);
+        assert_eq!(
+            scrub(long.as_bytes(), &[]).chars().count(),
+            crate::inject::OUTPUT_KEPT
+        );
     }
 
     #[test]

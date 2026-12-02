@@ -220,10 +220,18 @@ mod tests {
 
     #[test]
     fn the_default_headroom_is_a_tenth_between_one_and_five_gib() {
-        assert_eq!(default_headroom(4 * 1024), 1024, "a small machine keeps the floor");
+        assert_eq!(
+            default_headroom(4 * 1024),
+            1024,
+            "a small machine keeps the floor"
+        );
         assert_eq!(default_headroom(8 * 1024), 1024);
         assert_eq!(default_headroom(32 * 1024), 3276, "a tenth, rounded down");
-        assert_eq!(default_headroom(256 * 1024), 5 * 1024, "a big machine stops at the cap");
+        assert_eq!(
+            default_headroom(256 * 1024),
+            5 * 1024,
+            "a big machine stops at the cap"
+        );
         assert_eq!(default_headroom(0), 1024);
     }
 

@@ -513,17 +513,23 @@ pub fn may_tell_blocked(state: &AppState, user_id: i64, kind: &'static str) -> b
 
 /// Whether the organizers may be told why this lab host refused a start: once in a while per host.
 pub fn may_tell_host_refusal(state: &AppState, host_id: i64) -> bool {
-    state
-        .notices()
-        .may_tell(host_id, "lab_host_refused", state.now(), HOST_REFUSAL_COOLDOWN_SECS)
+    state.notices().may_tell(
+        host_id,
+        "lab_host_refused",
+        state.now(),
+        HOST_REFUSAL_COOLDOWN_SECS,
+    )
 }
 
 /// Whether the organizers may be told that this lab host lacks a tag its event needs: once in a
 /// while per host, however many players run into it.
 pub fn may_tell_host_tag(state: &AppState, host_id: i64) -> bool {
-    state
-        .notices()
-        .may_tell(host_id, "lab_host_lacks_tag", state.now(), HOST_TAG_NOTICE_COOLDOWN_SECS)
+    state.notices().may_tell(
+        host_id,
+        "lab_host_lacks_tag",
+        state.now(),
+        HOST_TAG_NOTICE_COOLDOWN_SECS,
+    )
 }
 
 async fn resolve(state: &AppState, to: &Recipients) -> Result<Vec<i64>, NotifyError> {
@@ -989,9 +995,19 @@ mod tests {
         assert!(hub.may_tell(1, "cannot_submit_flag", 100, BLOCKED_NOTICE_COOLDOWN_SECS));
         assert!(!hub.may_tell(1, "cannot_submit_flag", 130, BLOCKED_NOTICE_COOLDOWN_SECS));
         // Another kind, or another player, is its own count.
-        assert!(hub.may_tell(1, "cannot_start_instance", 130, BLOCKED_NOTICE_COOLDOWN_SECS));
+        assert!(hub.may_tell(
+            1,
+            "cannot_start_instance",
+            130,
+            BLOCKED_NOTICE_COOLDOWN_SECS
+        ));
         assert!(hub.may_tell(2, "cannot_submit_flag", 130, BLOCKED_NOTICE_COOLDOWN_SECS));
-        assert!(hub.may_tell(1, "cannot_submit_flag", 100 + BLOCKED_NOTICE_COOLDOWN_SECS, BLOCKED_NOTICE_COOLDOWN_SECS));
+        assert!(hub.may_tell(
+            1,
+            "cannot_submit_flag",
+            100 + BLOCKED_NOTICE_COOLDOWN_SECS,
+            BLOCKED_NOTICE_COOLDOWN_SECS
+        ));
     }
 
     #[test]

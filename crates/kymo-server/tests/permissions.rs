@@ -559,6 +559,13 @@ async fn an_account_that_may_not_submit_is_refused_in_words() {
     assert!(body.to_string().contains("cannot submit flags"), "{body}");
 
     // Starting an instance is still allowed by the role, so it gets past the permission check.
-    let (status, _) = call(&app, "GET", "/events/any/challenges/1/instance", Some(&alice), None).await;
+    let (status, _) = call(
+        &app,
+        "GET",
+        "/events/any/challenges/1/instance",
+        Some(&alice),
+        None,
+    )
+    .await;
     assert_ne!(status, StatusCode::FORBIDDEN);
 }

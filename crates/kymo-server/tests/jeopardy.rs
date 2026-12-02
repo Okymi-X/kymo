@@ -1734,7 +1734,11 @@ async fn rounds_lock_players_out_of_the_challenges_without_removing_them() {
 
     // Set up three rounds of 55 minutes. A round cannot last 0 minutes.
     let (status, _) = c
-        .admin("PUT", &rounds, Some(json!({ "enabled": true, "rounds": [{ "minutes": 0 }] })))
+        .admin(
+            "PUT",
+            &rounds,
+            Some(json!({ "enabled": true, "rounds": [{ "minutes": 0 }] })),
+        )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, setup) = c
@@ -1766,11 +1770,19 @@ async fn rounds_lock_players_out_of_the_challenges_without_removing_them() {
 
     // Keep the top place: a preview first, which changes nothing.
     let (_, preview) = c
-        .admin("POST", &format!("{rounds}/1/lock-below"), Some(json!({ "dry_run": true })))
+        .admin(
+            "POST",
+            &format!("{rounds}/1/lock-below"),
+            Some(json!({ "dry_run": true })),
+        )
         .await;
     assert_eq!(preview["continuing"], json!(["alice"]));
     assert_eq!(preview["locked"].as_array().unwrap().len(), 2);
-    assert_eq!(c.submit(&carol, one, FLAG).await.0, StatusCode::OK, "a preview locks nobody");
+    assert_eq!(
+        c.submit(&carol, one, FLAG).await.0,
+        StatusCode::OK,
+        "a preview locks nobody"
+    );
 
     let (status, done) = c
         .admin("POST", &format!("{rounds}/1/lock-below"), Some(json!({})))
@@ -1778,7 +1790,9 @@ async fn rounds_lock_players_out_of_the_challenges_without_removing_them() {
     assert_eq!(status, StatusCode::OK, "{done}");
 
     // A round that says nothing about who continues cannot lock anyone.
-    let (status, _) = c.admin("POST", &format!("{rounds}/2/lock-below"), Some(json!({}))).await;
+    let (status, _) = c
+        .admin("POST", &format!("{rounds}/2/lock-below"), Some(json!({})))
+        .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
     // Bob and Carol are locked: closed to them, and only that.
@@ -1790,14 +1804,21 @@ async fn rounds_lock_players_out_of_the_challenges_without_removing_them() {
     assert_eq!(status, StatusCode::OK, "the page still loads");
     let entry = challenge_in(&list, three).unwrap();
     assert_eq!(entry["status"], "locked");
-    assert_eq!(entry["description"], "", "what a locked challenge asks stays hidden");
+    assert_eq!(
+        entry["description"], "",
+        "what a locked challenge asks stays hidden"
+    );
     assert_eq!(list["event"]["round_locked"], true);
     let (_, shown) = call(&c.w.app, "GET", &event, Some(&bob), None).await;
     assert_eq!(shown["locked"], true);
     assert_eq!(shown["registered"], true, "locked is not removed");
     assert_eq!(shown["disqualified"], false);
     let (_, board) = c.board(Some(&bob)).await;
-    assert_eq!(board["rows"].as_array().unwrap().len(), 3, "everyone stays on the scoreboard");
+    assert_eq!(
+        board["rows"].as_array().unwrap().len(),
+        3,
+        "everyone stays on the scoreboard"
+    );
     assert_eq!(board["rows"][0]["points"], 200);
 
     // Alice keeps playing; the next round starts and the first one ends.
@@ -1813,20 +1834,55 @@ async fn rounds_lock_players_out_of_the_challenges_without_removing_them() {
     let three = c.challenge(json!({ "title": "Round two" })).await;
 
     // One player can be let back in, or locked by hand.
-    let (_, people) = c.admin("GET", &format!("/admin/events/{}/participants", c.event_id), None).await;
-    let bob_row = people.as_array().unwrap().iter().find(|p| p["name"] == "bob").unwrap()["id"].as_i64().unwrap();
-    let alice_row = people.as_array().unwrap().iter().find(|p| p["name"] == "alice").unwrap()["id"].as_i64().unwrap();
+    let (_, people) = c
+        .admin(
+            "GET",
+            &format!("/admin/events/{}/participants", c.event_id),
+            None,
+        )
+        .await;
+    let bob_row = people
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "bob")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let alice_row = people
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "alice")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
     let lock = format!("/admin/events/{}/participants/{bob_row}/lock", c.event_id);
-    assert_eq!(c.admin("DELETE", &lock, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        c.admin("DELETE", &lock, None).await.0,
+        StatusCode::NO_CONTENT
+    );
     assert_eq!(c.submit(&bob, three, FLAG).await.0, StatusCode::OK);
     assert_eq!(c.admin("POST", &lock, None).await.0, StatusCode::NO_CONTENT);
     assert_eq!(c.submit(&bob, three, FLAG).await.0, StatusCode::FORBIDDEN);
     let alice_lock = format!("/admin/events/{}/participants/{alice_row}/lock", c.event_id);
-    assert_eq!(c.admin("POST", &alice_lock, None).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(c.admin("DELETE", &alice_lock, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        c.admin("POST", &alice_lock, None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        c.admin("DELETE", &alice_lock, None).await.0,
+        StatusCode::NO_CONTENT
+    );
 
     // Turning the option off lifts every lock and the countdown goes away.
-    let (status, _) = c.admin("PUT", &rounds, Some(json!({ "enabled": false, "rounds": [] }))).await;
+    let (status, _) = c
+        .admin(
+            "PUT",
+            &rounds,
+            Some(json!({ "enabled": false, "rounds": [] })),
+        )
+        .await;
     assert_eq!(status, StatusCode::OK);
     let (_, shown) = call(&c.w.app, "GET", &event, Some(&bob), None).await;
     assert_eq!(shown["locked"], false);
@@ -1835,7 +1891,10 @@ async fn rounds_lock_players_out_of_the_challenges_without_removing_them() {
     // And unlock-all releases everyone when it is on.
     c.admin("PUT", &rounds, Some(json!({ "enabled": true, "rounds": [{ "minutes": 55 }, { "minutes": 55 }, { "minutes": 55 }] }))).await;
     let (_, shown) = call(&c.w.app, "GET", &event, Some(&carol), None).await;
-    assert_eq!(shown["locked"], true, "the locks were kept while the option was off");
+    assert_eq!(
+        shown["locked"], true,
+        "the locks were kept while the option was off"
+    );
     let (status, setup) = c.admin("POST", &format!("{rounds}/unlock-all"), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(setup["locked"].as_array().unwrap().len(), 0);
@@ -1912,7 +1971,10 @@ async fn a_round_with_a_set_time_starts_by_itself_and_can_still_be_started_by_ha
     let (status, setup) = c.admin("POST", &format!("{rounds}/3/start"), None).await;
     assert_eq!(status, StatusCode::OK, "{setup}");
     assert_eq!(setup["running"], 3);
-    assert!(setup["rounds"][1]["ended_at"].is_i64(), "starting a round ends the one running");
+    assert!(
+        setup["rounds"][1]["ended_at"].is_i64(),
+        "starting a round ends the one running"
+    );
 }
 
 #[tokio::test]
@@ -1926,7 +1988,9 @@ async fn when_a_round_is_over_the_challenges_deployed_for_it_are_retired() {
     let second = first + 3600;
     // One challenge for round 1, already out. One for round 2, released at its time by hand.
     let one = c.challenge(json!({ "title": "Round one" })).await;
-    let two = c.challenge(json!({ "title": "Round two", "release_at": second })).await;
+    let two = c
+        .challenge(json!({ "title": "Round two", "release_at": second }))
+        .await;
     c.admin(
         "PUT",
         &rounds,
@@ -1939,9 +2003,18 @@ async fn when_a_round_is_over_the_challenges_deployed_for_it_are_retired() {
         let c = &c;
         async move {
             let (_, list) = c
-                .admin("GET", &format!("/admin/events/{}/challenges", c.event_id), None)
+                .admin(
+                    "GET",
+                    &format!("/admin/events/{}/challenges", c.event_id),
+                    None,
+                )
                 .await;
-            list.as_array().unwrap().iter().find(|x| x["id"] == id).unwrap()["state"].clone()
+            list.as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["id"] == id)
+                .unwrap()["state"]
+                .clone()
         }
     };
 
@@ -1957,7 +2030,11 @@ async fn when_a_round_is_over_the_challenges_deployed_for_it_are_retired() {
     assert_eq!(state_of(two).await, "published");
     let (status, body) = c.submit(&alice, one, FLAG).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(kymo_server::rounds::close_all(&c.w.state).await.unwrap(), 0, "done once");
+    assert_eq!(
+        kymo_server::rounds::close_all(&c.w.state).await.unwrap(),
+        0,
+        "done once"
+    );
 
     // Round 2 starts by itself, its challenge opens, and ending it by hand retires it at once.
     c.w.set_time(second + 10);
@@ -1995,7 +2072,11 @@ async fn a_minimum_of_flags_keeps_a_top_player_out_of_the_next_round() {
     assert_eq!(status, StatusCode::OK, "{setup}");
     assert_eq!(setup["rounds"][0]["min_flags"], 2);
     let (status, _) = c
-        .admin("PUT", &rounds, Some(json!({ "enabled": true, "rounds": [{ "minutes": 55, "min_flags": 0 }] })))
+        .admin(
+            "PUT",
+            &rounds,
+            Some(json!({ "enabled": true, "rounds": [{ "minutes": 55, "min_flags": 0 }] })),
+        )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     c.admin("PUT", &rounds, Some(json!({ "enabled": true, "rounds": [
@@ -2012,16 +2093,31 @@ async fn a_minimum_of_flags_keeps_a_top_player_out_of_the_next_round() {
     assert_eq!(c.submit(&tokens[1], one, FLAG).await.0, StatusCode::OK);
 
     let (status, preview) = c
-        .admin("POST", &format!("{rounds}/1/lock-below"), Some(json!({ "dry_run": true })))
+        .admin(
+            "POST",
+            &format!("{rounds}/1/lock-below"),
+            Some(json!({ "dry_run": true })),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{preview}");
     assert_eq!(preview["continuing"], json!(["alice", "carol"]));
-    assert_eq!(preview["below_minimum"], json!(["bob"]), "in the top 3, but one flag is not enough");
+    assert_eq!(
+        preview["below_minimum"],
+        json!(["bob"]),
+        "in the top 3, but one flag is not enough"
+    );
     assert_eq!(preview["min_flags"], 2);
-    let locked: Vec<&str> = preview["locked"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
+    let locked: Vec<&str> = preview["locked"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_str().unwrap())
+        .collect();
     assert_eq!(locked, ["bob", "dave"]);
 
-    let (status, _) = c.admin("POST", &format!("{rounds}/1/lock-below"), Some(json!({}))).await;
+    let (status, _) = c
+        .admin("POST", &format!("{rounds}/1/lock-below"), Some(json!({})))
+        .await;
     assert_eq!(status, StatusCode::OK);
     // Those who move on are told so, and so are those who do not.
     let notice = |token: &str, kind: &'static str| {
@@ -2040,25 +2136,61 @@ async fn a_minimum_of_flags_keeps_a_top_player_out_of_the_next_round() {
     };
     let kept = notice(&tokens[0], "round_advanced").await;
     assert_eq!(kept.len(), 1, "alice moves on");
-    assert!(kept[0]["body"].as_str().unwrap().contains("round 2 is next"), "{}", kept[0]["body"]);
-    assert_eq!(notice(&tokens[2], "round_advanced").await.len(), 1, "carol moves on");
+    assert!(
+        kept[0]["body"]
+            .as_str()
+            .unwrap()
+            .contains("round 2 is next"),
+        "{}",
+        kept[0]["body"]
+    );
+    assert_eq!(
+        notice(&tokens[2], "round_advanced").await.len(),
+        1,
+        "carol moves on"
+    );
     for out in [1, 3] {
         let told = notice(&tokens[out], "round_out").await;
         assert_eq!(told.len(), 1, "locked players are told");
-        assert!(told[0]["body"].as_str().unwrap().contains("do not continue after round 1"));
+        assert!(
+            told[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("do not continue after round 1")
+        );
         assert!(notice(&tokens[out], "round_advanced").await.is_empty());
     }
-    assert_eq!(c.submit(&tokens[1], two, FLAG).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(c.submit(&tokens[3], two, FLAG).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        c.submit(&tokens[1], two, FLAG).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        c.submit(&tokens[3], two, FLAG).await.0,
+        StatusCode::FORBIDDEN
+    );
 
     // A round with a minimum and no places is decided by the minimum alone.
     let (_, only) = c
-        .admin("POST", &format!("{rounds}/2/lock-below"), Some(json!({ "dry_run": true })))
+        .admin(
+            "POST",
+            &format!("{rounds}/2/lock-below"),
+            Some(json!({ "dry_run": true })),
+        )
         .await;
-    assert_eq!(only["continuing"], json!(["alice", "bob", "carol"]), "one flag is enough for round 2's minimum");
-    assert_eq!(only["locked"], json!([]), "dave was locked after round 1 already");
+    assert_eq!(
+        only["continuing"],
+        json!(["alice", "bob", "carol"]),
+        "one flag is enough for round 2's minimum"
+    );
+    assert_eq!(
+        only["locked"],
+        json!([]),
+        "dave was locked after round 1 already"
+    );
     // A round with neither condition cannot lock anyone.
-    let (status, _) = c.admin("POST", &format!("{rounds}/3/lock-below"), Some(json!({}))).await;
+    let (status, _) = c
+        .admin("POST", &format!("{rounds}/3/lock-below"), Some(json!({})))
+        .await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
 
@@ -2077,26 +2209,63 @@ async fn an_account_can_be_removed_for_good() {
     assert_eq!(board["rows"].as_array().unwrap().len(), 2);
 
     // A team of two: the owner is removed, the other member takes over.
-    let team = kymo_server::team_store::create(&c.w.state.pool, "Duo", alice_id, T0).await.unwrap();
-    kymo_server::team_store::add_member(&c.w.state.pool, team.id, bob_id, T0 + 1).await.unwrap();
+    let team = kymo_server::team_store::create(&c.w.state.pool, "Duo", alice_id, T0)
+        .await
+        .unwrap();
+    kymo_server::team_store::add_member(&c.w.state.pool, team.id, bob_id, T0 + 1)
+        .await
+        .unwrap();
 
     // Only an organizer can do it, and not to themselves, the console, or the last admin.
-    assert_eq!(call(&c.w.app, "DELETE", &format!("/api/v1/admin/users/{alice_id}"), Some(&bob), None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        call(
+            &c.w.app,
+            "DELETE",
+            &format!("/api/v1/admin/users/{alice_id}"),
+            Some(&bob),
+            None
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
     let (_, users) = c.admin("GET", "/admin/users?q=admin", None).await;
-    let admin_id = users["users"].as_array().and_then(|u| u.first()).map(|u| u["id"].as_i64().unwrap());
+    let admin_id = users["users"]
+        .as_array()
+        .and_then(|u| u.first())
+        .map(|u| u["id"].as_i64().unwrap());
     if let Some(admin_id) = admin_id {
-        let (status, _) = c.admin("DELETE", &format!("/admin/users/{admin_id}"), None).await;
-        assert!(status == StatusCode::CONFLICT || status == StatusCode::NOT_FOUND, "{status}");
+        let (status, _) = c
+            .admin("DELETE", &format!("/admin/users/{admin_id}"), None)
+            .await;
+        assert!(
+            status == StatusCode::CONFLICT || status == StatusCode::NOT_FOUND,
+            "{status}"
+        );
     }
-    assert_eq!(c.admin("DELETE", "/admin/users/9999", None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        c.admin("DELETE", "/admin/users/9999", None).await.0,
+        StatusCode::NOT_FOUND
+    );
 
-    let (status, _) = c.admin("DELETE", &format!("/admin/users/{alice_id}"), None).await;
+    let (status, _) = c
+        .admin("DELETE", &format!("/admin/users/{alice_id}"), None)
+        .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
     // Gone: no session, no place on the board, no results; the others are untouched.
-    assert_eq!(c.list(&alice).await.0, StatusCode::UNAUTHORIZED, "the old session is gone");
+    assert_eq!(
+        c.list(&alice).await.0,
+        StatusCode::UNAUTHORIZED,
+        "the old session is gone"
+    );
     let (_, board) = c.board(Some(&bob)).await;
-    let names: Vec<&str> = board["rows"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
+    let names: Vec<&str> = board["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
     assert_eq!(names, ["bob"]);
     assert_eq!(board["rows"][0]["points"], 100);
     let owner: i64 = sqlx::query_scalar("SELECT owner_user_id FROM player_team WHERE id = ?")
@@ -2104,7 +2273,10 @@ async fn an_account_can_be_removed_for_good() {
         .fetch_one(&c.w.state.pool)
         .await
         .unwrap();
-    assert_eq!(owner, bob_id, "the longest standing member took the team over");
+    assert_eq!(
+        owner, bob_id,
+        "the longest standing member took the team over"
+    );
     let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user WHERE username = 'alice'")
         .fetch_one(&c.w.state.pool)
         .await

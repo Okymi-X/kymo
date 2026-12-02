@@ -43,7 +43,11 @@ async fn read_request<S: AsyncRead + Unpin>(stream: &mut S) -> Option<(String, S
     let head = String::from_utf8_lossy(&buf[..split]).into_owned();
     let length = head
         .lines()
-        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+        .find_map(|l| {
+            l.to_ascii_lowercase()
+                .strip_prefix("content-length:")
+                .map(|v| v.trim().parse::<usize>().unwrap())
+        })
         .unwrap_or(0);
     let mut body = buf[split + 4..].to_vec();
     while body.len() < length {
@@ -95,13 +99,17 @@ async fn machine(hash: [u8; 16], exit_code: i32, said: &'static str, tls: bool) 
     });
     tokio::spawn(async move {
         loop {
-            let Ok((stream, _)) = listener.accept().await else { return };
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
             let record = Arc::clone(&record);
             let acceptor = acceptor.clone();
             tokio::spawn(async move {
                 match acceptor {
                     Some(acceptor) => {
-                        let Ok(secure) = acceptor.accept(stream).await else { return };
+                        let Ok(secure) = acceptor.accept(stream).await else {
+                            return;
+                        };
                         serve(secure, hash, exit_code, said, record).await;
                     }
                     None => serve(stream, hash, exit_code, said, record).await,
@@ -120,7 +128,9 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     record: Arc<Mutex<Seen>>,
 ) {
     // Leg one: the client's Negotiate, answered with a Challenge.
-    let Some((head, _)) = read_request(&mut stream).await else { return };
+    let Some((head, _)) = read_request(&mut stream).await else {
+        return;
+    };
     assert!(head.contains("Authorization: NTLM "), "{head}");
     let mut challenge = vec![0u8; 56];
     challenge[..8].copy_from_slice(b"NTLMSSP\0");
@@ -132,10 +142,16 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     challenge[48..56].copy_from_slice(&[0u8; 8]);
     let token = B64.encode(&challenge);
     let _ = stream
-        .write_all(&reply("401 Unauthorized", &format!("WWW-Authenticate: NTLM {token}\r\n"), ""))
+        .write_all(&reply(
+            "401 Unauthorized",
+            &format!("WWW-Authenticate: NTLM {token}\r\n"),
+            "",
+        ))
         .await;
     // Leg two: the Authenticate, with the request.
-    let Some((head, body)) = read_request(&mut stream).await else { return };
+    let Some((head, body)) = read_request(&mut stream).await else {
+        return;
+    };
     let auth = between(&head, "Authorization: NTLM ", "\r\n").unwrap_or("");
     let message = B64.decode(auth).unwrap_or_default();
     if !ntlm::verify(&message, &hash, &[9, 8, 7, 6, 5, 4, 3, 2]) {
@@ -145,21 +161,48 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     }
     record.lock().unwrap().logins += 1;
     let out = if body.contains("transfer/Create") {
-        reply("200 OK", "", "<s:Envelope><s:Body><x:ResourceCreated><w:SelectorSet><w:Selector Name=\"ShellId\">SHELL-1</w:Selector></w:SelectorSet></x:ResourceCreated></s:Body></s:Envelope>")
+        reply(
+            "200 OK",
+            "",
+            "<s:Envelope><s:Body><x:ResourceCreated><w:SelectorSet><w:Selector Name=\"ShellId\">SHELL-1</w:Selector></w:SelectorSet></x:ResourceCreated></s:Body></s:Envelope>",
+        )
     } else if body.contains("shell/Command") {
-        let args: Vec<&str> = body.split("<rsp:Arguments>").skip(1).filter_map(|a| a.split("</rsp:Arguments>").next()).collect();
+        let args: Vec<&str> = body
+            .split("<rsp:Arguments>")
+            .skip(1)
+            .filter_map(|a| a.split("</rsp:Arguments>").next())
+            .collect();
         let encoded = args.last().copied().unwrap_or("");
         let raw = B64.decode(encoded).unwrap();
-        let units: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
-        record.lock().unwrap().scripts.push(String::from_utf16(&units).unwrap());
-        reply("200 OK", "", "<s:Envelope><s:Body><rsp:CommandResponse><rsp:CommandId>CMD-1</rsp:CommandId></rsp:CommandResponse></s:Body></s:Envelope>")
+        let units: Vec<u16> = raw
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        record
+            .lock()
+            .unwrap()
+            .scripts
+            .push(String::from_utf16(&units).unwrap());
+        reply(
+            "200 OK",
+            "",
+            "<s:Envelope><s:Body><rsp:CommandResponse><rsp:CommandId>CMD-1</rsp:CommandId></rsp:CommandResponse></s:Body></s:Envelope>",
+        )
     } else if body.contains("shell/Send") {
         let text = between(&body, "End=\"true\">", "</rsp:Stream>").unwrap_or("");
-        record.lock().unwrap().stdin.push(String::from_utf8(B64.decode(text).unwrap()).unwrap());
+        record
+            .lock()
+            .unwrap()
+            .stdin
+            .push(String::from_utf8(B64.decode(text).unwrap()).unwrap());
         reply("200 OK", "", "<s:Envelope><s:Body/></s:Envelope>")
     } else if body.contains("shell/Receive") {
         let text = B64.encode(said);
-        let xml = format!("<s:Envelope><s:Body><rsp:ReceiveResponse><rsp:Stream Name=\"stdout\" CommandId=\"CMD-1\">{text}</rsp:Stream><rsp:CommandState CommandId=\"CMD-1\" State=\"http://schemas.microsoft.com/wbem/wsman/1/windows/shell/CommandState/Done\"><rsp:ExitCode>{exit_code}</rsp:ExitCode></rsp:CommandState></rsp:ReceiveResponse></s:Body></s:Envelope>");
+        let xml = format!(
+            "<s:Envelope><s:Body><rsp:ReceiveResponse><rsp:Stream Name=\"stdout\" CommandId=\"CMD-1\">{text}</rsp:Stream><rsp:CommandState CommandId=\"CMD-1\" State=\"http://schemas.microsoft.com/wbem/wsman/1/windows/shell/CommandState/Done\"><rsp:ExitCode>{exit_code}</rsp:ExitCode></rsp:CommandState></rsp:ReceiveResponse></s:Body></s:Envelope>"
+        );
         chunked(&xml)
     } else {
         reply("200 OK", "", "<s:Envelope><s:Body/></s:Envelope>")
@@ -208,13 +251,20 @@ fn target(port: u16, credential: Credential) -> WinrmTarget {
 async fn a_plan_is_carried_out_in_order_and_the_flag_only_travels_as_input() {
     let hash = ntlm::nt_hash("S3cret!");
     let m = machine(hash, 0, "", false).await;
-    deliver(&target(m.port, Credential::Password("S3cret!".into())), &plan(), Duration::from_secs(5))
-        .await
-        .unwrap();
+    deliver(
+        &target(m.port, Credential::Password("S3cret!".into())),
+        &plan(),
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
     let seen = m.seen.lock().unwrap();
     assert_eq!(seen.refused, 0);
     assert!(seen.scripts[0].contains("Start-Service W3SVC"));
-    assert!(seen.scripts[1].contains("C:\\Users\\Public\\user.txt") && seen.scripts[1].contains("'ctf:(R)'"));
+    assert!(
+        seen.scripts[1].contains("C:\\Users\\Public\\user.txt")
+            && seen.scripts[1].contains("'ctf:(R)'")
+    );
     assert!(seen.scripts[2].contains("staged.txt"));
     assert!(seen.scripts[3].contains("Set-Content C:\\root.txt"));
     assert!(seen.scripts[4].contains("Restart-Service W3SVC"));
@@ -223,7 +273,10 @@ async fn a_plan_is_carried_out_in_order_and_the_flag_only_travels_as_input() {
         "files marked for removal go last: {:?}",
         seen.scripts
     );
-    assert!(seen.scripts.iter().all(|s| !s.contains("KYMO")), "no script holds the flag");
+    assert!(
+        seen.scripts.iter().all(|s| !s.contains("KYMO")),
+        "no script holds the flag"
+    );
     // Every shell gets its input; the three flag steps carry the flag.
     assert_eq!(seen.stdin.iter().filter(|s| s.as_str() == FLAG).count(), 3);
 }
@@ -233,7 +286,9 @@ async fn the_nt_hash_logs_in_without_the_password() {
     let hash = ntlm::nt_hash("S3cret!");
     let m = machine(hash, 0, "", false).await;
     let credential = Credential::NtHash(hash);
-    deliver(&target(m.port, credential), &plan(), Duration::from_secs(5)).await.unwrap();
+    deliver(&target(m.port, credential), &plan(), Duration::from_secs(5))
+        .await
+        .unwrap();
     assert_eq!(m.seen.lock().unwrap().refused, 0);
 }
 
@@ -241,25 +296,48 @@ async fn the_nt_hash_logs_in_without_the_password() {
 async fn a_wrong_password_is_refused_at_once_and_says_so() {
     let m = machine(ntlm::nt_hash("right"), 0, "", false).await;
     let started = std::time::Instant::now();
-    let error = deliver(&target(m.port, Credential::Password("wrong".into())), &plan(), Duration::from_secs(30))
-        .await
-        .unwrap_err()
-        .to_string();
+    let error = deliver(
+        &target(m.port, Credential::Password("wrong".into())),
+        &plan(),
+        Duration::from_secs(30),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("refused the login"), "{error}");
-    assert!(started.elapsed() < Duration::from_secs(5), "no retrying a login that cannot work");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "no retrying a login that cannot work"
+    );
     assert!(!error.contains("wrong"));
 }
 
 #[tokio::test]
 async fn a_failing_step_reports_what_it_said_without_the_flag_or_password() {
-    let m = machine(ntlm::nt_hash("pw-123"), 1, "boom KYMO{9f2c4e1a} pw-123", false).await;
-    let error = deliver(&target(m.port, Credential::Password("pw-123".into())), &plan(), Duration::from_secs(5))
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("failed on the guest (exit code 1)"), "{error}");
+    let m = machine(
+        ntlm::nt_hash("pw-123"),
+        1,
+        "boom KYMO{9f2c4e1a} pw-123",
+        false,
+    )
+    .await;
+    let error = deliver(
+        &target(m.port, Credential::Password("pw-123".into())),
+        &plan(),
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("failed on the guest (exit code 1)"),
+        "{error}"
+    );
     assert!(error.contains("boom"));
-    assert!(!error.contains("KYMO{") && !error.contains("pw-123"), "{error}");
+    assert!(
+        !error.contains("KYMO{") && !error.contains("pw-123"),
+        "{error}"
+    );
 }
 
 #[tokio::test]
@@ -268,10 +346,14 @@ async fn a_machine_that_is_still_booting_is_retried_until_patience_runs_out() {
     let port = free.local_addr().unwrap().port();
     drop(free);
     let started = std::time::Instant::now();
-    let error = deliver(&target(port, Credential::Password("x".into())), &plan(), Duration::from_secs(4))
-        .await
-        .unwrap_err()
-        .to_string();
+    let error = deliver(
+        &target(port, Credential::Password("x".into())),
+        &plan(),
+        Duration::from_secs(4),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("did not answer"), "{error}");
     assert!(started.elapsed() >= Duration::from_secs(1));
 }
@@ -298,6 +380,9 @@ async fn a_plain_connection_to_an_https_port_fails_with_a_clear_message() {
     t.tls = true;
     let plain = machine(ntlm::nt_hash("x"), 0, "", false).await;
     t.port = plain.port;
-    let error = deliver(&t, &plan(), Duration::from_secs(3)).await.unwrap_err().to_string();
+    let error = deliver(&t, &plan(), Duration::from_secs(3))
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("TLS"), "{error}");
 }

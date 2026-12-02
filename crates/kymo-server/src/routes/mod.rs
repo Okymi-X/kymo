@@ -112,10 +112,19 @@ pub fn router(state: AppState) -> Router {
             "/admin/events/{id}/rounds",
             get(rounds::show).put(rounds::configure),
         )
-        .route("/admin/events/{id}/rounds/{number}/start", post(rounds::start))
+        .route(
+            "/admin/events/{id}/rounds/{number}/start",
+            post(rounds::start),
+        )
         .route("/admin/events/{id}/rounds/{number}/end", post(rounds::end))
-        .route("/admin/events/{id}/rounds/{number}/lock-below", post(rounds::lock_below))
-        .route("/admin/events/{id}/rounds/unlock-all", post(rounds::unlock_all))
+        .route(
+            "/admin/events/{id}/rounds/{number}/lock-below",
+            post(rounds::lock_below),
+        )
+        .route(
+            "/admin/events/{id}/rounds/unlock-all",
+            post(rounds::unlock_all),
+        )
         .route(
             "/admin/events/{id}/participants/{participant_id}/lock",
             post(rounds::lock_one).delete(rounds::unlock_one),
@@ -137,7 +146,10 @@ pub fn router(state: AppState) -> Router {
             "/admin/users",
             get(players::list_users).post(players::create_user),
         )
-        .route("/admin/users/{id}", put(players::update_user).delete(players::delete_user))
+        .route(
+            "/admin/users/{id}",
+            put(players::update_user).delete(players::delete_user),
+        )
         .route(
             "/admin/registration",
             get(players::get_registration).put(players::set_registration),

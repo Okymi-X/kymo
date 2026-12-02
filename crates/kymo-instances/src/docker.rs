@@ -15,8 +15,8 @@ use bollard::models::{
     NetworkCreateRequest, NetworkingConfig, PortBinding,
 };
 use bollard::query_parameters::{
-    CreateContainerOptionsBuilder, KillContainerOptionsBuilder, ListContainersOptionsBuilder,
-    DownloadFromContainerOptionsBuilder, RemoveContainerOptionsBuilder,
+    CreateContainerOptionsBuilder, DownloadFromContainerOptionsBuilder,
+    KillContainerOptionsBuilder, ListContainersOptionsBuilder, RemoveContainerOptionsBuilder,
     UploadToContainerOptionsBuilder,
 };
 use futures_util::StreamExt;
@@ -24,8 +24,8 @@ use futures_util::StreamExt;
 use crate::error::RuntimeError;
 use crate::hardening::{ALLOWED_CAPS, Hardening};
 use crate::runtime::{
-    ContainerFile, InstanceRuntime, LabRoute, Managed, Placement, RuntimeStatus, StartRequest, Started,
-    VerifierSpec,
+    ContainerFile, InstanceRuntime, LabRoute, Managed, Placement, RuntimeStatus, StartRequest,
+    Started, VerifierSpec,
 };
 use crate::spec::InstanceSpec;
 
@@ -311,12 +311,16 @@ fn resolve_owner(owner: &str, passwd: &str, group: &str) -> Option<(u32, u32)> {
 }
 
 fn not_placed(path: &str) -> RuntimeError {
-    RuntimeError::Failed(format!("the flag file {path} could not be placed in the container"))
+    RuntimeError::Failed(format!(
+        "the flag file {path} could not be placed in the container"
+    ))
 }
 
 /// A flag file that is not in the container as written, with what differs (never its content).
 fn not_as_written(path: &str, why: &str) -> RuntimeError {
-    RuntimeError::Failed(format!("the flag file {path} is not in the container as written: {why}"))
+    RuntimeError::Failed(format!(
+        "the flag file {path} is not in the container as written: {why}"
+    ))
 }
 
 fn valid_network_name(name: &str) -> bool {
@@ -454,7 +458,9 @@ impl DockerRuntime {
     /// The content of one file of a container, through the daemon's archive download (which
     /// works on a container that has not started and needs nothing inside the image).
     async fn read_tar(&self, id: &str, path: &str) -> Result<Vec<u8>, RuntimeError> {
-        let options = DownloadFromContainerOptionsBuilder::new().path(path).build();
+        let options = DownloadFromContainerOptionsBuilder::new()
+            .path(path)
+            .build();
         let mut stream = self.docker.download_from_container(id, Some(options));
         let mut tar = Vec::new();
         while let Some(chunk) = stream.next().await {
@@ -1355,7 +1361,13 @@ mod tests {
         let sum: u32 = tar[..512]
             .iter()
             .enumerate()
-            .map(|(i, b)| if (148..156).contains(&i) { 32 } else { u32::from(*b) })
+            .map(|(i, b)| {
+                if (148..156).contains(&i) {
+                    32
+                } else {
+                    u32::from(*b)
+                }
+            })
             .sum();
         assert_eq!(&tar[148..154], format!("{sum:06o}").as_bytes());
         assert_eq!(&tar[512..520], b"KYMO{x}\n");

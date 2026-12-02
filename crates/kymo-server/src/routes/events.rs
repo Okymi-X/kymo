@@ -75,7 +75,10 @@ pub async fn show(
         _ => false,
     };
     let rounds = if rounds_on {
-        crate::rounds::player_view(&crate::rounds::list(&state.pool, row.id).await?, state.now())
+        crate::rounds::player_view(
+            &crate::rounds::list(&state.pool, row.id).await?,
+            state.now(),
+        )
     } else {
         Value::Null
     };

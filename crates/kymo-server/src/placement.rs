@@ -204,8 +204,10 @@ pub async fn pool(state: &AppState, event: &EventRow) -> Result<Vec<PoolHost>, A
         let usable_mb = row.mem_total_mb.map(|total| {
             let headroom = row.headroom_mb.unwrap_or_else(|| {
                 // The lab host's own default, so what the platform estimates is what the host does.
-                i64::try_from(kymo_lab::guard::default_headroom(u64::try_from(total).unwrap_or(0)))
-                    .unwrap_or(i64::MAX)
+                i64::try_from(kymo_lab::guard::default_headroom(
+                    u64::try_from(total).unwrap_or(0),
+                ))
+                .unwrap_or(i64::MAX)
             });
             (total - headroom).max(1)
         });
@@ -494,7 +496,8 @@ pub async fn host_for(
         let row = lab_store::get(&state.pool, id).await?;
         if !row.has_tag(tag) {
             // The player gets one short line; the organizers get the reason and what to fix.
-            crate::notify::hooks::lab_host_lacks_tag(state, event, &row, tag, &challenge.title).await;
+            crate::notify::hooks::lab_host_lacks_tag(state, event, &row, tag, &challenge.title)
+                .await;
             let elsewhere = event.pooled()
                 && event.host_switching
                 && pool(state, event)
@@ -781,7 +784,10 @@ mod tests {
             ..host(1, 0, 0)
         };
         let can = host(2, 70, 5);
-        assert_eq!(choose("load_balance", 80, &[cannot.clone(), can.clone()]), Some(2));
+        assert_eq!(
+            choose("load_balance", 80, &[cannot.clone(), can.clone()]),
+            Some(2)
+        );
         assert_eq!(choose("fill_first", 80, &[cannot, can]), Some(2));
     }
 

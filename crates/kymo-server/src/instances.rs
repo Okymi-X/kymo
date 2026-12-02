@@ -974,7 +974,10 @@ pub async fn stop_all_of_challenge(state: &AppState, challenge_id: i64) -> (usiz
             Ok(()) => ended += 1,
             Err(e) => {
                 failed += 1;
-                tracing::warn!("stopping instance {} of an unpublished challenge: {e:?}", row.id);
+                tracing::warn!(
+                    "stopping instance {} of an unpublished challenge: {e:?}",
+                    row.id
+                );
             }
         }
     }
@@ -1002,7 +1005,10 @@ pub async fn stop_all_of(state: &AppState, event_id: i64, scorer: Scorer) -> usi
         };
         match end_run(state, setup, &row, InstanceState::Stopped).await {
             Ok(()) => ended += 1,
-            Err(e) => tracing::warn!("stopping instance {} of a disqualified player: {e:?}", item.id),
+            Err(e) => tracing::warn!(
+                "stopping instance {} of a disqualified player: {e:?}",
+                item.id
+            ),
         }
     }
     for item in shared {
@@ -1011,7 +1017,10 @@ pub async fn stop_all_of(state: &AppState, event_id: i64, scorer: Scorer) -> usi
         };
         match leave(state, setup, &row, scorer).await {
             Ok(_) => ended += 1,
-            Err(e) => tracing::warn!("leaving shared instance {} of a disqualified player: {e:?}", item.id),
+            Err(e) => tracing::warn!(
+                "leaving shared instance {} of a disqualified player: {e:?}",
+                item.id
+            ),
         }
     }
     ended

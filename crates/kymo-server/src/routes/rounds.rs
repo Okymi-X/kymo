@@ -13,10 +13,10 @@ use serde_json::{Value, json};
 use crate::auth::{Require, needs};
 use crate::error::ApiError;
 use crate::event_store::{self, EventRow};
-use crate::jeopardy_store::{self, Board};
-use crate::rounds::{self, RoundInput};
 use crate::jeopardy_store::Scorer;
+use crate::jeopardy_store::{self, Board};
 use crate::notify::{self, NoticeSpec, Recipients, Severity};
+use crate::rounds::{self, RoundInput};
 use crate::state::AppState;
 
 /// Tells a participant they continue (`round_advanced`) or do not (`round_out`).
@@ -145,8 +145,15 @@ pub async fn start(
     rounds::start(&state.pool, id, number, state.now()).await?;
     // Starting a round ends the one before it, whose challenges are then retired.
     rounds::close_over(&state, id).await?;
-    crate::monitor_store::record(&state, &who.0, "round_start", "event", id, &number.to_string())
-        .await;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "round_start",
+        "event",
+        id,
+        &number.to_string(),
+    )
+    .await;
     state.notify(&event.slug);
     Ok(Json(overview(&state, &event).await?))
 }
@@ -160,8 +167,15 @@ pub async fn end(
     let event = jeopardy(&state, id).await?;
     rounds::end(&state.pool, id, number, state.now()).await?;
     rounds::close_over(&state, id).await?;
-    crate::monitor_store::record(&state, &who.0, "round_end", "event", id, &number.to_string())
-        .await;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "round_end",
+        "event",
+        id,
+        &number.to_string(),
+    )
+    .await;
     state.notify(&event.slug);
     Ok(Json(overview(&state, &event).await?))
 }
@@ -177,12 +191,9 @@ pub struct LockBody {
 async fn round_of_lock(state: &AppState, event_id: i64) -> Result<Option<i64>, ApiError> {
     let list = rounds::list(&state.pool, event_id).await?;
     let now = state.now();
-    Ok(rounds::current(&list, now).map(|r| r.number).or_else(|| {
-        list.iter()
-            .filter(|r| r.begun(now))
-            .map(|r| r.number)
-            .max()
-    }))
+    Ok(rounds::current(&list, now)
+        .map(|r| r.number)
+        .or_else(|| list.iter().filter(|r| r.begun(now)).map(|r| r.number).max()))
 }
 
 /// Locks everyone who does not continue after this round: outside its top places (by the
@@ -197,7 +208,9 @@ pub async fn lock_below(
     let _guard = state.write_lock.lock().await;
     let event = jeopardy(&state, id).await?;
     if !rounds::enabled(&state.pool, id).await? {
-        return Err(ApiError::Conflict("rounds are not turned on for this event".into()));
+        return Err(ApiError::Conflict(
+            "rounds are not turned on for this event".into(),
+        ));
     }
     let round = rounds::list(&state.pool, id)
         .await?
@@ -317,8 +330,15 @@ pub async fn unlock_all(
     let _guard = state.write_lock.lock().await;
     let event = jeopardy(&state, id).await?;
     let n = rounds::unlock_all(&state.pool, id).await?;
-    crate::monitor_store::record(&state, &who.0, "players_unlocked", "event", id, &n.to_string())
-        .await;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "players_unlocked",
+        "event",
+        id,
+        &n.to_string(),
+    )
+    .await;
     state.notify(&event.slug);
     Ok(Json(overview(&state, &event).await?))
 }
@@ -341,10 +361,25 @@ pub async fn lock_one(
         let label = after
             .and_then(|n| list.iter().find(|r| r.number == n))
             .map_or_else(|| "this round".to_owned(), |r| r.label());
-        tell(&state, &event, scorer, "round_out", &label, "the next stage").await;
-    }
-    crate::monitor_store::record(&state, &who.0, "player_locked", "event", id, &participant.to_string())
+        tell(
+            &state,
+            &event,
+            scorer,
+            "round_out",
+            &label,
+            "the next stage",
+        )
         .await;
+    }
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "player_locked",
+        "event",
+        id,
+        &participant.to_string(),
+    )
+    .await;
     state.notify(&event.slug);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -359,8 +394,15 @@ pub async fn unlock_one(
     if !rounds::set_locked(&state.pool, id, participant, false, None, state.now()).await? {
         return Err(ApiError::NotFound);
     }
-    crate::monitor_store::record(&state, &who.0, "player_unlocked", "event", id, &participant.to_string())
-        .await;
+    crate::monitor_store::record(
+        &state,
+        &who.0,
+        "player_unlocked",
+        "event",
+        id,
+        &participant.to_string(),
+    )
+    .await;
     state.notify(&event.slug);
     Ok(StatusCode::NO_CONTENT)
 }

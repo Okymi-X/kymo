@@ -114,9 +114,7 @@ pub async fn configure(
         return Ok(());
     }
     if rounds.len() > MAX_ROUNDS {
-        return Err(ApiError::BadRequest(format!(
-            "at most {MAX_ROUNDS} rounds"
-        )));
+        return Err(ApiError::BadRequest(format!("at most {MAX_ROUNDS} rounds")));
     }
     for (n, r) in rounds.iter().enumerate() {
         if !(1..=MAX_MINUTES).contains(&r.minutes) {
@@ -220,9 +218,16 @@ pub fn next(rounds: &[RoundRow], now: i64) -> Option<&RoundRow> {
 
 /// Starts a round now, by hand, whatever its set time. Any round still running ends at the
 /// same moment.
-pub async fn start(pool: &SqlitePool, event_id: i64, number: i64, now: i64) -> Result<(), ApiError> {
+pub async fn start(
+    pool: &SqlitePool,
+    event_id: i64,
+    number: i64,
+    now: i64,
+) -> Result<(), ApiError> {
     if !enabled(pool, event_id).await? {
-        return Err(ApiError::Conflict("rounds are not turned on for this event".into()));
+        return Err(ApiError::Conflict(
+            "rounds are not turned on for this event".into(),
+        ));
     }
     let rounds = list(pool, event_id).await?;
     let round = rounds
@@ -307,10 +312,7 @@ pub fn player_view(rounds: &[RoundRow], now: i64) -> Value {
 /// and released before the round ended. Challenges that open later, for the next round, are left
 /// alone. Returns how many challenges were retired. Called every few seconds and again whenever a
 /// round is started or ended by hand.
-pub async fn close_over(
-    state: &crate::state::AppState,
-    event_id: i64,
-) -> Result<u64, ApiError> {
+pub async fn close_over(state: &crate::state::AppState, event_id: i64) -> Result<u64, ApiError> {
     let now = state.now();
     let mut retired = 0;
     for round in list(&state.pool, event_id).await? {
@@ -448,7 +450,12 @@ pub async fn scorer_of_row(
 mod tests {
     use super::*;
 
-    fn r(number: i64, started: Option<i64>, scheduled: Option<i64>, ended: Option<i64>) -> RoundRow {
+    fn r(
+        number: i64,
+        started: Option<i64>,
+        scheduled: Option<i64>,
+        ended: Option<i64>,
+    ) -> RoundRow {
         RoundRow {
             number,
             name: String::new(),
@@ -465,7 +472,11 @@ mod tests {
     #[test]
     fn the_running_round_is_the_latest_one_begun_and_not_ended() {
         assert!(current(&[r(1, None, None, None)], 100).is_none());
-        let rounds = [r(1, Some(10), None, Some(20)), r(2, Some(30), None, None), r(3, None, None, None)];
+        let rounds = [
+            r(1, Some(10), None, Some(20)),
+            r(2, Some(30), None, None),
+            r(3, None, None, None),
+        ];
         assert_eq!(current(&rounds, 100).map(|x| x.number), Some(2));
         assert!(current(&[r(1, Some(10), None, Some(20))], 100).is_none());
     }
@@ -488,7 +499,11 @@ mod tests {
         let timed = r(1, Some(0), None, None);
         assert_eq!(timed.over_at(55 * 60 - 1), None);
         assert_eq!(timed.over_at(55 * 60), Some(55 * 60));
-        assert_eq!(r(1, None, Some(10_000), None).over_at(50), None, "not begun");
+        assert_eq!(
+            r(1, None, Some(10_000), None).over_at(50),
+            None,
+            "not begun"
+        );
     }
 
     #[test]
@@ -500,10 +515,17 @@ mod tests {
 
     #[test]
     fn each_round_tells_whether_it_waits_runs_or_is_over_and_how_long_it_lasted() {
-        let rounds = [r(1, Some(1_000), None, Some(1_120)), r(2, Some(2_000), None, None), r(3, None, Some(9_000), None)];
+        let rounds = [
+            r(1, Some(1_000), None, Some(1_120)),
+            r(2, Some(2_000), None, None),
+            r(3, None, Some(9_000), None),
+        ];
         let v = player_view(&rounds, 2_500);
         assert_eq!(v["rounds"][0]["state"], "over");
-        assert_eq!(v["rounds"][0]["lasted_secs"], 120, "ended by hand after two minutes");
+        assert_eq!(
+            v["rounds"][0]["lasted_secs"], 120,
+            "ended by hand after two minutes"
+        );
         assert_eq!(v["rounds"][1]["state"], "running");
         assert!(v["rounds"][1]["lasted_secs"].is_null());
         assert_eq!(v["rounds"][2]["state"], "waiting");

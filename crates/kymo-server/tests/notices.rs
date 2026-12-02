@@ -186,7 +186,10 @@ async fn one_producer_resolves_recipients_fans_out_teams_and_dedupes() {
         assert_eq!(revoked.len(), 1, "{list:?}");
         assert_eq!(revoked[0]["data"]["count"], 10);
         assert!(
-            revoked[0]["body"].as_str().unwrap().contains("10 of your solves"),
+            revoked[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("10 of your solves"),
             "{}",
             revoked[0]["body"]
         );

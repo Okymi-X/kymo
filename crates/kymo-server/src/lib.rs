@@ -1,5 +1,5 @@
-mod assets;
 pub mod account;
+mod assets;
 pub mod auth;
 pub mod calendar;
 pub mod challenge_store;
