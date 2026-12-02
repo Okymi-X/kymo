@@ -58,6 +58,8 @@ fn rule(method: &Method, path: &str) -> Rule {
         | (["health"], true)
         | (["permissions", "mine"], true) => Rule::Open,
         (["report", _], _) => Rule::Open,
+        // The SIEM's feed checks its own read token, which is not a session.
+        (["siem", "events"], true) => Rule::Open,
         // Checks its own token and also accepts a banned account's session, to say why.
         (["me", "banners"], true) => Rule::Open,
         // The live update streams send only a "something changed" ping, no data. A browser's

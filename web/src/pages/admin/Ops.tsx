@@ -9,6 +9,7 @@ import { Link } from 'react-router'
 import { fileSize } from '../../lib/platform'
 import { timeAgo } from '../../lib/time'
 import { usePageTitle } from '../../lib/usePageTitle'
+import { SiemPanel } from '../../components/platform/SiemPanel'
 
 function uptime(secs: number): string {
   const d = Math.floor(secs / 86400)
@@ -284,6 +285,7 @@ function Body() {
           ['health', 'Health'],
           ['vpn', 'VPN'],
           ['backups', 'Backups'],
+          ['siem', 'SIEM'],
         ].map(([id, label]) => (
           <a key={id} href={`#${id}`} className="inline-flex min-h-8 min-w-8 items-center font-medium text-accent hover:underline">
             {label}
@@ -298,6 +300,9 @@ function Body() {
       </div>
       <div id="backups" className="scroll-mt-20">
         <Backups />
+      </div>
+      <div id="siem" className="scroll-mt-20">
+        <SiemPanel />
       </div>
     </div>
   )

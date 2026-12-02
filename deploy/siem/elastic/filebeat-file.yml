@@ -1,0 +1,29 @@
+# Filebeat on the Kymo server: reads the JSON lines Kymo writes to KYMO_SIEM_FILE and sends them
+# to Elasticsearch, into the logs-kymo-default data stream. Load index-template.json first.
+filebeat.inputs:
+  - type: filestream
+    id: kymo-siem
+    paths:
+      - /var/log/kymo/siem.json
+    parsers:
+      - ndjson:
+          target: ""
+          overwrite_keys: true
+          add_error_key: true
+
+# Kymo events are already ECS: leave out what Filebeat would add about itself and the host.
+processors:
+  - drop_fields:
+      fields: ["agent", "input", "log", "host", "ecs.version"]
+      ignore_missing: true
+
+output.elasticsearch:
+  hosts: ["https://elastic.example.org:9200"]
+  # An API key with create_doc on logs-kymo-*: "id:key".
+  api_key: "${KYMO_ES_API_KEY}"
+  index: "logs-kymo-default"
+  # ssl.certificate_authorities: ["/etc/filebeat/ca.pem"]
+
+# The index template comes from index-template.json, not from Filebeat.
+setup.template.enabled: false
+setup.ilm.enabled: false

@@ -452,3 +452,12 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] Release 0.7.0
 - [ ] Not fixed from the same pass (minor): duplicate display names and Unicode lookalike team names, webhook credentials shown in the list, instance TTL and port not checked against the manifest, `/health` late on a read-only database, no audit line when an instance is found dead, event bundle drops rounds and lab placement, referee may disqualify, README seed-demo text out of date
 
+## SIEM (branch monitor, 2026-12-02)
+
+- [x] The monitor is readable by a SIEM: audit, bans, detector alerts and requests (failed by default) as ECS events with stable ids (`siem.rs`). Kymo pushes nothing.
+- [x] Event feed `GET /api/v1/siem/events` with a dedicated read only token (Operations > SIEM), cursor pages. Tests: `tests/siem.rs` (token opens only the feed, paging, request filter, revoke)
+- [x] JSON lines file `KYMO_SIEM_FILE` for a Wazuh agent or Filebeat, own cursors, rotation, catch up after a failed write. Tests: `tests/siem.rs`
+- [x] Organizer console: Operations > SIEM (token, file status, test event, preview of what the SIEM receives)
+- [x] `deploy/siem`: Wazuh rules (checked with wazuh-logtest 4.9.2 on real Kymo lines), Elastic index template, Filebeat for the file and for the feed (checked with Filebeat 8.15.3 into Elasticsearch 8.15.3), Kibana dashboard (imported and rendered in Kibana 8.15.3)
+- [ ] An alert's later hits (count, last seen) are not sent again; only its creation is
+
