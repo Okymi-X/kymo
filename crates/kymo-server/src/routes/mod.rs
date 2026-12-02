@@ -16,6 +16,7 @@ mod players;
 mod public;
 mod rounds;
 mod scoreboard;
+mod siem;
 mod site;
 mod teams;
 mod vpn;
@@ -285,6 +286,14 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(ops::live))
         .route("/admin/ops/health", get(ops::health))
         .route("/admin/ops/cleanup", post(ops::cleanup))
+        .route("/siem/events", get(siem::feed))
+        .route("/admin/siem", get(siem::overview))
+        .route("/admin/siem/preview", get(siem::preview))
+        .route(
+            "/admin/siem/token",
+            post(siem::issue_token).delete(siem::revoke_token),
+        )
+        .route("/admin/siem/test", post(siem::test_file))
         .route(
             "/admin/ops/backups",
             get(ops::list_backups).post(ops::create_backup),

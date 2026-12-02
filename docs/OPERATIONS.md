@@ -29,6 +29,26 @@ Reaching the alert level raises an alert (high when the ban level was reached, m
 
 **API.** `GET /admin/monitor/series?minutes=`, `/hot`, `/heatmap`, `/alerts?status=&who=&page=`, `/alerts/{id}`, `POST /alerts/{id}/dismiss`, `POST /alerts/{id}/ban`, `GET /detectors`, `PUT` and `DELETE /detectors/{kind}`. Reading needs the monitor permission; banning, dismissing and changing detectors need the moderation one. The VPN side (players scanning the lab host from inside the VPN) is not covered yet.
 
+## SIEM: Wazuh, Elastic or any SIEM that reads JSON
+
+The monitor can be read by a SIEM, to see and correlate Kymo's security events next to the rest of your infrastructure. Kymo sends nothing anywhere: the SIEM collects. Every event is one Elastic Common Schema (ECS) document: audit entries (`kymo.audit`), bans (`kymo.ban`), detector alerts (`kymo.alert`) and requests (`kymo.request`, failed ones by default). Each has a stable `event.id` (`<platform tag>-<table>-<row id>`), so an event read twice is the same event.
+
+Two ways to collect, use either or both:
+
+1. **A JSON lines file** on the Kymo server, read by a Wazuh agent or Filebeat.
+   - `KYMO_SIEM_FILE=/var/log/kymo/siem.json` turns it on (the folder must exist and be writable by Kymo; the file is written with mode 0640).
+   - `KYMO_SIEM_REQUESTS=off|errors|all` (default `errors`) chooses which requests go in. `all` is a lot on a busy event.
+   - `KYMO_SIEM_FILE_MAX_MB` (default 100): past this size the file moves to `siem.json.1` (one old file kept), which both agents follow.
+   - The writer keeps its place in the database: after a restart, or a full disk, it carries on where it stopped.
+2. **The event feed** `GET /api/v1/siem/events?after=<next>&limit=500&requests=errors`, for a SIEM that polls (Filebeat or Elastic Agent with the httpjson input). Make its token in **Operations > SIEM**: it reads this feed and nothing else, it is shown once, and making a new one revokes the old one. Each page returns `events`, `next` (give it back as `after`) and `more` (true when a full page came back, so ask again at once). Without `after` the feed starts at the oldest event Kymo still keeps (request logs are kept 7 days).
+
+Ready-made settings in `deploy/siem`, tested with Wazuh 4.9 and Elastic 8.15:
+
+- **Wazuh**: `wazuh/ossec-agent.conf` (the `<localfile>` for the agent on the Kymo server) and `wazuh/kymo_rules.xml` (copy to `/var/ossec/etc/rules/` on the manager). Wazuh's own JSON decoder reads the events; the rules (ids 100700 to 100799) raise: detector alerts (level 10, brute force and attack signatures 12), automatic bans (10), many failed sign ins from one address (10, 8 within 2 minutes), flag sharing (9), account and access changes (8), bans (8), server errors (7), rate limiting (6). They show in the Wazuh dashboard under the `kymo` group.
+- **Elastic**: load `elastic/index-template.json` (`PUT _index_template/logs-kymo`), then run Filebeat with `elastic/filebeat-file.yml` (reads the file) or `elastic/filebeat-feed.yml` (polls the feed, from any machine that reaches Kymo). Events land in the `logs-kymo-default` data stream. Import `elastic/kibana-dashboard.ndjson` in Kibana (Stack Management > Saved objects) for the **Kymo monitor** dashboard: alerts, bans and failed sign in counts, events over time, alerts by attack, the addresses behind failures and bans, failed requests by status, staff actions and a log of bans, alerts and flag sharing. `elastic/make_dashboard.py` rebuilds it.
+
+**Operations > SIEM** shows the feed address, the token, where the file is and whether it is written, and the last events as the SIEM receives them. "Write a test event" puts one in the file (Wazuh rule 100706).
+
 ## Deploying on your own server
 
 A complete setup is one binary, one SQLite file and, optionally, a container platform for instances. The files in `deploy/` are starting points.

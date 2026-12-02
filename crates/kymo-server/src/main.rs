@@ -103,6 +103,7 @@ async fn run() -> Result<(), String> {
     }
     spawn_maintenance(state.clone());
     spawn_detection(state.clone());
+    spawn_siem(state.clone())?;
     spawn_match_sweep(state.clone());
     spawn_rounds(state.clone());
     // `docker` runs challenge containers on this machine (and still lets events use lab hosts);
@@ -301,6 +302,28 @@ fn spawn_rounds(state: AppState) {
             }
         }
     });
+}
+
+/// Writes the monitor's events to the SIEM's JSON file every 5 seconds, when one is set.
+fn spawn_siem(state: AppState) -> Result<(), String> {
+    let Some(sink) = kymo_server::siem::FileSink::from_env()? else {
+        return Ok(());
+    };
+    tracing::info!(
+        "writing monitor events for the SIEM to {} (requests: {:?})",
+        sink.path.display(),
+        sink.requests
+    );
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            tick.tick().await;
+            if let Err(e) = kymo_server::siem::write_file(&state, &sink).await {
+                tracing::warn!("SIEM file writer failed: {e:?}");
+            }
+        }
+    });
+    Ok(())
 }
 
 /// Looks for attacks on the platform every 30 seconds and ends expired bans of players.

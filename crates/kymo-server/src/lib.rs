@@ -43,6 +43,7 @@ pub mod run_tag;
 pub mod settings;
 pub mod sharing;
 pub mod shutdown;
+pub mod siem;
 pub mod state;
 pub mod submit;
 pub mod team_store;

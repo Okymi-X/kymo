@@ -1,6 +1,8 @@
 import { ApiError, request, session } from './client'
 import type { ChallengeSettings, Tournament } from './types'
 import type {
+  SiemEvent,
+  SiemOverview,
   AdminChallenge,
   AdminRounds,
   LockPreview,
@@ -370,4 +372,9 @@ export const platform = {
   createBackup: () => request<BackupFile>('POST', '/admin/ops/backups'),
   downloadBackup: () => downloadFile('/admin/ops/backup/download', 'kymo-backup.db'),
   cleanup: () => request<CleanupReport>('POST', '/admin/ops/cleanup'),
+  siem: () => request<SiemOverview>('GET', '/admin/siem'),
+  siemPreview: () => request<{ events: SiemEvent[] }>('GET', '/admin/siem/preview'),
+  siemIssueToken: () => request<{ token: string }>('POST', '/admin/siem/token'),
+  siemRevokeToken: () => request<{ ok: boolean }>('DELETE', '/admin/siem/token'),
+  siemTestFile: () => request<{ ok: boolean; path: string }>('POST', '/admin/siem/test'),
 }

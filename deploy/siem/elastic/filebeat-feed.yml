@@ -1,0 +1,49 @@
+# Filebeat anywhere that can reach Kymo: polls the event feed with the SIEM token (Operations >
+# SIEM in the organizer console) and sends the events to Elasticsearch. Use this when no agent
+# can run on the Kymo server. The same request settings work in Elastic Agent's "Custom API"
+# (httpjson) integration.
+filebeat.inputs:
+  - type: httpjson
+    id: kymo-siem-feed
+    interval: 30s
+    request.url: https://kymo.example.org/api/v1/siem/events?requests=errors
+    request.method: GET
+    request.transforms:
+      - set:
+          target: header.Authorization
+          value: "Bearer ${KYMO_SIEM_TOKEN}"
+      # Carry on from where the last poll stopped; the first poll reads what Kymo still keeps.
+      - set:
+          target: url.params.after
+          value: "[[.cursor.next]]"
+          default: ""
+    response.split:
+      target: body.events
+      ignore_empty_value: true
+    # A full page means more is waiting: ask again at once with the page's next.
+    response.pagination:
+      - set:
+          target: url.params.after
+          value: "[[if .last_response.body.more]][[.last_response.body.next]][[end]]"
+          fail_on_template_error: true
+    cursor:
+      next:
+        value: "[[.last_response.body.next]]"
+
+processors:
+  # httpjson puts each event in "message" as JSON text; decode it to the top level.
+  - decode_json_fields:
+      fields: ["message"]
+      target: ""
+      overwrite_keys: true
+  - drop_fields:
+      fields: ["agent", "input", "host", "ecs.version"]
+      ignore_missing: true
+
+output.elasticsearch:
+  hosts: ["https://elastic.example.org:9200"]
+  api_key: "${KYMO_ES_API_KEY}"
+  index: "logs-kymo-default"
+
+setup.template.enabled: false
+setup.ilm.enabled: false

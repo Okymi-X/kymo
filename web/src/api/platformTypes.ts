@@ -1440,3 +1440,17 @@ export interface Candidate {
   name: string
   detail: string
 }
+
+/** An Elastic Common Schema event as the SIEM receives it; only what the console shows. */
+export interface SiemEvent {
+  '@timestamp': string
+  message: string
+  event: { id: string; action: string; dataset: string; kind: string; severity?: number }
+}
+
+export interface SiemOverview {
+  token_created_at: number | null
+  file: { path: string; requests: 'off' | 'errors' | 'all'; max_mb: number } | null
+  status: { last_run_at: number | null; last_ok_at: number | null; last_error: string | null; last_error_at: number | null; written_total: number }
+  backlog: Record<string, number> | null
+}
