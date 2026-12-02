@@ -461,5 +461,6 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] `deploy/siem`: Wazuh rules (checked with wazuh-logtest 4.9.2 on real Kymo lines), Elastic index template, Filebeat for the file and for the feed (checked with Filebeat 8.15.3 into Elasticsearch 8.15.3), Kibana dashboard (imported and rendered in Kibana 8.15.3)
 - [x] Security updates: curve25519-dalek 5.1.0, react-router 8.5.3 (Dependency advisories workflow green)
 - [x] Two flaky e2e tests: a dialog's Close button now matched exactly (a toast's close button is also in the dialog), and the lab host choice is reloaded only after its save answered
+- [x] Release 0.8.0
 - [ ] An alert's later hits (count, last seen) are not sent again; only its creation is
 
