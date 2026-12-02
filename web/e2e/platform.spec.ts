@@ -75,7 +75,7 @@ test('a player registers, solves a challenge and reaches the scoreboard', async 
   await dialog.getByLabel('Flag', { exact: true }).fill('KYMO{e2e}')
   await dialog.getByRole('button', { name: 'Submit' }).click()
   await expect(dialog.getByText('Correct, 100 points.')).toBeVisible()
-  await dialog.getByRole('button', { name: 'Close' }).click()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
 
   await player.getByRole('tab', { name: 'Scoreboard' }).click()
   const row = player.getByRole('row', { name: /ada/ })
@@ -552,7 +552,10 @@ test('an organizer adds a lab host, sees it is unreachable, chooses it for an ev
   await page.getByLabel('Run on').selectOption({ label: 'One lab host' })
   const where = page.getByLabel('Lab host', { exact: true })
   // The choice says how busy the host is, so the admin can decide by what it has to spare.
+  // The choice is saved as it is made: wait for the save, or the reload can come first.
+  const saved = page.waitForResponse((r) => r.request().method() === 'PUT' && /\/admin\/events\/\d+\/lab$/.test(r.url()))
   await where.selectOption({ label: 'Unplugged Lab 2 · 0 events, 0 running' })
+  expect((await saved).ok()).toBe(true)
   await expect(page.getByRole('combobox', { name: 'Lab host', exact: true })).toHaveValue(/\d+/)
   await page.reload()
   await expect(page.getByLabel('Lab host', { exact: true })).toHaveValue(/\d+/)
@@ -771,7 +774,7 @@ test('a challenge that requires another one stays locked until the parent is sol
   const locked = player.getByRole('dialog')
   await expect(locked.getByRole('status')).toContainText('Solve Step one first')
   await expect(locked.getByLabel('Flag', { exact: true })).toHaveCount(0)
-  await locked.getByRole('button', { name: 'Close' }).click()
+  await locked.getByRole('button', { name: 'Close', exact: true }).click()
 
   // The locked card names Step one too, so the match is anchored to the card's own title.
   await player.getByRole('button', { name: /^Step one/ }).click()
@@ -779,7 +782,7 @@ test('a challenge that requires another one stays locked until the parent is sol
   await first.getByLabel('Flag', { exact: true }).fill('KYMO{one}')
   await first.getByRole('button', { name: 'Submit' }).click()
   await expect(first.getByText('Correct, 100 points.')).toBeVisible()
-  await first.getByRole('button', { name: 'Close' }).click()
+  await first.getByRole('button', { name: 'Close', exact: true }).click()
 
   // Open now: the lock is gone and the flag is taken.
   await expect(player.getByText('Solve Step one first')).toHaveCount(0)
