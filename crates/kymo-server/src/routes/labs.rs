@@ -298,18 +298,24 @@ pub async fn instances(
         .instances()
         .await
         .map_err(|e| ApiError::Unavailable(explain(&e.to_string())))?;
-    let wanted: HashSet<String> = instance_store::live(&state.pool)
-        .await?
-        .into_iter()
-        .filter(|r| r.lab_host_id == Some(id))
-        .map(|r| r.id.to_string())
-        .collect();
+    let tag = crate::run_tag::tag(&state.pool).await?;
+    let wanted: HashSet<String> = crate::run_tag::owned(
+        &tag,
+        instance_store::live(&state.pool)
+            .await?
+            .into_iter()
+            .filter(|r| r.lab_host_id == Some(id))
+            .map(|r| r.id),
+    );
     let list: Vec<Value> = listed
         .into_iter()
         .map(|i| {
             let known = wanted.contains(&i.instance_id);
+            // Another platform sharing this lab host: not ours to judge or remove.
+            let other = !crate::run_tag::is_ours(&tag, &i.instance_id);
             let mut v = serde_json::to_value(i).unwrap_or(Value::Null);
-            v["known"] = json!(known);
+            v["known"] = json!(known || other);
+            v["other_platform"] = json!(other);
             v
         })
         .collect();
@@ -352,16 +358,22 @@ pub async fn reconcile(
     let row = store::get(&state.pool, id).await?;
     let client = state.labs().client(&row)?;
     let _guard = state.write_lock.lock().await;
-    let keep: Vec<String> = instance_store::live(&state.pool)
-        .await?
-        .into_iter()
-        .filter(|r| r.lab_host_id == Some(id))
-        .map(|r| r.id.to_string())
-        .collect();
+    let tag = crate::run_tag::tag(&state.pool).await?;
+    let keep: Vec<String> = crate::run_tag::owned(
+        &tag,
+        instance_store::live(&state.pool)
+            .await?
+            .into_iter()
+            .filter(|r| r.lab_host_id == Some(id))
+            .map(|r| r.id),
+    )
+    .into_iter()
+    .collect();
     let removed = client
         // No grace: the write lock is held, so no start can add a run while this goes on, and the
-        // list above already includes every start that is under way.
-        .reconcile(keep, Some(0))
+        // list above already includes every start that is under way. Only this platform's own
+        // instances are considered: another platform may share the lab host.
+        .reconcile(keep, Some(0), Some(crate::run_tag::prefix(&tag)))
         .await
         .map_err(|e| ApiError::Unavailable(explain(&e.to_string())))?;
     monitor_store::audit(

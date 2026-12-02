@@ -20,13 +20,14 @@ const shortcut = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navi
 
 function Brand({ siteName, logo }: { siteName: string; logo: string | null }) {
   return (
-    <Link to="/" aria-label={`${siteName} home`} className="shrink-0">
+    // The brand gives way first on a narrow phone, so the header buttons never push the page sideways.
+    <Link to="/" aria-label={`${siteName} home`} className="min-w-0 shrink">
       {logo ? (
-        <img src={logo} alt={siteName} className="h-9 w-auto max-w-48 object-contain" />
+        <img src={logo} alt={siteName} className="h-9 w-auto max-w-[min(12rem,100%)] object-contain object-left" />
       ) : siteName === DEFAULT_APPEARANCE.site_name ? (
-        <img src="/logo.png" alt="Kymo" width={114} height={40} className="h-8 w-auto max-[359px]:h-6 sm:h-10" />
+        <img src="/logo.png" alt="Kymo" width={114} height={40} className="h-8 w-auto max-w-full object-contain object-left max-[359px]:h-6 sm:h-10" />
       ) : (
-        <span className="text-base font-semibold tracking-tight">{siteName}</span>
+        <span className="block truncate text-base font-semibold tracking-tight">{siteName}</span>
       )}
     </Link>
   )

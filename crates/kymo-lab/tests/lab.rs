@@ -339,16 +339,47 @@ async fn reconcile_removes_what_the_platform_no_longer_lists_but_spares_new_star
         .await
         .unwrap();
     // Just created: inside the grace period nothing is touched, so a start in progress is safe.
-    assert!(lab.reconcile(vec![], Some(60)).await.unwrap().is_empty());
+    assert!(
+        lab.reconcile(vec![], Some(60), None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     f.clock.fetch_add(120, Ordering::SeqCst);
-    let removed = lab.reconcile(vec!["10".into()], Some(60)).await.unwrap();
+    let removed = lab
+        .reconcile(vec!["10".into()], Some(60), None)
+        .await
+        .unwrap();
     assert_eq!(removed, vec!["kymo-c1-u2-bbbbbb".to_owned()]);
     assert_eq!(f.runtime.running_count(), 1);
     // A container the lab never recorded (left by a crash) goes too.
     f.runtime.add_orphan("99", spec());
-    let removed = lab.reconcile(vec!["10".into()], Some(0)).await.unwrap();
+    let removed = lab
+        .reconcile(vec!["10".into()], Some(0), None)
+        .await
+        .unwrap();
     assert_eq!(removed.len(), 1);
     assert_eq!(f.runtime.running_count(), 1);
+}
+
+#[tokio::test]
+async fn reconcile_with_an_owner_prefix_spares_another_platforms_instances() {
+    let f = start(config()).await;
+    let lab = client(&f);
+    lab.start(&request("aaaa1111-10", "kymo-c1-u1-aaaaaa"))
+        .await
+        .unwrap();
+    lab.start(&request("bbbb2222-10", "kymo-c1-u2-bbbbbb"))
+        .await
+        .unwrap();
+    f.runtime.add_orphan("bbbb2222-99", spec());
+    // Platform aaaa1111 lists nothing: only its own instance goes, the other platform's stay.
+    let removed = lab
+        .reconcile(vec![], Some(0), Some("aaaa1111-".into()))
+        .await
+        .unwrap();
+    assert_eq!(removed, vec!["kymo-c1-u1-aaaaaa".to_owned()]);
+    assert_eq!(f.runtime.running_count(), 2);
 }
 
 #[tokio::test]
@@ -1035,4 +1066,31 @@ async fn a_host_without_a_guard_or_a_machine_reading_still_starts_as_before() {
     let health = client(&f).health().await.unwrap();
     assert_eq!(health.mem_total_mb, None);
     assert!(!health.guard_active);
+}
+
+#[tokio::test]
+async fn a_start_on_a_lab_host_that_hangs_fails_in_seconds() {
+    // Accepts connections and never answers, as a frozen lab host does.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            held.push(stream);
+        }
+    });
+    let lab = RemoteRuntime::new(&url, "a-token-of-at-least-24-chars", None, "127.0.0.1").unwrap();
+    let began = std::time::Instant::now();
+    let outcome = lab
+        .start_with(
+            &request("1", "kymo-c1-u1-aaaaaa"),
+            &kymo_instances::StartExtras::default(),
+        )
+        .await;
+    assert!(outcome.is_err());
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(10),
+        "took {:?}",
+        began.elapsed()
+    );
 }

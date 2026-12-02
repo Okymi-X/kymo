@@ -358,6 +358,8 @@ export interface InstanceView {
   machine?: boolean
   /** Why the last run failed, when it did. */
   failure?: 'start_failed' | 'never_ready' | 'exited' | 'host_lost' | null
+  /** The lab host of a live run failed its last health check: the address may not answer. */
+  host_down?: boolean
   host?: string | null
   port?: number | null
   /** What the address is (ssh, http), when the lab host named it. */

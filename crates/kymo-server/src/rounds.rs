@@ -237,6 +237,20 @@ pub async fn start(
     if round.begun(now) {
         return Err(ApiError::Conflict("that round already started".into()));
     }
+    // Rounds run in order. Starting one ends the round before it and retires its challenges,
+    // which cannot be undone, so a later round started by mistake must not end an earlier one.
+    if let Some(later) = rounds.iter().find(|r| r.number > number && r.begun(now)) {
+        return Err(ApiError::Conflict(format!(
+            "{} already started, and rounds run in order",
+            later.label()
+        )));
+    }
+    if let Some(earlier) = rounds.iter().find(|r| r.number < number && !r.begun(now)) {
+        return Err(ApiError::Conflict(format!(
+            "start {} first: rounds run in order",
+            earlier.label()
+        )));
+    }
     let mut tx = pool.begin().await?;
     sqlx::query(
         "UPDATE event_round SET ended_at = ? WHERE event_id = ? AND ended_at IS NULL AND number <> ? AND (started_at IS NOT NULL OR scheduled_at <= ?)",
@@ -412,6 +426,41 @@ pub async fn set_locked(
             .execute(pool)
             .await?
     };
+    Ok(done.rows_affected() > 0)
+}
+
+/// A participant who registers once a round with places or a minimum of flags to continue is
+/// over did not play that round, so cannot have qualified: they start locked after it, as the
+/// players cut there are. An organizer can still let them in. Returns whether they were locked.
+pub async fn lock_if_late(
+    pool: &SqlitePool,
+    event_id: i64,
+    scorer: Scorer,
+    now: i64,
+) -> Result<bool, ApiError> {
+    if !enabled(pool, event_id).await? {
+        return Ok(false);
+    }
+    let Some(cut) = list(pool, event_id)
+        .await?
+        .into_iter()
+        .filter(|r| r.over_at(now).is_some() && (r.keep_top.is_some() || r.min_flags.is_some()))
+        .map(|r| r.number)
+        .max()
+    else {
+        return Ok(false);
+    };
+    let (user, team) = ids(scorer);
+    let done = sqlx::query(
+        "UPDATE event_participant SET locked_at = ?, locked_after_round = ? WHERE event_id = ? AND (user_id = ? OR team_id = ?) AND locked_at IS NULL",
+    )
+    .bind(now)
+    .bind(cut)
+    .bind(event_id)
+    .bind(user)
+    .bind(team)
+    .execute(pool)
+    .await?;
     Ok(done.rows_affected() > 0)
 }
 

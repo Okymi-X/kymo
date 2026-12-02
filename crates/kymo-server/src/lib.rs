@@ -39,6 +39,7 @@ pub mod rounds;
 pub mod routes;
 pub mod rules;
 pub mod run_flags;
+pub mod run_tag;
 pub mod settings;
 pub mod sharing;
 pub mod shutdown;

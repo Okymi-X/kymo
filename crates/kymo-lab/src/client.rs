@@ -31,6 +31,9 @@ use crate::protocol::{
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a start waits to hear the lab host is alive before it asks for anything slow. A start
+/// itself may take long (an image pull), but a lab host that is hung should fail it at once.
+const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Parses a fingerprint written as hex, with or without colons or spaces, any case.
 pub fn parse_fingerprint(text: &str) -> Result<[u8; 32], String> {
@@ -232,6 +235,18 @@ impl RemoteRuntime {
         .await
     }
 
+    /// Whether the lab host answers at all, within a few seconds.
+    async fn answers(&self) -> Result<(), RuntimeError> {
+        self.http
+            .get(format!("{}/v1/health", self.base))
+            .bearer_auth(&self.token)
+            .timeout(PREFLIGHT_TIMEOUT)
+            .send()
+            .await
+            .map(|_| ())
+            .map_err(|e| RuntimeError::Failed(describe(&e)))
+    }
+
     pub async fn health(&self) -> Result<HealthInfo, RuntimeError> {
         self.send(Method::GET, "/v1/health", None::<&()>).await
     }
@@ -277,12 +292,17 @@ impl RemoteRuntime {
         &self,
         keep: Vec<String>,
         grace_secs: Option<i64>,
+        owner_prefix: Option<String>,
     ) -> Result<Vec<String>, RuntimeError> {
         let removed: Removed = self
             .send(
                 Method::POST,
                 "/v1/reconcile",
-                Some(&ReconcileRequest { keep, grace_secs }),
+                Some(&ReconcileRequest {
+                    keep,
+                    grace_secs,
+                    owner_prefix,
+                }),
             )
             .await?;
         Ok(removed.removed)
@@ -344,6 +364,8 @@ impl InstanceRuntime for RemoteRuntime {
                 "a Verifier needs a private lab network".into(),
             ));
         }
+        // A hung lab host fails the start in seconds instead of holding the player.
+        self.answers().await?;
         let name = request.name.clone().ok_or_else(|| {
             RuntimeError::Failed("a remote start needs a name built by the platform".into())
         })?;

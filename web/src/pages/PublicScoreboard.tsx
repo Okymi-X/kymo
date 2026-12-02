@@ -1,16 +1,18 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link, Navigate, useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 import { useSignedIn } from '../api/client'
 import { platform } from '../api/platform'
-import type { EventState } from '../api/platformTypes'
+import type { EventState, PublicEvent } from '../api/platformTypes'
+import { useLiveUpdates, useTournament } from '../api/hooks'
 import { BackLink } from '../components/BackLink'
 import { Loading, Panel, Pill, StatePill } from '../components/platform/bits'
 import { Scoreboard } from '../components/platform/Scoreboard'
 import { buttonClass, PageTitle } from '../components/ui'
 import { usePageTitle } from '../lib/usePageTitle'
+import { defaultEmbedView, TournamentBoard } from './EmbedPage'
 
 /** The read only scoreboard of an event the organizer made public. Anyone may open it; it shows nothing else about the
- *  event. A tournament goes to its bracket page, which is the same read only view. */
+ *  event. A tournament shows its bracket or standings, read only, with a way to sign in and take part. */
 export function PublicScoreboard() {
   const { slug = '' } = useParams()
   const signedIn = useSignedIn()
@@ -32,7 +34,7 @@ export function PublicScoreboard() {
     )
   }
   const event = q.data
-  if (event.kind === 'tournament') return <Navigate to={`/embed/${encodeURIComponent(slug)}`} replace />
+  if (event.kind === 'tournament') return <PublicTournament slug={slug} event={event} signedIn={signedIn} />
   return (
     <div className="flex flex-col gap-6">
       <BackLink to="/">Home</BackLink>
@@ -47,6 +49,26 @@ export function PublicScoreboard() {
         )}
       </div>
       <Scoreboard slug={event.slug} />
+    </div>
+  )
+}
+
+/** A tournament as a visitor sees it: its state, its bracket or standings, and how to take part. */
+function PublicTournament({ slug, event, signedIn }: { slug: string; event: PublicEvent; signedIn: boolean }) {
+  const { data: t, isPending } = useTournament(slug)
+  useLiveUpdates(slug)
+  const next = `/t/${encodeURIComponent(slug)}`
+  return (
+    <div className="flex flex-col gap-6">
+      <BackLink to="/">Home</BackLink>
+      <div className="flex flex-wrap items-center gap-3">
+        <PageTitle>{event.name}</PageTitle>
+        <StatePill state={event.effective_state as EventState} />
+        <Link to={signedIn ? next : `/signin?next=${encodeURIComponent(next)}`} className={`${buttonClass(signedIn ? 'secondary' : 'primary')} ml-auto`}>
+          {signedIn ? 'Open the tournament' : 'Sign in to take part'}
+        </Link>
+      </div>
+      {isPending ? <Loading /> : t ? <TournamentBoard tournament={t} view={defaultEmbedView(t.format)} /> : <p className="text-muted">The bracket is not available.</p>}
     </div>
   )
 }

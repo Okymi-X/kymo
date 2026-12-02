@@ -1465,13 +1465,22 @@ impl Lab {
     }
 
     /// The platform is the source of truth for what should run: removes what it does not list.
-    pub async fn reconcile(&self, keep: &[String], grace_secs: i64) -> Vec<String> {
+    pub async fn reconcile(
+        &self,
+        keep: &[String],
+        grace_secs: i64,
+        owner_prefix: Option<&str>,
+    ) -> Vec<String> {
         let now = self.now();
         let orphans: Vec<Record> = self
             .lock()
             .records
             .iter()
-            .filter(|r| !keep.contains(&r.instance_id) && now - r.created_at >= grace_secs)
+            .filter(|r| {
+                crate::protocol::owned_by(&r.instance_id, owner_prefix)
+                    && !keep.contains(&r.instance_id)
+                    && now - r.created_at >= grace_secs
+            })
             .cloned()
             .collect();
         let mut removed = Vec::new();
@@ -1507,6 +1516,7 @@ impl Lab {
                 .collect();
             for m in managed {
                 if !known.contains(&m.handle)
+                    && crate::protocol::owned_by(&m.instance_id, owner_prefix)
                     && !keep.contains(&m.instance_id)
                     && rt.stop(&m.handle).await.is_ok()
                 {
@@ -1795,7 +1805,9 @@ async fn reconcile(
 ) -> Json<Removed> {
     let grace = request.grace_secs.unwrap_or(DEFAULT_GRACE_SECS).max(0);
     Json(Removed {
-        removed: lab.reconcile(&request.keep, grace).await,
+        removed: lab
+            .reconcile(&request.keep, grace, request.owner_prefix.as_deref())
+            .await,
     })
 }
 

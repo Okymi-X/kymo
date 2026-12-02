@@ -269,6 +269,25 @@ pub fn view(
     })
 }
 
+/// A live run whose lab host failed its last health check (every 30 seconds) may not answer:
+/// the player is told so, rather than shown a machine that is ready. The run itself is settled
+/// once the host answers again.
+async fn with_host_state(state: &AppState, row: &InstanceRow, mut shown: Value) -> Value {
+    let down = match row.lab_host_id {
+        Some(id) if shown["state"] == "running" || shown["state"] == "starting" => {
+            crate::lab_store::get(&state.pool, id)
+                .await
+                .is_ok_and(|lab| lab.last_error.is_some())
+        }
+        _ => false,
+    };
+    if down {
+        shown["ready"] = json!(false);
+    }
+    shown["host_down"] = json!(down);
+    shown
+}
+
 pub async fn current(
     state: &AppState,
     play: &Play,
@@ -280,14 +299,16 @@ pub async fn current(
     if let Some(row) = store::joined_shared(&state.pool, challenge.id, play.scorer).await? {
         let row = refresh(state, setup, row).await?;
         let used = store::starts_used(&state.pool, challenge.id, play.scorer).await?;
-        return Ok(view(setup, &row, used, max_starts, state.now()));
+        let shown = view(setup, &row, used, max_starts, state.now());
+        return Ok(with_host_state(state, &row, shown).await);
     }
     match store::latest(&state.pool, challenge.id, play.scorer).await? {
         Some(row) => {
             // Settle the run first, so the start budget below already reflects a failure.
             let row = refresh(state, setup, row).await?;
             let used = store::starts_used(&state.pool, challenge.id, play.scorer).await?;
-            Ok(view(setup, &row, used, max_starts, state.now()))
+            let shown = view(setup, &row, used, max_starts, state.now());
+            Ok(with_host_state(state, &row, shown).await)
         }
         None => Ok(json!({
             "state": "none",
@@ -686,9 +707,10 @@ async fn begin(
             return Err(e);
         }
     }
+    let tag = crate::run_tag::tag(&state.pool).await?;
     let request = StartRequest {
         files: Vec::new(),
-        instance_id: run_id.to_string(),
+        instance_id: crate::run_tag::runtime_id(&tag, run_id),
         spec,
         placement,
         name: Some(name.clone()),
@@ -909,6 +931,7 @@ async fn reap_inner(state: &AppState) -> Result<usize, ApiError> {
 /// forgotten. Looked for on this machine and on every lab host. The platform decides what should
 /// run; a run's row exists before its container does, so one being created is never an orphan.
 async fn remove_orphans(state: &AppState, setup: &InstanceSetup) -> Result<usize, ApiError> {
+    let tag = crate::run_tag::tag(&state.pool).await?;
     let mut places: Vec<Option<i64>> = vec![None];
     places.extend(
         crate::lab_store::enabled(&state.pool)
@@ -931,14 +954,26 @@ async fn remove_orphans(state: &AppState, setup: &InstanceSetup) -> Result<usize
                 continue;
             }
         };
-        let owned: std::collections::HashSet<String> = store::live(&state.pool)
-            .await?
-            .iter()
-            .filter(|r| r.lab_host_id == place)
-            .map(|r| r.id.to_string())
-            .collect();
-        for orphan in managed.iter().filter(|m| !owned.contains(&m.instance_id)) {
+        let owned = crate::run_tag::owned(
+            &tag,
+            store::live(&state.pool)
+                .await?
+                .iter()
+                .filter(|r| r.lab_host_id == place)
+                .map(|r| r.id),
+        );
+        // Only this platform's own instances: another platform sharing the lab host or the
+        // Docker daemon decides about its own.
+        for orphan in managed.iter().filter(|m| {
+            crate::run_tag::is_ours(&tag, &m.instance_id) && !owned.contains(&m.instance_id)
+        }) {
             if target.runtime.stop(&orphan.handle).await.is_ok() {
+                tracing::warn!(
+                    "removed orphan instance {} ({}) that no live run owns, on {}",
+                    orphan.instance_id,
+                    orphan.handle,
+                    place.map_or("this server".to_owned(), |id| format!("lab host {id}"))
+                );
                 removed += 1;
             }
         }

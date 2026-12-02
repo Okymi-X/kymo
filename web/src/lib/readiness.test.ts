@@ -22,6 +22,14 @@ describe('a jeopardy event', () => {
     expect(checks).toEqual([{ id: 'ready', level: 'ok', text: 'Nothing is missing.', view: 'overview' }])
     expect(canGoLive(checks)).toBe(true)
   })
+  it('cannot go straight from draft to live when registration closes with the start', () => {
+    const stuck = readiness({ event: event({ state: 'draft', registration_policy: 'at_start' }), categories: 1, challenges: [line()] })
+    expect(stuck.map((c) => c.id)).toEqual(['join'])
+    expect(canGoLive(stuck)).toBe(false)
+    // Once registration has been open, or when it stays open, nothing is wrong.
+    expect(ids({ event: event({ state: 'registration_open', registration_policy: 'at_start' }), categories: 1, challenges: [line()] })).toEqual(['ready'])
+    expect(ids({ event: event({ state: 'draft', registration_policy: 'manual' }), categories: 1, challenges: [line()] })).toEqual(['ready'])
+  })
   it('needs a category and a published challenge before it can go live', () => {
     const checks = readiness({ event: event(), categories: 0, challenges: [line({ state: 'draft' })] })
     expect(checks.map((c) => c.id)).toEqual(['categories', 'published'])

@@ -351,7 +351,7 @@ pub struct ChallengeBody {
 /// The value stored in the `flag` column of a challenge whose flags live in `challenge_flag`.
 fn placeholder_flag() -> FlagSpec {
     FlagSpec::Static {
-        value: "set for each run".into(),
+        value: crate::challenge_store::ROWS_PLACEHOLDER.into(),
     }
 }
 
@@ -591,11 +591,13 @@ pub async fn delete_challenge(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// A dynamic flag is written into the instance by the lab host, which needs the image's manifest
-/// to say where. Publishing a challenge whose flags the image cannot take is refused, because
-/// every player start would fail. A lab host that cannot be reached is not a reason to refuse.
+/// An instance challenge needs its lab host to offer the image (in manifest mode it runs only what
+/// a manifest lists), and a dynamic flag is written into the instance by the lab host, which needs
+/// the image's manifest to say where. Publishing a challenge either of these would break is
+/// refused, because every player start would fail. A lab host that cannot be reached is not a
+/// reason to refuse.
 async fn check_delivery(state: &AppState, row: &ChallengeRow) -> Result<(), ApiError> {
-    if !row.requires_instance || row.flag_mode != "dynamic" || row.responder {
+    if !row.requires_instance {
         return Ok(());
     }
     let event = event_of_challenge(state, row).await?;
@@ -610,18 +612,33 @@ async fn check_delivery(state: &AppState, row: &ChallengeRow) -> Result<(), ApiE
     let Some(image) = image else {
         return Ok(());
     };
+    // A lab host that cannot be asked right now is not a reason to refuse: its health shows in
+    // Operations, and a start says what is wrong.
     let Ok(lab) = crate::lab_store::get(&state.pool, host).await else {
         return Ok(());
     };
     let Ok(client) = state.labs().client(&lab) else {
         return Ok(());
     };
+    let Ok(health) = client.health().await else {
+        return Ok(());
+    };
     let Ok(artifacts) = client.artifacts().await else {
         return Ok(());
     };
     let Some(artifact) = artifacts.iter().find(|a| a.artifact == image) else {
+        // In manifest mode the lab host runs only what a manifest lists: every start would fail.
+        if health.mode == "manifest" {
+            return Err(ApiError::Conflict(format!(
+                "{} has no manifest for {image}, so no player could start this challenge. Add a manifest for it on the lab host, or pick an image it offers",
+                lab.name
+            )));
+        }
         return Ok(());
     };
+    if row.flag_mode != "dynamic" || row.responder {
+        return Ok(());
+    }
     let names: Vec<String> = store::flag_rows(&state.pool, row.id)
         .await?
         .into_iter()

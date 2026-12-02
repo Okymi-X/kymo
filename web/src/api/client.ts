@@ -251,8 +251,9 @@ export const api = {
   reset: (id: number) => request<Tournament>('POST', `${admin(id)}/reset`),
   setGames: (id: number, match: number, games: [number, number][]) =>
     request<Tournament>('PUT', `${admin(id)}/matches/${match}/games`, { games }),
-  setResult: (id: number, match: number, a: number, b: number) =>
-    request<Tournament>('PUT', `${admin(id)}/matches/${match}/result`, { score_a: a, score_b: b }),
+  /** `previous` is the score the official saw (null: no result yet), so a clash with another official is refused. */
+  setResult: (id: number, match: number, a: number, b: number, previous?: [number, number] | null) =>
+    request<Tournament>('PUT', `${admin(id)}/matches/${match}/result`, previous === undefined ? { score_a: a, score_b: b } : { score_a: a, score_b: b, previous }),
   getAppearance: () => request<Appearance>('GET', '/settings'),
   saveAppearance: (a: Appearance) => request<Appearance>('PUT', '/admin/settings', a),
   resetAppearance: () => request<Appearance>('DELETE', '/admin/settings'),

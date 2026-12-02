@@ -101,6 +101,7 @@ function Run({ event, data }: { event: EventInfo; data: AdminRounds }) {
   const seconds = Math.floor(now / 1000)
   const [preview, setPreview] = useState<LockPreview | null>(null)
   const [confirm, setConfirm] = useState(false)
+  const [ask, setAsk] = useState<{ kind: 'start' | 'end'; round: AdminRound } | null>(null)
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ['rounds', event.id] })
     void client.invalidateQueries({ queryKey: ['participants', event.id] })
@@ -111,8 +112,14 @@ function Run({ event, data }: { event: EventInfo; data: AdminRounds }) {
     client.setQueryData(['rounds', event.id], fresh)
     void client.invalidateQueries({ queryKey: ['event', event.slug] })
   }
-  const start = useMutation({ mutationFn: (n: number) => platform.startEventRound(event.id, n), onSuccess: set })
-  const end = useMutation({ mutationFn: (n: number) => platform.endEventRound(event.id, n), onSuccess: set })
+  const done = (fresh: AdminRounds) => {
+    setAsk(null)
+    set(fresh)
+  }
+  const start = useMutation({ mutationFn: (n: number) => platform.startEventRound(event.id, n), onSuccess: done })
+  const end = useMutation({ mutationFn: (n: number) => platform.endEventRound(event.id, n), onSuccess: done })
+  // Rounds run in order: only the first round that has not begun can be started.
+  const nextRound = data.rounds.find((r) => r.begun_at === null)?.number
   const look = useMutation({ mutationFn: (n: number) => platform.lockBelow(event.id, n, true), onSuccess: setPreview })
   const lock = useMutation({
     mutationFn: (n: number) => platform.lockBelow(event.id, n, false),
@@ -140,7 +147,7 @@ function Run({ event, data }: { event: EventInfo; data: AdminRounds }) {
       <div>
         <h2 className="text-lg font-semibold tracking-tight">Run the rounds</h2>
         <p className="text-sm text-muted">
-          Starting a round starts its countdown for players. It does not release any challenge, and nothing closes when the countdown reaches zero. When a round is over, lock the players outside its top places. {data.playing} {data.playing === 1 ? 'participant is' : 'participants are'} still in.
+          Rounds run in order. Starting a round starts its countdown for players and ends the round before it. It does not release any challenge: release the next round's challenges in the Challenges tab. When a round is over, because it was ended or its countdown reached zero, every challenge released before that moment is retired. When a round is over, lock the players outside its top places. {data.playing} {data.playing === 1 ? 'participant is' : 'participants are'} still in.
         </p>
       </div>
       <DataTable caption="Rounds" head={['Round', 'Length', 'State', 'To continue', '']}>
@@ -157,13 +164,13 @@ function Run({ event, data }: { event: EventInfo; data: AdminRounds }) {
               <td className={`${TD} text-sm`}>{r.keep_top === null && r.min_flags === null ? <span className="text-muted">not set</span> : [r.keep_top !== null ? `top ${r.keep_top}` : null, r.min_flags !== null ? `at least ${r.min_flags} flags` : null].filter(Boolean).join(' and ')}</td>
               <td className={TD}>
                 <div className="flex flex-wrap gap-2">
-                  {r.begun_at === null && (
-                    <Button variant="primary" onClick={() => start.mutate(r.number)} disabled={start.isPending} aria-label={`Start round ${r.number}`}>
+                  {r.number === nextRound && (
+                    <Button variant="primary" onClick={() => setAsk({ kind: 'start', round: r })} disabled={start.isPending} aria-label={`Start round ${r.number}`}>
                       Start now
                     </Button>
                   )}
                   {running && (
-                    <Button onClick={() => end.mutate(r.number)} disabled={end.isPending} aria-label={`End round ${r.number}`}>
+                    <Button onClick={() => setAsk({ kind: 'end', round: r })} disabled={end.isPending} aria-label={`End round ${r.number}`}>
                       End now
                     </Button>
                   )}
@@ -178,7 +185,27 @@ function Run({ event, data }: { event: EventInfo; data: AdminRounds }) {
           )
         })}
       </DataTable>
-      <ErrorText error={start.error ?? end.error ?? look.error} />
+      <ErrorText error={look.error} />
+      {ask && (
+        <ConfirmDialog
+          title={ask.kind === 'start' ? `Start round ${ask.round.number}${ask.round.name ? `, ${ask.round.name}` : ''}?` : `End round ${ask.round.number}${ask.round.name ? `, ${ask.round.name}` : ''} now?`}
+          message={
+            ask.kind === 'start'
+              ? `Its countdown starts for players now.${data.rounds.some((r) => r.begun_at !== null && r.ended_at === null) ? ' The round under way ends, and every challenge released before now is retired. This cannot be undone.' : ''}`
+              : 'Its countdown stops and every challenge released before now is retired, for every player. This cannot be undone.'
+          }
+          confirmLabel={ask.kind === 'start' ? 'Start the round' : 'End the round'}
+          danger={ask.kind === 'end' || data.rounds.some((r) => r.begun_at !== null && r.ended_at === null)}
+          pending={start.isPending || end.isPending}
+          error={start.error ?? end.error}
+          onConfirm={() => (ask.kind === 'start' ? start.mutate(ask.round.number) : end.mutate(ask.round.number))}
+          onClose={() => {
+            setAsk(null)
+            start.reset()
+            end.reset()
+          }}
+        />
+      )}
       {preview && (
         <div className="flex flex-col gap-2 rounded-card border border-line p-4 text-sm">
           <p>

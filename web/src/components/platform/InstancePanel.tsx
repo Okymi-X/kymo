@@ -10,7 +10,7 @@ import { CopyButton, useNow } from './bits'
 const failureText: Record<string, string> = {
   start_failed: 'The instance could not start. Try again.',
   never_ready: 'It never answered and was stopped. Try again.',
-  exited: 'Your instance stopped. Start a new one.',
+  exited: 'Your instance stopped on its own: it crashed or was removed from its server. That start was not counted. Start a new one.',
   host_lost: 'Your server went down. Download your new VPN profile, reconnect and start again.',
 }
 
@@ -146,6 +146,12 @@ export function InstancePanel({ slug, challengeId, open, vpn = false, labHost = 
               </div>
               <p className="text-sm text-muted">Press Verify after each fix. When every check passes, it shows the flag: paste it into the flag box below.</p>
             </div>
+          )}
+          {view.host_down && (
+            <p role="alert" className="flex items-start gap-2 text-sm text-danger">
+              <AlertTriangle size={16} aria-hidden="true" className="mt-0.5 shrink-0" />
+              <span>The server your instance runs on is not answering, so the address may not work right now. The organizers know. If it does not come back, start a new one: that start will not be counted.</span>
+            </p>
           )}
           <p className="text-sm text-muted">
             Stops in <span className="font-mono tabular-nums text-ink">{countdown(left)}</span>

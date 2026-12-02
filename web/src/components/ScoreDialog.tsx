@@ -48,7 +48,7 @@ export function ScoreDialog({ tournament, match, names, onClose }: Props) {
     onClose()
   }
   const save = useMutation({
-    mutationFn: () => api.setResult(tournament.id, match.id, Number(a), Number(b)),
+    mutationFn: () => api.setResult(tournament.id, match.id, Number(a), Number(b), match.score ?? null),
     onSuccess: done,
   })
   const forfeit = useMutation({

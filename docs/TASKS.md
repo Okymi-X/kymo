@@ -432,3 +432,23 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [x] Remove an account for good from the users page (`account.rs`, `RemoveUserDialog`).
 - [x] WinRM injection for Windows machines, over HTTP or HTTPS, with a password or an NT hash (`winrm.rs`, `ntlm.rs`).
 - [x] Container flags written as files by the lab host and checked after start, never as environment variables.
+
+## Tester pass fixes (2026-12-02)
+
+Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations; the cheater was cut short) on Docker-in-Docker lab hosts.
+
+- [x] Rounds run in order: a round starts only once every earlier round has begun and no later one has, so starting the Final by mistake can no longer end it and retire every challenge. The Rounds tab offers Start on the next round only, asks before starting or ending, and says challenges released before the end are retired (it said nothing closes). Test: `rounds_start_in_order_so_a_misclick_cannot_end_a_later_round`
+- [x] A player who registers after a round with a cut is over starts locked after it (`rounds::lock_if_late`). Test: `a_player_who_joins_after_a_cut_is_not_in_the_next_round`
+- [x] Platforms sharing a lab host no longer remove each other's instances: runtime ids are `<tag>-<run>` (`run_tag.rs`, tag in `setting`), the orphan sweep, the ops orphan count, the admin lab instance list and reconcile (`owner_prefix` in the lab API) consider only the platform's own; orphan removals are logged. Tests: `the_reaper_removes_orphans_on_a_lab_host_but_keeps_what_the_platform_owns`, `reconcile_with_an_owner_prefix_spares_another_platforms_instances`, `run_tag::tests`
+- [x] The server refuses a static or per-team flag that does not fit the challenge's own prefix and suffix (only the web form did); a hidden character in the prefix or suffix is named. Test: `a_flag_outside_its_own_format_is_refused_so_no_challenge_is_unsolvable`
+- [x] Publishing an instance challenge whose image the lab host has no manifest for is refused (manifest mode, host reachable). Test: `a_challenge_whose_image_the_lab_host_does_not_offer_cannot_be_published`
+- [x] Launch checklist blocks going from draft straight to live when registration closes with the start; the Overview offers "Reopen until I close it" when registration closed by its policy. Test: `readiness.test.ts`
+- [x] Flag sharing defaults to warn then report (`manual`), not a ban; existing events keep their setting. Tests in `tests/dynamic_flags.rs`
+- [x] A live run whose lab host failed its last health check is shown with `host_down` and not ready, and the panel says so; an instance that stopped on its own says why and that the start was not counted. Test: `a_player_is_told_when_the_lab_host_of_their_instance_stops_answering`
+- [x] A start on a hung lab host fails within 5 s (health preflight) instead of 45 s. Test: `a_start_on_a_lab_host_that_hangs_fails_in_seconds`
+- [x] Visitors see a tournament's bracket or standings on its public page, inside the site with a way to sign in, instead of a bare embed and a sign-in wall
+- [x] A tournament result identical to the current one is not saved or logged; a result may carry `previous` (the score the official saw) and is refused with 409 when the match changed since; the score dialog sends it. Test: `a_result_reported_twice_is_logged_once_and_a_clash_is_refused`
+- [x] CI e2e: at 305 px the Appearance page scrolled sideways on CI's fallback font (the logo file inputs sized to their own text); they now fit the column, and the player header's brand shrinks before the buttons overflow. Check: `the header fits a phone that also shows a scrollbar` with DejaVu Sans forced
+- [x] Release 0.7.0
+- [ ] Not fixed from the same pass (minor): duplicate display names and Unicode lookalike team names, webhook credentials shown in the list, instance TTL and port not checked against the manifest, `/health` late on a read-only database, no audit line when an instance is found dead, event bundle drops rounds and lab placement, referee may disqualify, README seed-demo text out of date
+

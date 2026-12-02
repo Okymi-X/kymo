@@ -241,7 +241,7 @@ export function Settings() {
                   type="file"
                   accept={LOGO_TYPES.join(',')}
                   aria-label="Upload logo"
-                  className="text-sm file:mr-3 file:h-10 file:rounded-control file:border file:border-line file:bg-surface file:px-4 file:font-medium"
+                  className="w-full min-w-0 max-w-full text-sm file:mr-3 file:h-10 file:rounded-control file:border file:border-line file:bg-surface file:px-4 file:font-medium"
                   onChange={async (e) => {
                     const file = e.target.files?.[0]
                     e.target.value = ''
@@ -281,7 +281,7 @@ export function Settings() {
                     type="file"
                     accept={LOGO_TYPES.join(',')}
                     aria-label="Upload tab icon"
-                    className="text-sm file:mr-3 file:h-10 file:rounded-control file:border file:border-line file:bg-surface file:px-4 file:font-medium"
+                    className="w-full min-w-0 max-w-full text-sm file:mr-3 file:h-10 file:rounded-control file:border file:border-line file:bg-surface file:px-4 file:font-medium"
                     onChange={async (e) => {
                       const file = e.target.files?.[0]
                       e.target.value = ''

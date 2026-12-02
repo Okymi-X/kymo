@@ -121,6 +121,10 @@ function Overview({ event, onOpen }: { event: EventInfo; onOpen: (view: View) =>
   // Ending stops play for everyone, and archiving cannot be undone: both are asked first.
   const [confirming, setConfirming] = useState<'ended' | 'archived' | null>(null)
   const regSwitch = useMutation({ mutationFn: (closed: boolean) => platform.setRegistrationClosed(event.id, closed), onSuccess: done })
+  // Closed by its policy (with the start, or at a time) rather than by the organizer: reopening
+  // means keeping it open until the organizer closes it.
+  const keepOpen = useMutation({ mutationFn: () => platform.updateEvent(event.id, { registration_policy: 'manual' }), onSuccess: done })
+  const closedByPolicy = !event.registration_open && !event.registration_closed && event.registration_policy !== 'manual'
   const [removing, setRemoving] = useState(false)
   const remove = useMutation({
     mutationFn: () => platform.deleteEvent(event.id),
@@ -159,9 +163,15 @@ function Overview({ event, onOpen }: { event: EventInfo; onOpen: (view: View) =>
           <span className="flex items-center gap-3">
             <span className="text-muted">Registration</span>
             <span className={event.registration_open ? 'font-medium text-win' : 'font-medium'}>{event.registration_open ? 'Open' : (event.registration_note ?? 'Closed')}</span>
-            <Button variant="ghost" onClick={() => regSwitch.mutate(!event.registration_closed)} disabled={regSwitch.isPending}>
-              {event.registration_closed ? 'Reopen' : 'Close now'}
-            </Button>
+            {closedByPolicy ? (
+              <Button variant="ghost" onClick={() => keepOpen.mutate()} disabled={keepOpen.isPending}>
+                Reopen until I close it
+              </Button>
+            ) : (
+              <Button variant="ghost" onClick={() => regSwitch.mutate(!event.registration_closed)} disabled={regSwitch.isPending}>
+                {event.registration_closed ? 'Reopen' : 'Close now'}
+              </Button>
+            )}
           </span>
           )}
           {(event.state === 'draft' || event.state === 'archived') && (
@@ -170,7 +180,7 @@ function Overview({ event, onOpen }: { event: EventInfo; onOpen: (view: View) =>
             </button>
           )}
         </div>
-        <ErrorText error={move.error ?? remove.error ?? exportBundle.error} />
+        <ErrorText error={move.error ?? remove.error ?? exportBundle.error ?? keepOpen.error ?? regSwitch.error} />
       </Panel>
 
       {(event.state === 'draft' || event.state === 'registration_open') && <Readiness checks={checks} loading={loadingChecks} onOpen={onOpen} />}

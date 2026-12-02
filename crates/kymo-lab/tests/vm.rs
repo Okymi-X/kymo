@@ -804,7 +804,7 @@ async fn a_lab_host_runs_a_virtual_machine_through_its_api_from_preparation_to_e
         .await
         .unwrap();
     assert_eq!(
-        client.reconcile(vec![], Some(0)).await.unwrap(),
+        client.reconcile(vec![], Some(0), None).await.unwrap(),
         vec!["kymo-c1-u1-dddddd".to_owned()]
     );
     assert!(f.rt.list_managed().await.unwrap().is_empty());

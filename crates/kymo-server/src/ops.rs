@@ -470,14 +470,19 @@ pub async fn report(state: &AppState) -> Result<Value, ApiError> {
         None => (None, 0),
         Some(setup) => match setup.runtime.list_managed().await {
             Ok(managed) => {
-                let owned: std::collections::HashSet<String> = live
-                    .iter()
-                    .filter(|r| r.lab_host_id.is_none())
-                    .map(|r| r.id.to_string())
-                    .collect();
+                let tag = crate::run_tag::tag(pool).await?;
+                let owned = crate::run_tag::owned(
+                    &tag,
+                    live.iter()
+                        .filter(|r| r.lab_host_id.is_none())
+                        .map(|r| r.id),
+                );
                 let orphans = managed
                     .iter()
-                    .filter(|m| !owned.contains(&m.instance_id))
+                    .filter(|m| {
+                        crate::run_tag::is_ours(&tag, &m.instance_id)
+                            && !owned.contains(&m.instance_id)
+                    })
                     .count();
                 (Some(true), orphans)
             }

@@ -2622,3 +2622,83 @@ async fn a_tournament_event_follows_the_tournament_it_wraps() {
     call(&app, "POST", "/api/v1/admin/tournaments/1/start", t, None).await;
     assert_eq!(state_of_event(app.clone(), token.clone()).await, "live");
 }
+
+#[tokio::test]
+async fn a_result_reported_twice_is_logged_once_and_a_clash_is_refused() {
+    let app = app().await;
+    let v = viewer(&app).await;
+    let token = login(&app).await;
+    let t = Some(token.as_str());
+    let (_, created) = call(
+        &app,
+        "POST",
+        "/api/v1/tournaments",
+        t,
+        Some(json!({"name": "Clash Cup", "format": "single_elimination"})),
+    )
+    .await;
+    let id = created["id"].as_i64().unwrap();
+    let slug = created["slug"].as_str().unwrap().to_owned();
+    call(
+        &app,
+        "PUT",
+        &format!("/api/v1/admin/tournaments/{id}/teams"),
+        t,
+        Some(json!({"teams": [{"name": "a"}, {"name": "b"}, {"name": "c"}, {"name": "d"}]})),
+    )
+    .await;
+    call(
+        &app,
+        "POST",
+        &format!("/api/v1/admin/tournaments/{id}/start"),
+        t,
+        None,
+    )
+    .await;
+    let result = format!("/api/v1/admin/tournaments/{id}/matches/0/result");
+
+    // Two officials saw no result and report at once: the second is told, not overwritten.
+    let first = json!({"score_a": 3, "score_b": 1, "previous": null});
+    assert_eq!(
+        call(&app, "PUT", &result, t, Some(first.clone())).await.0,
+        StatusCode::OK
+    );
+    let (status, body) = call(
+        &app,
+        "PUT",
+        &result,
+        t,
+        Some(json!({"score_a": 0, "score_b": 2, "previous": null})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("3-1"), "{body}");
+    // The same result again changes nothing, and a correction that names what it replaces works.
+    let same = json!({"score_a": 3, "score_b": 1});
+    assert_eq!(
+        call(&app, "PUT", &result, t, Some(same)).await.0,
+        StatusCode::OK
+    );
+    let fix = json!({"score_a": 3, "score_b": 2, "previous": [3, 1]});
+    assert_eq!(
+        call(&app, "PUT", &result, t, Some(fix)).await.0,
+        StatusCode::OK
+    );
+
+    open_all(&app, &token).await;
+    let (_, log) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/tournaments/{slug}/activity"),
+        Some(v.as_str()),
+        None,
+    )
+    .await;
+    let kinds: Vec<_> = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["corrected", "result", "started"], "{log}");
+}

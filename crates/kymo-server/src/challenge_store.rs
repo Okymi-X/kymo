@@ -262,11 +262,31 @@ impl ChallengeFields {
             }
         }
         for part in [&self.flag_prefix, &self.flag_suffix] {
-            if part.chars().count() > MAX_FORMAT
-                || crate::text::screened(part).any(crate::text::is_hidden_char)
-            {
+            if let Some(found) = crate::text::first_hidden(part, &[]) {
+                return Err(crate::text::hidden_error(
+                    "the flag prefix or suffix",
+                    &found,
+                ));
+            }
+            if part.chars().count() > MAX_FORMAT {
                 return Err(bad("the flag prefix and suffix are at most 100 characters"));
             }
+        }
+        // Only a flag challenge's own flag is compared; coding, DFIR and several-flag challenges
+        // store a placeholder that never is (several flags are checked one by one).
+        if let FlagSpec::Static { value } | FlagSpec::PerTeam { expected: value } = &self.flag
+            && self.kind == "flag"
+            && value != ROWS_PLACEHOLDER
+            && !fits_format(
+                value,
+                &self.flag_prefix,
+                &self.flag_suffix,
+                self.case_sensitive,
+            )
+        {
+            return Err(bad(
+                "the flag must fit the accepted prefix and suffix, or nobody can submit it",
+            ));
         }
         if self
             .max_attempts
@@ -832,28 +852,33 @@ fn check_flag_input(
         )
         .map_err(|e| ApiError::BadRequest(e.to_string()))?;
     } else {
-        let shown = if case_sensitive {
-            flag.value.clone()
-        } else {
-            flag.value.to_lowercase()
-        };
-        let fold = |s: &str| {
-            if case_sensitive {
-                s.to_owned()
-            } else {
-                s.to_lowercase()
-            }
-        };
         if flag.value.trim().is_empty() || flag.value.chars().count() > MAX_FLAG {
             return Err(bad("a flag is 1 to 500 characters"));
         }
-        if !shown.starts_with(&fold(&format.prefix)) || !shown.ends_with(&fold(&format.suffix)) {
+        if !fits_format(&flag.value, &format.prefix, &format.suffix, case_sensitive) {
             return Err(bad(
                 "a flag must fit the accepted prefix and suffix, or nobody can submit it",
             ));
         }
     }
     Ok(())
+}
+
+/// The flag stored for a challenge whose flags are its rows: never compared.
+pub const ROWS_PLACEHOLDER: &str = "set for each run";
+
+/// Whether a written flag starts with the accepted prefix and ends with the accepted suffix,
+/// as the answer box checks before it compares: a flag that does not could never be submitted.
+fn fits_format(value: &str, prefix: &str, suffix: &str, case_sensitive: bool) -> bool {
+    let fold = |s: &str| {
+        if case_sensitive {
+            s.to_owned()
+        } else {
+            s.to_lowercase()
+        }
+    };
+    let shown = fold(value);
+    shown.starts_with(&fold(prefix)) && shown.ends_with(&fold(suffix))
 }
 
 /// The flags of every challenge of an event, for the admin listing.

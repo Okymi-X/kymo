@@ -36,17 +36,11 @@ export function EmbedPage() {
     }
   }, [theme, transparent])
 
-  const names = useMemo(() => {
-    const byId = new Map(t?.teams.map((team) => [team.id, team.name]))
-    return (slot: Slot) => (slot.kind === 'team' ? (byId.get(slot.team) ?? '') : slot.kind === 'bye' ? 'Bye' : 'TBD')
-  }, [t])
-
   if (isPending) return <p className="p-4 text-muted">Loading</p>
   if (error || !t) return <p role="alert" className="p-4 text-danger">Tournament not found.</p>
 
   const requested = params.get('view')
   const view: EmbedView = requested === 'bracket' || requested === 'standings' || requested === 'groups' ? requested : defaultEmbedView(t.format)
-  const knockout = t.bracket ? (isLeagueFormat(t.format) ? t.bracket : { ...t.bracket, matches: t.bracket.matches.filter((m) => m.stage !== 'league') }) : null
 
   return (
     <div className="flex h-screen flex-col gap-4 p-4" {...accentProps(t.accent)}>
@@ -62,17 +56,7 @@ export function EmbedPage() {
         </header>
       )}
       <main className="min-h-0 min-w-0 flex-1 overflow-auto">
-        {t.bracket === null ? (
-          <p className="text-muted">The bracket appears here once the tournament starts.</p>
-        ) : view === 'bracket' && knockout ? (
-          <div className="h-full">
-            <BracketView bracket={knockout} teamName={names} fill />
-          </div>
-        ) : view === 'groups' ? (
-          <GroupsView tournament={t} teamName={names} onSelect={() => undefined} />
-        ) : (
-          <StandingsTable tournament={t} rows={computeTeamRows(t)} onSelect={() => undefined} hideExport />
-        )}
+        <TournamentBoard tournament={t} view={view} fill />
       </main>
       <footer className="flex justify-end text-xs text-muted">
         <a href={`/t/${t.slug}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-ink">
@@ -81,4 +65,23 @@ export function EmbedPage() {
       </footer>
     </div>
   )
+}
+
+/** The bracket, groups or standings of a tournament, read only: for an embed and for visitors. */
+export function TournamentBoard({ tournament: t, view, fill = false }: { tournament: Tournament; view: EmbedView; fill?: boolean }) {
+  const names = useMemo(() => {
+    const byId = new Map(t.teams.map((team) => [team.id, team.name]))
+    return (slot: Slot) => (slot.kind === 'team' ? (byId.get(slot.team) ?? '') : slot.kind === 'bye' ? 'Bye' : 'TBD')
+  }, [t])
+  const knockout = t.bracket ? (isLeagueFormat(t.format) ? t.bracket : { ...t.bracket, matches: t.bracket.matches.filter((m) => m.stage !== 'league') }) : null
+  if (t.bracket === null) return <p className="text-muted">The bracket appears here once the tournament starts.</p>
+  if (view === 'bracket' && knockout) {
+    return (
+      <div className={fill ? 'h-full' : undefined}>
+        <BracketView bracket={knockout} teamName={names} fill={fill} />
+      </div>
+    )
+  }
+  if (view === 'groups') return <GroupsView tournament={t} teamName={names} onSelect={() => undefined} />
+  return <StandingsTable tournament={t} rows={computeTeamRows(t)} onSelect={() => undefined} hideExport />
 }

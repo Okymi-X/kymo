@@ -2045,6 +2045,89 @@ async fn when_a_round_is_over_the_challenges_deployed_for_it_are_retired() {
 }
 
 #[tokio::test]
+async fn a_player_who_joins_after_a_cut_is_not_in_the_next_round() {
+    let c = Ctx::new("solo", json!({ "registration_policy": "manual" })).await;
+    let one = c.challenge(json!({ "title": "One" })).await;
+    let (alice, _) = player(&c.w.app, "alice").await;
+    c.register(&alice).await;
+    c.set_state("live").await;
+    let rounds = format!("/admin/events/{}/rounds", c.event_id);
+    c.admin(
+        "PUT",
+        &rounds,
+        Some(json!({ "enabled": true, "rounds": [
+            { "minutes": 10, "keep_top": 1 }, { "minutes": 10 }] })),
+    )
+    .await;
+    c.admin("POST", &format!("{rounds}/1/start"), None).await;
+
+    // Joining while the first round runs is still in time to qualify.
+    let (bob, _) = player(&c.w.app, "bob").await;
+    c.register(&bob).await;
+    assert_eq!(c.submit(&bob, one, FLAG).await.0, StatusCode::OK);
+
+    // Once the round with a cut is over, a new account starts locked after it.
+    c.admin("POST", &format!("{rounds}/1/end"), None).await;
+    let (late, _) = player(&c.w.app, "late").await;
+    c.register(&late).await;
+    let two = c.challenge(json!({ "title": "Two" })).await;
+    let (status, body) = c.submit(&late, two, FLAG).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(c.submit(&alice, two, FLAG).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn rounds_start_in_order_so_a_misclick_cannot_end_a_later_round() {
+    let c = Ctx::new("solo", json!({})).await;
+    c.set_state("live").await;
+    let one = c.challenge(json!({ "title": "Open" })).await;
+    let rounds = format!("/admin/events/{}/rounds", c.event_id);
+    c.admin(
+        "PUT",
+        &rounds,
+        Some(json!({ "enabled": true, "rounds": [
+            { "name": "Qualifier", "minutes": 10 },
+            { "name": "Final", "minutes": 10 }] })),
+    )
+    .await;
+
+    // The Final cannot start before the Qualifier, and nothing is retired by trying.
+    let (status, body) = c.admin("POST", &format!("{rounds}/2/start"), None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("Qualifier"),
+        "{body}"
+    );
+    let (_, list) = c
+        .admin(
+            "GET",
+            &format!("/admin/events/{}/challenges", c.event_id),
+            None,
+        )
+        .await;
+    let state = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == one)
+        .unwrap()["state"]
+        .clone();
+    assert_eq!(state, "published");
+
+    // In order it works, and an earlier round cannot be started once a later one has.
+    assert_eq!(
+        c.admin("POST", &format!("{rounds}/1/start"), None).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        c.admin("POST", &format!("{rounds}/2/start"), None).await.0,
+        StatusCode::OK
+    );
+    let (status, body) = c.admin("POST", &format!("{rounds}/1/start"), None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+}
+
+#[tokio::test]
 async fn a_minimum_of_flags_keeps_a_top_player_out_of_the_next_round() {
     let c = Ctx::new("solo", json!({})).await;
     let one = c.challenge(json!({ "title": "One" })).await;
@@ -2282,4 +2365,49 @@ async fn an_account_can_be_removed_for_good() {
         .await
         .unwrap();
     assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn a_flag_outside_its_own_format_is_refused_so_no_challenge_is_unsolvable() {
+    let c = Ctx::new("solo", json!({})).await;
+    let base = format!("/admin/events/{}/challenges", c.event_id);
+    let body = |flag: &str, prefix: &str| {
+        json!({
+            "category_id": c.category,
+            "title": "Formatted",
+            "description": "find it",
+            "scoring": { "kind": "static", "points": 100 },
+            "flag": { "kind": "static", "value": flag },
+            "flag_prefix": prefix,
+            "flag_suffix": "}",
+        })
+    };
+    let (status, err) = c.admin("POST", &base, Some(body("abc", "KYMO{"))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert!(
+        err["error"].as_str().unwrap().contains("prefix and suffix"),
+        "{err}"
+    );
+    // Case does not matter when the challenge ignores it.
+    let (status, _) = c
+        .admin(
+            "POST",
+            &base,
+            Some({
+                let mut b = body("kymo{abc}", "KYMO{");
+                b["case_sensitive"] = json!(false);
+                b
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    // A hidden character in the prefix is named, not blamed on its length.
+    let (status, err) = c
+        .admin("POST", &base, Some(body("KYMO{abc}", "KYMO{\u{200b}")))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert!(
+        err["error"].as_str().unwrap().starts_with("remove"),
+        "{err}"
+    );
 }

@@ -512,7 +512,14 @@ async fn submitting_another_players_flag_warns_then_bans() {
     c.seed_run(bob_id, id, "running", &[("flag", "KYMO{box_bbbb2222}")])
         .await;
 
-    // Default rule: one warning, then a ban.
+    let path = format!("/admin/events/{}/jeopardy", c.event_id);
+    let (_, mut settings) = c.admin("GET", &path, None).await;
+    // The default only warns and reports; this event bans, which the organizer chose.
+    assert_eq!(settings["sharing_action"], "manual");
+    settings["sharing_action"] = json!("auto_ban");
+    let (status, body) = c.admin("PUT", &path, Some(settings)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // One warning, then a ban.
     let (_, first) = c.submit(&bob, id, "KYMO{box_aaaa1111}").await;
     assert_eq!(first["sharing"]["status"], "warning", "{first}");
     assert_eq!(first["sharing"]["strikes"], 1);
@@ -1289,6 +1296,13 @@ async fn sharing_a_flag_sanctions_the_giver_and_the_user() {
         }
     };
 
+    let path = format!("/admin/events/{}/jeopardy", c.event_id);
+    let (_, mut settings) = c.admin("GET", &path, None).await;
+    // The default only warns and reports; this event bans, which the organizer chose.
+    assert_eq!(settings["sharing_action"], "manual");
+    settings["sharing_action"] = json!("auto_ban");
+    let (status, body) = c.admin("PUT", &path, Some(settings)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     // Bob uses the flag made for Alice: both get a strike and a warning, neither is named.
     let (_, first) = c.submit(&bob, id, "KYMO{box_aaaa1111}").await;
     assert_eq!(first["sharing"]["status"], "warning", "{first}");

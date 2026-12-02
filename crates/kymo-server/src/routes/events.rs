@@ -630,6 +630,9 @@ pub async fn register(
         }
     }
     event_store::register(&state.pool, row.id, user_id, team_id, state.now()).await?;
+    if let Some(scorer) = scorer_of(user_id, team_id) {
+        crate::rounds::lock_if_late(&state.pool, row.id, scorer, state.now()).await?;
+    }
     drop(_guard);
     // Placement takes the write lock itself.
     if let Some(scorer) = scorer_of(user_id, team_id) {

@@ -17,7 +17,8 @@ export interface Check {
 type ChallengeLine = Pick<AdminChallenge, 'state' | 'requires_instance' | 'release_at' | 'retire_at'> & Partial<Pick<AdminChallenge, 'flag_mode' | 'kind' | 'attachments' | 'lab_host_id' | 'responder'>>
 
 export interface ReadinessInput {
-  event: Pick<EventInfo, 'kind' | 'mode' | 'starts_at' | 'ends_at' | 'registration_opens' | 'team_min' | 'team_max' | 'network_mode' | 'lab_host_id'>
+  event: Pick<EventInfo, 'kind' | 'mode' | 'starts_at' | 'ends_at' | 'registration_opens' | 'team_min' | 'team_max' | 'network_mode' | 'lab_host_id'> &
+    Partial<Pick<EventInfo, 'state' | 'registration_policy'>>
   categories: number
   challenges: ChallengeLine[]
 }
@@ -66,6 +67,11 @@ export function readiness({ event, categories, challenges }: ReadinessInput): Ch
   if (event.starts_at !== null && event.ends_at !== null && event.ends_at <= event.starts_at) add('order', 'block', 'The event ends before it starts.', 'settings')
   if (event.registration_opens !== null && event.starts_at !== null && event.registration_opens > event.starts_at) {
     add('registration', 'warn', 'Registration opens after the event starts.', 'settings')
+  }
+  // Straight from draft to live, registration that closes with the start was never open: nobody
+  // could ever join. Opening registration first, or keeping it open, avoids it.
+  if (event.state === 'draft' && event.registration_policy === 'at_start') {
+    add('join', 'block', 'Registration closes when the event starts and has not been opened yet, so nobody could join. Open registration first, or keep it open until you close it.', 'settings')
   }
   if (event.mode === 'team' && event.team_min > event.team_max) add('teams', 'block', 'The smallest team is larger than the largest.', 'settings')
 

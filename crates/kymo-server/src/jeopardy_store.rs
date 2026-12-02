@@ -42,8 +42,10 @@ pub struct JeopardySettings {
     pub sharing_warnings: u32,
 }
 
+/// Warn, then report to the organizers: banning an account for good is the organizer's choice,
+/// not something an event does before anyone looked at the case.
 fn default_sharing_action() -> SharingAction {
-    SharingAction::AutoBan
+    SharingAction::Manual
 }
 
 fn default_sharing_warnings() -> u32 {

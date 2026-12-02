@@ -104,6 +104,18 @@ pub struct ScheduleBody {
 pub struct ResultBody {
     score_a: u32,
     score_b: u32,
+    /// The score the reporter saw, `null` for a match without a result. When given, the result
+    /// is refused if the match changed since. Left out, the result replaces whatever is there.
+    #[serde(default, deserialize_with = "present")]
+    previous: Option<Option<[u32; 2]>>,
+}
+
+/// A field that is present, even as `null`, becomes `Some`; one left out stays `None`.
+fn present<'de, D>(d: D) -> Result<Option<Option<[u32; 2]>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<[u32; 2]>::deserialize(d).map(Some)
 }
 
 pub async fn create(
@@ -484,13 +496,46 @@ pub(crate) async fn edit_bracket(
     kind: &'static str,
     edit: impl FnOnce(&mut kymo_engine::Bracket) -> Result<(), kymo_engine::EngineError>,
 ) -> Result<Tournament, ApiError> {
+    edit_bracket_if(state, id, match_id, kind, None, edit).await
+}
+
+/// `edit_bracket`, refused with a conflict unless the match still has the score `previous` says
+/// (`Some(None)`: no result yet). Two officials reporting the same match at once then see the
+/// clash instead of one silently overwriting the other. A change that leaves the bracket exactly
+/// as it was is not saved or logged.
+pub(crate) async fn edit_bracket_if(
+    state: &AppState,
+    id: i64,
+    match_id: usize,
+    kind: &'static str,
+    previous: Option<Option<[u32; 2]>>,
+    edit: impl FnOnce(&mut kymo_engine::Bracket) -> Result<(), kymo_engine::EngineError>,
+) -> Result<Tournament, ApiError> {
     let _guard = state.write_lock.lock().await;
     let t = db::get(&state.pool, id).await?;
     let mut bracket = t
         .bracket
         .ok_or_else(|| ApiError::Conflict("tournament has not started".into()))?;
+    let current = bracket.matches.get(match_id).and_then(|m| m.score);
+    if let Some(expected) = previous
+        && expected != current
+    {
+        return Err(ApiError::Conflict(match current {
+            Some([a, b]) => format!(
+                "this match was just given a result ({a}-{b}) by someone else. Reload, then correct it if needed"
+            ),
+            None => {
+                "this match's result was just cleared by someone else. Reload and try again".into()
+            }
+        }));
+    }
     let had_result = bracket.matches.get(match_id).is_some_and(|m| m.is_played());
+    let before = bracket.clone();
     edit(&mut bracket)?;
+    if bracket == before {
+        drop(_guard);
+        return db::get(&state.pool, id).await;
+    }
     let status = if bracket.champion().is_some() {
         Status::Done
     } else {
@@ -525,7 +570,7 @@ pub async fn set_result(
             "scores must be at most {MAX_SCORE}"
         )));
     }
-    let t = edit_bracket(&state, id, match_id, "result", |b| {
+    let t = edit_bracket_if(&state, id, match_id, "result", body.previous, |b| {
         b.set_result(match_id, body.score_a, body.score_b)
     })
     .await?;

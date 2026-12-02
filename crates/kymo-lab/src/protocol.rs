@@ -301,6 +301,23 @@ pub struct ReconcileRequest {
     /// for an orphan. Default 60.
     #[serde(default)]
     pub grace_secs: Option<i64>,
+    /// The prefix of the calling platform's instance ids (`a1b2c3d4-`). When set, only its own
+    /// instances are considered, so platforms sharing this lab host never remove each other's.
+    /// Bare numeric ids, from a platform that did not mark its ids yet, are taken as the caller's.
+    #[serde(default)]
+    pub owner_prefix: Option<String>,
+}
+
+/// Whether an instance id belongs to the platform whose ids start with `prefix`. No prefix
+/// means every instance, as before platforms marked their ids.
+pub fn owned_by(instance_id: &str, prefix: Option<&str>) -> bool {
+    match prefix {
+        None => true,
+        Some(p) => {
+            instance_id.starts_with(p)
+                || (!instance_id.is_empty() && instance_id.bytes().all(|b| b.is_ascii_digit()))
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

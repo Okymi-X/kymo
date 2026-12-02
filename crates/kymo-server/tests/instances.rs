@@ -1320,13 +1320,18 @@ async fn the_reaper_removes_orphans_on_a_lab_host_but_keeps_what_the_platform_ow
         .start(&orphan("99999", "kymo-c9-u9-aaaaaa"))
         .await
         .unwrap();
-    assert_eq!(lab.runtime.running(), 2);
+    // Another platform sharing the lab host: its instance is never this platform's orphan.
+    lab.client
+        .start(&orphan("ffff0000-5", "kymo-c9-u9-ffffff"))
+        .await
+        .unwrap();
+    assert_eq!(lab.runtime.running(), 3);
     let ended = instances::reap(&c.state).await.unwrap();
     assert!(ended >= 1, "ended {ended}");
     assert_eq!(
         lab.runtime.running(),
-        1,
-        "the orphan went, the player's instance stayed"
+        2,
+        "the orphan went; the player's instance and the other platform's stayed"
     );
 
     // The admin view flags what the platform does not know, and reconcile removes it, along
@@ -1355,8 +1360,8 @@ async fn the_reaper_removes_orphans_on_a_lab_host_but_keeps_what_the_platform_ow
     assert_eq!(done["removed"].as_array().unwrap().len(), 2, "{done}");
     assert_eq!(
         lab.runtime.running(),
-        1,
-        "only the player's instance is left"
+        2,
+        "only the player's instance and the other platform's are left"
     );
 }
 
@@ -2532,4 +2537,67 @@ async fn a_lab_host_used_only_by_ended_events_can_be_removed() {
         .admin("GET", &format!("/admin/events/{}", c.event_id), None)
         .await;
     assert!(event["lab_host_id"].is_null(), "{event}");
+}
+
+#[tokio::test]
+async fn a_challenge_whose_image_the_lab_host_does_not_offer_cannot_be_published() {
+    let lab = lab_host().await;
+    let c = Ctx::new(roomy()).await;
+    let (_, added) = c.add_lab("Lab A", &lab.url, LAB_TOKEN).await;
+    let lab_id = added["lab"]["id"].as_i64().unwrap();
+    c.use_lab(Some(lab_id)).await;
+    let mut config = spec(600);
+    config["image"] = json!("registry.example.org/ctf/nope:1");
+    let (status, created) = c
+        .admin(
+            "POST",
+            &format!("/admin/events/{}/challenges", c.event_id),
+            Some(json!({
+                "category_id": c.category,
+                "title": "Unknown box",
+                "description": "connect to it",
+                "scoring": { "kind": "static", "points": 100 },
+                "flag": { "kind": "static", "value": FLAG },
+                "requires_instance": true,
+                "instance_config": config,
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_i64().unwrap();
+    let (status, body) = c
+        .admin("POST", &format!("/admin/challenges/{id}/publish"), None)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("no manifest"),
+        "{body}"
+    );
+    // An image the lab host offers is published as before.
+    c.challenge(json!({})).await;
+}
+
+#[tokio::test]
+async fn a_player_is_told_when_the_lab_host_of_their_instance_stops_answering() {
+    let lab = lab_host().await;
+    let c = Ctx::new(roomy()).await;
+    let (_, added) = c.add_lab("Lab A", &lab.url, LAB_TOKEN).await;
+    let lab_id = added["lab"]["id"].as_i64().unwrap();
+    let id = c.challenge(json!({})).await;
+    let alice = c.live_player("alice").await;
+    c.set_state("live").await;
+    c.use_lab(Some(lab_id)).await;
+    let (_, started) = c.act(&alice, "POST", id, "").await;
+    assert_eq!(started["state"], "running", "{started}");
+    let (_, seen) = c.act(&alice, "GET", id, "").await;
+    assert_eq!(seen["host_down"], false, "{seen}");
+    assert_eq!(seen["ready"], true);
+
+    // The last health check failed: the run is not shown as ready any more.
+    kymo_server::lab_store::record_check(&c.state.pool, lab_id, 1, Some("connection refused"))
+        .await
+        .unwrap();
+    let (_, seen) = c.act(&alice, "GET", id, "").await;
+    assert_eq!(seen["host_down"], true, "{seen}");
+    assert_eq!(seen["ready"], false, "{seen}");
 }
