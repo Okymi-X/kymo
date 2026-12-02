@@ -427,3 +427,8 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [x] Toasts are drawn inside the open modal dialog, so they are above its backdrop, clickable and read out
 - [x] Reinstating a player who is not registered answers 409 "that player is not registered in this event", not the player-facing 403
 - [x] Release 0.6.0: version bumped so the release workflow publishes (it skips a version whose tag exists). Checks: clippy `-D warnings` workspace, `cargo test --workspace --locked` 703 passed
+
+- [x] Rounds (manches) in a Jeopardy event: an option with its own countdown, manual start and end, and locking players out of the challenges without removing them (`rounds.rs`, `routes/rounds.rs`, the Rounds tab, `RoundsPanel`).
+- [x] Remove an account for good from the users page (`account.rs`, `RemoveUserDialog`).
+- [x] WinRM injection for Windows machines, over HTTP or HTTPS, with a password or an NT hash (`winrm.rs`, `ntlm.rs`).
+- [x] Container flags written as files by the lab host and checked after start, never as environment variables.

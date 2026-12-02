@@ -19,6 +19,8 @@ interface Props {
   /** Instances of this event are reached through the player's VPN. */
   vpn?: boolean
   labHost?: number | null
+  /** The player is not in the current round: every challenge is closed to them. */
+  roundLocked?: boolean
   onClose: () => void
 }
 
@@ -68,7 +70,7 @@ function QuestionForm({ slug, challengeId, itemId, label, locked, refresh }: { s
   )
 }
 
-export function ChallengeDialog({ slug, challenge, category, vpn = false, labHost = null, onClose }: Props) {
+export function ChallengeDialog({ slug, challenge, category, vpn = false, labHost = null, roundLocked = false, onClose }: Props) {
   const client = useQueryClient()
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ['challenges', slug] })
@@ -143,10 +145,14 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
         {locked && (
           <p className="flex items-start gap-2 rounded-card border border-dashed border-line p-4 text-sm text-muted" role="status">
             <Lock size={16} aria-hidden="true" className="mt-0.5 shrink-0" />
-            <span>
-              {unlockText(challenge.requires)}.{' '}
-              {challenge.requires?.title ? 'This challenge opens as soon as you have solved it.' : 'This challenge opens once you have solved another one.'}
-            </span>
+            {roundLocked ? (
+              <span>You are not in the current round, so the challenges are locked for you. You stay on the scoreboard.</span>
+            ) : (
+              <span>
+                {unlockText(challenge.requires)}.{' '}
+                {challenge.requires?.title ? 'This challenge opens as soon as you have solved it.' : 'This challenge opens once you have solved another one.'}
+              </span>
+            )}
           </p>
         )}
         {challenge.description && <Markdown text={challenge.description} />}

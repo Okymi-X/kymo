@@ -16,15 +16,13 @@ use russh::keys::{PrivateKeyWithHashAlg, PublicKeyOrCertificate, load_secret_key
 use russh::{ChannelMsg, Disconnect};
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::inject::{FileWrite, GuestPlan};
+use crate::inject::{FileWrite, GuestPlan, scrub};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const STEP_TIMEOUT: Duration = Duration::from_secs(15);
 const RETRY_EVERY: Duration = Duration::from_secs(2);
 /// How long one of the administrator's commands may take, for example a service restart.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
-/// How much of a failed command's output goes into the error.
-const OUTPUT_KEPT: usize = 300;
 
 /// How to reach the guest.
 #[derive(Debug, Clone)]
@@ -275,17 +273,6 @@ fn wrap(target: &SshTarget, script: &str) -> String {
     }
 }
 
-/// The last of a command's output with every flag value replaced, cut short, on one line.
-fn scrub(output: &[u8], secrets: &[&str]) -> String {
-    let mut text = String::from_utf8_lossy(output).into_owned();
-    for secret in secrets.iter().filter(|s| !s.is_empty()) {
-        text = text.replace(secret, "<flag>");
-    }
-    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let skip = text.chars().count().saturating_sub(OUTPUT_KEPT);
-    text.chars().skip(skip).collect()
-}
-
 /// Runs one command of the administrator's through the machine's shell, with `input` on its
 /// standard input when given. A non zero exit is an error that carries what the command said,
 /// with any flag value scrubbed out.
@@ -443,7 +430,7 @@ mod tests {
         );
         assert_eq!(said, "cat: <flag>: no such file <flag> again");
         let long = "x".repeat(1000);
-        assert_eq!(scrub(long.as_bytes(), &[]).chars().count(), OUTPUT_KEPT);
+        assert_eq!(scrub(long.as_bytes(), &[]).chars().count(), crate::inject::OUTPUT_KEPT);
     }
 
     #[test]

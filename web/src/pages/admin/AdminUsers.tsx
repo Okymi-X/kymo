@@ -5,6 +5,7 @@ import type { Role } from '../../api/platformTypes'
 import { DataTable, Empty, Gate, Loading, Pill, TD, Toggle } from '../../components/platform/bits'
 import { CreateUserDialog } from '../../components/platform/CreateUserDialog'
 import { EditUserDialog } from '../../components/platform/EditUserDialog'
+import { RemoveUserDialog } from '../../components/platform/RemoveUserDialog'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import type { User } from '../../api/platformTypes'
 import { Pager } from '../../components/Pager'
@@ -83,6 +84,7 @@ function Body() {
   const [page, setPage] = useState(1)
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<User | null>(null)
+  const [removing, setRemoving] = useState<User | null>(null)
   const client = useQueryClient()
   const users = useQuery({ queryKey: ['users', q, page], queryFn: () => platform.users({ q: q.trim() || undefined, page }) })
   const update = useMutation({
@@ -152,6 +154,9 @@ function Body() {
                       <Button variant={u.banned ? 'secondary' : 'danger'} onClick={() => update.mutate({ id: u.id, banned: !u.banned })} disabled={update.isPending}>
                         {u.banned ? 'Unban' : 'Ban'}
                       </Button>
+                      <Button variant="danger" onClick={() => setRemoving(u)} aria-label={`Remove ${u.username}`}>
+                        Remove
+                      </Button>
                     </span>
                   </td>
                 </tr>
@@ -184,11 +189,15 @@ function Body() {
                   <Button variant={u.banned ? 'secondary' : 'danger'} onClick={() => update.mutate({ id: u.id, banned: !u.banned })} disabled={update.isPending}>
                     {u.banned ? 'Unban' : 'Ban'}
                   </Button>
+                  <Button variant="danger" onClick={() => setRemoving(u)} aria-label={`Remove ${u.username}`}>
+                    Remove
+                  </Button>
                 </div>
               </li>
             ))}
           </ul>
           {editing && <EditUserDialog key={editing.id} user={editing} onClose={() => setEditing(null)} />}
+          {removing && <RemoveUserDialog key={removing.id} user={removing} onClose={() => setRemoving(null)} />}
           <Pager page={page} pages={pages} from={(page - 1) * data.per_page + 1} to={Math.min(data.total, page * data.per_page)} total={data.total} onChange={setPage} noun="users" />
         </>
       )}

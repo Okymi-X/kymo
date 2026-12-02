@@ -1,4 +1,5 @@
 mod assets;
+pub mod account;
 pub mod auth;
 pub mod calendar;
 pub mod challenge_store;
@@ -34,6 +35,7 @@ pub mod placement;
 pub mod progress;
 pub mod reports;
 pub mod restore;
+pub mod rounds;
 pub mod routes;
 pub mod rules;
 pub mod run_flags;

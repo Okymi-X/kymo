@@ -128,6 +128,73 @@ export interface EventInfo {
   registered?: boolean
   /** An organizer removed this player (or their team) from the event: off the board, no more play. */
   disqualified?: boolean
+  /** Rounds are on and this participant is not continuing: the challenges are locked for them. */
+  locked?: boolean
+  /** The countdown of the running round, apart from the event's own; null when the event has no rounds. */
+  rounds?: RoundsView | null
+}
+
+/** One round as players see it: its own clock. */
+export interface RoundClock {
+  number: number
+  name: string
+  minutes: number
+  started_at: number | null
+  /** When it starts or started: its set time, or the moment an organizer started it. */
+  starts_at: number | null
+  ends_at: number | null
+  /** Flags found in all that it takes to continue after this round, when it asks for any. */
+  min_flags: number | null
+  /** Waiting for its start, running, or over. Only in the list of rounds. */
+  state?: 'waiting' | 'running' | 'over'
+  /** For a round that is over: how long it lasted, in seconds. */
+  lasted_secs?: number | null
+}
+
+export interface RoundsView {
+  total: number
+  /** Every round, with its length, when it starts and what it takes to continue. */
+  rounds: RoundClock[]
+  current: RoundClock | null
+  next: RoundClock | null
+}
+
+export interface AdminRound {
+  number: number
+  name: string
+  minutes: number
+  /** The time it starts by itself, if one was set. */
+  scheduled_at: number | null
+  /** How many top places continue after it. */
+  keep_top: number | null
+  /** Flags a participant must have found in all to continue. */
+  min_flags: number | null
+  /** When an organizer started it by hand. */
+  started_at: number | null
+  ended_at: number | null
+  /** When it began, by hand or at its set time; null before. */
+  begun_at: number | null
+  ends_at: number | null
+}
+
+export interface AdminRounds {
+  enabled: boolean
+  rounds: AdminRound[]
+  running: number | null
+  /** Participants still in: not locked and not disqualified. */
+  playing: number
+  locked: { participant_id: number; name: string; locked_at: number; after_round: number | null }[]
+}
+
+export interface LockPreview {
+  dry_run: boolean
+  round: number
+  keep: number
+  min_flags: number
+  /** Players in the top places who are locked for having too few flags. */
+  below_minimum: string[]
+  continuing: string[]
+  locked: string[]
 }
 
 export interface Category {
@@ -244,6 +311,7 @@ export interface CodeResult {
 export interface ChallengeList {
   categories: Category[]
   challenges: PlayerChallenge[]
+  event?: { round_locked?: boolean }
 }
 
 export interface SubmitResult {
@@ -560,6 +628,9 @@ export interface Participant {
   /** When an organizer disqualified this participant from the event, if they did. */
   disqualified_at: number | null
   disqualified_reason: string
+  /** When an organizer locked this participant out of the challenges (rounds), if they did. */
+  locked_at?: number | null
+  locked_after_round?: number | null
 }
 
 /** Two accepted coding solutions that look copied from each other. */

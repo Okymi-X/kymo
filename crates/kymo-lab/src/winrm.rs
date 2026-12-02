@@ -33,8 +33,6 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
 const RETRY_EVERY: Duration = Duration::from_secs(3);
 /// How long one command may run in the guest, for example a service restart.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(90);
-/// How much of a failed command's output goes into the error.
-const OUTPUT_KEPT: usize = 300;
 
 const NS_SHELL: &str = "http://schemas.microsoft.com/wbem/wsman/1/windows/shell";
 const RESOURCE: &str = "http://schemas.microsoft.com/wbem/wsman/1/windows/shell/cmd";
@@ -712,19 +710,17 @@ fn write_script(file: &FileWrite) -> String {
     )
 }
 
-/// The last of a command's output with every flag value and the password replaced, cut short,
-/// on one line. PowerShell's progress blocks (`#< CLIXML`) are dropped.
+/// A command's output for an error: PowerShell's progress blocks (`#< CLIXML`) dropped, the
+/// password hidden, and every flag scrubbed (see `inject::scrub`).
 fn scrub(output: &[u8], secrets: &[&str], password: &str) -> String {
     let mut text = String::from_utf8_lossy(output).into_owned();
     if let Some(at) = text.find("#< CLIXML") {
         text.truncate(at);
     }
-    for secret in secrets.iter().copied().chain([password]).filter(|s| !s.is_empty()) {
-        text = text.replace(secret, "<hidden>");
+    if !password.is_empty() {
+        text = text.replace(password, "<hidden>");
     }
-    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let skip = text.chars().count().saturating_sub(OUTPUT_KEPT);
-    text.chars().skip(skip).collect()
+    crate::inject::scrub(text.as_bytes(), secrets)
 }
 
 // ---------- a very small XML reader, enough for the WinRM answers ----------
@@ -856,7 +852,7 @@ mod tests {
             &["KYMO{secret}"],
             "hunter2",
         );
-        assert_eq!(said, "bad <hidden> and <hidden>");
+        assert_eq!(said, "bad <flag> and <hidden>");
     }
 
     #[test]

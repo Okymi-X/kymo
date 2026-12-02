@@ -21,6 +21,8 @@ pub struct Play {
     pub effective: EventState,
     /// An organizer removed this participant from the event.
     pub disqualified: bool,
+    /// Rounds are on and this participant is not continuing: the challenges are closed to them.
+    pub round_locked: bool,
 }
 
 /// Resolves the event by slug and the caller's scoring participant. Drafts and other event
@@ -33,11 +35,13 @@ pub async fn play_context(state: &AppState, slug: &str, user_id: i64) -> Result<
     let scorer = jeopardy_store::scorer_of(&state.pool, &event, user_id).await?;
     let effective = event.effective_state(state.now())?;
     let disqualified = jeopardy_store::is_disqualified(&state.pool, event.id, scorer).await?;
+    let round_locked = crate::rounds::is_locked(&state.pool, event.id, scorer).await?;
     Ok(Play {
         event,
         scorer,
         effective,
         disqualified,
+        round_locked,
     })
 }
 
@@ -58,11 +62,13 @@ pub async fn play_context_any(
     let scorer = jeopardy_store::scorer_of(&state.pool, &event, user_id).await?;
     let effective = event.effective_state(state.now())?;
     let disqualified = jeopardy_store::is_disqualified(&state.pool, event.id, scorer).await?;
+    let round_locked = crate::rounds::is_locked(&state.pool, event.id, scorer).await?;
     Ok(Play {
         event,
         scorer,
         effective,
         disqualified,
+        round_locked,
     })
 }
 
@@ -145,6 +151,9 @@ pub async fn open_for_play(
 ) -> Result<(), ApiError> {
     if play.disqualified {
         return Err(ApiError::Disqualified);
+    }
+    if play.round_locked {
+        return Err(ApiError::RoundLocked);
     }
     can_submit(play.effective, Some(row.window()), now)
         .map_err(|denied| ApiError::Conflict(denied.message().into()))?;

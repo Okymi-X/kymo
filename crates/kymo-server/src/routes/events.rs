@@ -63,9 +63,27 @@ pub async fn show(
         },
         None => false,
     };
+    // Rounds: the running round's own countdown, and whether this player is out of the challenges.
+    let rounds_on = row.kind == "jeopardy" && crate::rounds::enabled(&state.pool, row.id).await?;
+    let locked = match caller.and_then(|c| c.user_id) {
+        Some(user_id) if rounds_on => {
+            match crate::jeopardy_store::scorer_of(&state.pool, &row, user_id).await {
+                Ok(scorer) => crate::rounds::is_locked(&state.pool, row.id, scorer).await?,
+                Err(_) => false,
+            }
+        }
+        _ => false,
+    };
+    let rounds = if rounds_on {
+        crate::rounds::player_view(&crate::rounds::list(&state.pool, row.id).await?, state.now())
+    } else {
+        Value::Null
+    };
     let mut value = serde_json::to_value(out(&state, row)?).map_err(|_| ApiError::Internal)?;
     value["registered"] = json!(registered);
     value["disqualified"] = json!(disqualified);
+    value["locked"] = json!(locked);
+    value["rounds"] = rounds;
     Ok(Json(value))
 }
 

@@ -248,7 +248,8 @@ pub async fn list(
             solved_at.contains_key(&row.id)
         };
         let blocker = submit::blocking_parent(&state, &play, &row).await?;
-        let locked = blocker.is_some();
+        // A participant who is not continuing sees every challenge closed, like one that waits for a parent.
+        let locked = blocker.is_some() || play.round_locked;
         let requires = blocker.map(|parent| RequiresOut {
             id: parent.id,
             title: submit::visible(&parent, now).then(|| parent.title.clone()),
@@ -351,6 +352,7 @@ pub async fn list(
             "name": play.event.name,
             "mode": play.event.mode,
             "effective_state": play.effective,
+            "round_locked": play.round_locked,
         }),
         categories: store::categories(&state.pool, event_id).await?,
         challenges,
@@ -390,6 +392,9 @@ pub async fn download(
     Path((slug, challenge_id, attachment_id)): Path<(String, i64, i64)>,
 ) -> Result<Response, ApiError> {
     let play = crate::submit::play_context_any(&state, &slug, player.id).await?;
+    if play.round_locked {
+        return Err(ApiError::RoundLocked);
+    }
     view_gate(play.effective)?;
     let challenge = challenge_of(&state, &play, challenge_id).await?;
     released(&challenge, state.now())?;

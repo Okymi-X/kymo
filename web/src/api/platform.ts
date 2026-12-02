@@ -2,6 +2,8 @@ import { ApiError, request, session } from './client'
 import type { ChallengeSettings, Tournament } from './types'
 import type {
   AdminChallenge,
+  AdminRounds,
+  LockPreview,
   AdminVpn,
   AlertDetails,
   AlertPage,
@@ -163,6 +165,14 @@ export const platform = {
   reinstate: (event: number, userId: number) => request<void>('DELETE', `/admin/events/${event}/disqualify/${userId}`),
   refereeEvents: () => request<RefereeEvent[]>('GET', '/admin/referee/events'),
   refereeParticipants: (event: number) => request<Participant[]>('GET', `/admin/referee/events/${event}/participants`),
+  eventRounds: (event: number) => request<AdminRounds>('GET', `/admin/events/${event}/rounds`),
+  saveEventRounds: (event: number, enabled: boolean, rounds: { name: string; minutes: number; scheduled_at: number | null; keep_top: number | null; min_flags: number | null }[]) => request<AdminRounds>('PUT', `/admin/events/${event}/rounds`, { enabled, rounds }),
+  startEventRound: (event: number, number: number) => request<AdminRounds>('POST', `/admin/events/${event}/rounds/${number}/start`),
+  endEventRound: (event: number, number: number) => request<AdminRounds>('POST', `/admin/events/${event}/rounds/${number}/end`),
+  lockBelow: (event: number, round: number, dryRun: boolean) => request<LockPreview>('POST', `/admin/events/${event}/rounds/${round}/lock-below`, { dry_run: dryRun }),
+  unlockAll: (event: number) => request<AdminRounds>('POST', `/admin/events/${event}/rounds/unlock-all`),
+  lockParticipant: (event: number, participant: number) => request<void>('POST', `/admin/events/${event}/participants/${participant}/lock`),
+  unlockParticipant: (event: number, participant: number) => request<void>('DELETE', `/admin/events/${event}/participants/${participant}/lock`),
   disqualifyParticipant: (event: number, participant: number, reason: string) => request<void>('POST', `/admin/events/${event}/participants/${participant}/disqualify`, { reason }),
   reinstateParticipant: (event: number, participant: number) => request<void>('DELETE', `/admin/events/${event}/participants/${participant}/disqualify`),
   forgiveStrikes: (event: number, userId: number) => request<void>('DELETE', `/admin/events/${event}/strikes/${userId}`),
@@ -294,6 +304,7 @@ export const platform = {
     request<EventInfo>('POST', `/admin/events/import${query({ keep_times: keepTimes || undefined, keep_state: keepState || undefined })}`, JSON.parse(bundle)),
 
   users: (params: { q?: string; page?: number }) => request<Page<User>>('GET', `/admin/users${query({ per_page: 25, ...params })}`),
+  deleteUser: (id: number) => request<void>('DELETE', `/admin/users/${id}`),
   updateUser: (id: number, body: { role?: Role; banned?: boolean; display_name?: string; bio?: string; email?: string; new_password?: string }) => request<User>('PUT', `/admin/users/${id}`, body),
   registrationOpen: () => request<{ open: boolean }>('GET', '/admin/registration'),
   revealSubmission: (eventId: number, id: number) => request<{ value: string }>('GET', `/admin/events/${eventId}/submissions/${id}/value`),

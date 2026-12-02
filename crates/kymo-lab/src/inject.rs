@@ -467,6 +467,21 @@ impl std::fmt::Debug for FileWrite {
     }
 }
 
+/// How much of a failed command's output goes into an error.
+pub const OUTPUT_KEPT: usize = 300;
+
+/// The last of a command's output with every flag value replaced, cut short, on one line. Shared
+/// by the SSH and WinRM deliveries, so a flag never shows in an error.
+pub fn scrub(output: &[u8], secrets: &[&str]) -> String {
+    let mut text = String::from_utf8_lossy(output).into_owned();
+    for secret in secrets.iter().filter(|s| !s.is_empty()) {
+        text = text.replace(secret, "<flag>");
+    }
+    let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let skip = text.chars().count().saturating_sub(OUTPUT_KEPT);
+    text.chars().skip(skip).collect()
+}
+
 /// A flag handed to a command on its standard input. The value is a secret and stays out of `Debug`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Pipe {

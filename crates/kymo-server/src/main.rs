@@ -104,6 +104,7 @@ async fn run() -> Result<(), String> {
     spawn_maintenance(state.clone());
     spawn_detection(state.clone());
     spawn_match_sweep(state.clone());
+    spawn_rounds(state.clone());
     // `docker` runs challenge containers on this machine (and still lets events use lab hosts);
     // `labs` runs none here and leaves everything to the lab hosts added in the admin pages.
     match env::var("KYMO_INSTANCES").as_deref() {
@@ -284,6 +285,19 @@ fn spawn_match_sweep(state: AppState) {
             tick.tick().await;
             if let Err(e) = kymo_server::duel::sweep(&state).await {
                 tracing::warn!("match sweep failed: {e:?}");
+            }
+        }
+    });
+}
+
+/// Retires the challenges of a round that is over, every 10 seconds.
+fn spawn_rounds(state: AppState) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(10));
+        loop {
+            tick.tick().await;
+            if let Err(e) = kymo_server::rounds::close_all(&state).await {
+                tracing::warn!("closing finished rounds failed: {e:?}");
             }
         }
     });

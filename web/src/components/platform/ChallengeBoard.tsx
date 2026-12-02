@@ -15,6 +15,7 @@ export function ChallengeBoard({ slug, vpn = false, labHost = null }: { slug: st
   // The open challenge lives in the URL (?challenge=<id>), so a refresh keeps it open and Back
   // closes it. The header's instance icon links here the same way.
   const [params, setParams] = useSearchParams()
+  const roundLocked = q.data?.event?.round_locked === true
   const shownId = Number(params.get('challenge')) || null
   const openChallenge = (id: number) =>
     setParams((prev) => {
@@ -70,7 +71,9 @@ export function ChallengeBoard({ slug, vpn = false, labHost = null }: { slug: st
                     <span className="font-mono tabular-nums text-ink">{c.points} pts</span>
                     <span>
                       {c.locked
-                        ? unlockText(c.requires)
+                        ? roundLocked
+                          ? 'Not in this round'
+                          : unlockText(c.requires)
                         : c.kind === 'dfir'
                           ? `${c.items.filter((i) => i.solved).length} of ${c.items.length} answered`
                           : `${c.solved_by} ${c.solved_by === 1 ? 'solve' : 'solves'}`}
@@ -82,7 +85,7 @@ export function ChallengeBoard({ slug, vpn = false, labHost = null }: { slug: st
           </ul>
         </section>
       ))}
-      {selected && <ChallengeDialog slug={slug} challenge={selected} category={category} vpn={vpn} labHost={labHost} onClose={close} />}
+      {selected && <ChallengeDialog slug={slug} roundLocked={roundLocked} challenge={selected} category={category} vpn={vpn} labHost={labHost} onClose={close} />}
     </div>
   )
 }

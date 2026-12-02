@@ -469,3 +469,28 @@ pub async fn set_contact(
         contact: users::set_contact(&state.pool, &body.contact).await?,
     }))
 }
+
+/// Removes an account for good: the person, their sessions, tokens, notices, VPN profile and
+/// places in events, and their team if they were its last member. Their results in a solo event
+/// go with them. See `account::remove`.
+pub async fn delete_user(
+    admin: Require<needs::ManageUsers>,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let username = crate::account::check(&state, admin.0.user_id, id).await?;
+    let removed = crate::account::remove(&state, id, username).await?;
+    crate::monitor_store::record(
+        &state,
+        &admin.0,
+        "user_delete",
+        "user",
+        id,
+        &format!(
+            "{} (stopped {} instances, in {} solo events)",
+            removed.username, removed.instances_stopped, removed.solo_events
+        ),
+    )
+    .await;
+    Ok(StatusCode::NO_CONTENT)
+}

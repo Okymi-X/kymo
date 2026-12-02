@@ -67,6 +67,11 @@ export function toLocalInput(unix: number | null | undefined): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+/** Whether the event has started: from then on a registered player can no longer withdraw. */
+export function eventStarted(state: EventState): boolean {
+  return state === 'live' || state === 'paused' || state === 'ended' || state === 'archived'
+}
+
 /** Unix seconds for a `datetime-local` value, or null when empty or invalid. */
 export function fromLocalInput(value: string): number | null {
   if (!value) return null

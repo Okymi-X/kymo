@@ -899,6 +899,8 @@ mod tests {
         "flag_sharing_warning",
         "flag_sharing_banned",
         "flag_sharing_disqualified",
+        "round_advanced",
+        "round_out",
         "instance_stopped_on_solve",
         "instance_expiring",
         "instance_expired",

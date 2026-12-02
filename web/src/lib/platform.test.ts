@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Category, PlayerChallenge } from '../api/platformTypes'
-import { countdown, flagHint, unlockText, isNoDeadline, registrationStatus, fileSize, fromLocalInput, groupByCategory, moveLabel, nextStates, scoringLabel, shortDuration, toLocalInput } from './platform'
+import { countdown, eventStarted, flagHint, unlockText, isNoDeadline, registrationStatus, fileSize, fromLocalInput, groupByCategory, moveLabel, nextStates, scoringLabel, shortDuration, toLocalInput } from './platform'
 
 const challenge = (id: number, category_id: number, points: number, title = `c${id}`): PlayerChallenge => ({
   id,
@@ -138,5 +138,13 @@ describe('unlockText', () => {
     expect(unlockText({ title: 'Step one' })).toBe('Solve Step one first')
     expect(unlockText({ title: null })).toBe('Locked')
     expect(unlockText(null)).toBe('Locked')
+  })
+})
+
+describe('eventStarted', () => {
+  it('is false while people can still withdraw and true from the start on', () => {
+    expect(eventStarted('draft')).toBe(false)
+    expect(eventStarted('registration_open')).toBe(false)
+    for (const state of ['live', 'paused', 'ended', 'archived'] as const) expect(eventStarted(state)).toBe(true)
   })
 })

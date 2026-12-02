@@ -14,6 +14,7 @@ mod organizer;
 mod permissions;
 mod players;
 mod public;
+mod rounds;
 mod scoreboard;
 mod site;
 mod teams;
@@ -107,6 +108,18 @@ pub fn router(state: AppState) -> Router {
             "/admin/referee/events/{id}/participants",
             get(integrity::referee_participants),
         )
+        .route(
+            "/admin/events/{id}/rounds",
+            get(rounds::show).put(rounds::configure),
+        )
+        .route("/admin/events/{id}/rounds/{number}/start", post(rounds::start))
+        .route("/admin/events/{id}/rounds/{number}/end", post(rounds::end))
+        .route("/admin/events/{id}/rounds/{number}/lock-below", post(rounds::lock_below))
+        .route("/admin/events/{id}/rounds/unlock-all", post(rounds::unlock_all))
+        .route(
+            "/admin/events/{id}/participants/{participant_id}/lock",
+            post(rounds::lock_one).delete(rounds::unlock_one),
+        )
         .route("/admin/events/{id}/disqualify", post(integrity::disqualify))
         .route(
             "/admin/events/{id}/participants/{participant_id}/disqualify",
@@ -124,7 +137,7 @@ pub fn router(state: AppState) -> Router {
             "/admin/users",
             get(players::list_users).post(players::create_user),
         )
-        .route("/admin/users/{id}", put(players::update_user))
+        .route("/admin/users/{id}", put(players::update_user).delete(players::delete_user))
         .route(
             "/admin/registration",
             get(players::get_registration).put(players::set_registration),

@@ -4,7 +4,7 @@ import { Link, Navigate, useParams, useSearchParams } from 'react-router'
 import { useIsAdmin, useSignedIn, useWho } from '../api/client'
 import { platform } from '../api/platform'
 import { useEvent, useMyTeam } from '../api/platformHooks'
-import { isNoDeadline, registrationStatus } from '../lib/platform'
+import { eventStarted, isNoDeadline, registrationStatus } from '../lib/platform'
 import type { EventInfo } from '../api/platformTypes'
 import { ChallengeBoard } from '../components/platform/ChallengeBoard'
 import { Empty, Loading, Panel, Pill, StatePill } from '../components/platform/bits'
@@ -15,6 +15,7 @@ import { VpnPanel } from '../components/platform/VpnPanel'
 import { VpnServers } from '../components/platform/VpnServers'
 import { Scoreboard } from '../components/platform/Scoreboard'
 import { EventCountdown } from '../components/platform/EventCountdown'
+import { RoundsPanel } from '../components/platform/RoundsPanel'
 import { Tabs, type TabItem } from '../components/Tabs'
 import { BackLink } from '../components/BackLink'
 import { Button, ErrorText, PageTitle } from '../components/ui'
@@ -108,6 +109,8 @@ export function Registration({ event }: { event: EventInfo }) {
     )
   }
   if (event.registered) {
+    // Withdrawing is for before the event starts; after that the panel is not shown.
+    if (eventStarted(event.effective_state)) return null
     return (
       <Panel className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-1">
@@ -206,6 +209,7 @@ export function EventPage() {
         {event.description && <p className="max-w-2xl whitespace-pre-wrap text-muted">{event.description}</p>}
         <Schedule e={event} />
       </div>
+      <RoundsPanel event={event} />
       {live !== 'archived' && <Registration event={event} />}
       {event.network_mode === 'vpn' && event.registered && <VpnPanel labHost={labHost} event={event.slug} lab={pooled ? lab : undefined} />}
       {/* Without the private network there is no panel to hold the choice of VPN: it stands alone. */}

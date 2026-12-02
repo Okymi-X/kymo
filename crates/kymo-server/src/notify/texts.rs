@@ -90,6 +90,33 @@ pub const TEXTS: &[Text] = &[
             "",
         ),
     },
+    // Rounds
+    Text {
+        kind: "round_advanced",
+        en: l(
+            "You are in the next round",
+            "You continue after {round}. {next} is next. Good luck.",
+            "Open the event",
+        ),
+        fr: l(
+            "Vous passez au tour suivant",
+            "Vous continuez après {round}. {next} est la suite. Bonne chance.",
+            "Ouvrir l'événement",
+        ),
+    },
+    Text {
+        kind: "round_out",
+        en: l(
+            "You are not continuing",
+            "You do not continue after {round}. The challenges are locked for you, and you stay on the scoreboard. Please leave your seat for the others.",
+            "See the scoreboard",
+        ),
+        fr: l(
+            "Vous ne continuez pas",
+            "Vous ne continuez pas après {round}. Les défis sont verrouillés pour vous et vous restez au classement. Merci de libérer votre place.",
+            "Voir le classement",
+        ),
+    },
     // Instances
     Text {
         kind: "instance_stopped_on_solve",

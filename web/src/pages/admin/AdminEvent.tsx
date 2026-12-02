@@ -29,8 +29,9 @@ import { LabPoolPanel } from './LabPoolPanel'
 import { IntegrityTab } from './Integrity'
 import { RulesEditor } from '../../components/platform/RulesEditor'
 import { TournamentChallengeSettings } from './TournamentChallenges'
+import { RoundsTab } from './RoundsTab'
 
-type View = 'overview' | 'settings' | 'tournament' | 'challenges' | 'participants' | 'submissions' | 'integrity' | 'infrastructure' | 'instances'
+type View = 'overview' | 'settings' | 'tournament' | 'challenges' | 'rounds' | 'participants' | 'submissions' | 'integrity' | 'infrastructure' | 'instances'
 
 const TIE_BREAKS: { id: JeopardySettings['tie_breaks'][number]; label: string }[] = [
   { id: 'earliest_last_solve', label: 'Reached the score first' },
@@ -934,6 +935,15 @@ function Participants({ event }: { event: EventInfo }) {
       void client.invalidateQueries({ queryKey: ['scoreboard', event.slug] })
     },
   })
+  const roundsOn = useQuery({ queryKey: ['rounds', event.id], queryFn: () => platform.eventRounds(event.id), enabled: event.kind === 'jeopardy' })
+  const lockable = event.kind === 'jeopardy' && roundsOn.data?.enabled === true
+  const toggleLock = useMutation({
+    mutationFn: (p: Participant) => (p.locked_at ? platform.unlockParticipant(event.id, p.id) : platform.lockParticipant(event.id, p.id)),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: key })
+      void client.invalidateQueries({ queryKey: ['rounds', event.id] })
+    },
+  })
   if (q.isPending) return <Loading />
   const rows = q.data ?? []
   const noun = event.mode === 'team' ? 'team' : 'player'
@@ -976,11 +986,21 @@ function Participants({ event }: { event: EventInfo }) {
                     <Pill tone="text-danger">Disqualified</Pill>
                   </span>
                 )}
+                {p.locked_at ? (
+                  <span className="ml-2">
+                    <Pill tone="text-warning">Locked</Pill>
+                  </span>
+                ) : null}
               </td>
               <td className={`${TD} font-mono tabular-nums`}>{p.members}</td>
               <td className={`${TD} text-muted`}>{timeAgo(p.registered_at)}</td>
               <td className={TD}>
                 <div className="flex flex-wrap gap-2">
+                  {lockable && p.disqualified_at === null && (
+                    <Button onClick={() => toggleLock.mutate(p)} disabled={toggleLock.isPending} aria-label={`${p.locked_at ? 'Unlock' : 'Lock'} ${p.name}`}>
+                      {p.locked_at ? 'Unlock' : 'Lock'}
+                    </Button>
+                  )}
                   {mayDisqualify &&
                     (p.disqualified_at === null ? (
                       <Button variant="danger" onClick={() => setDisqualifying(p)} aria-label={`Disqualify ${p.name}`}>
@@ -1238,6 +1258,7 @@ function Body() {
     { id: 'settings', label: 'Settings' },
     ...(jeopardy ? [] : [{ id: 'tournament' as const, label: 'Tournament' }]),
     { id: 'challenges', label: 'Challenges' },
+    ...(jeopardy ? [{ id: 'rounds' as const, label: 'Rounds' }] : []),
     { id: 'participants', label: 'Participants' },
     ...(jeopardy ? [{ id: 'submissions' as const, label: 'Submissions' }, { id: 'integrity' as const, label: 'Integrity' }] : []),
     { id: 'infrastructure', label: 'Infrastructure' },
@@ -1261,6 +1282,7 @@ function Body() {
         {view === 'settings' && <Settings event={event} />}
         {view === 'tournament' && <TournamentTab event={event} />}
         {view === 'challenges' && <Challenges event={event} />}
+        {view === 'rounds' && <RoundsTab event={event} />}
         {view === 'participants' && <Participants event={event} />}
         {view === 'submissions' && <Submissions event={event} />}
         {view === 'integrity' && <IntegrityTab event={event} />}
