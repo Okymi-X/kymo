@@ -1,3 +1,4 @@
+import { InfoTip } from '../InfoTip'
 import { RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { platform } from '../../api/platform'
@@ -34,7 +35,10 @@ export function ConsoleDialog({ labId, name, onClose }: { labId: number; name: s
         <div className="flex min-h-48 items-center justify-center overflow-hidden rounded-control border border-line bg-black">
           {src ? <img src={src} alt={`The screen of ${name}`} className="max-h-[60vh] w-full object-contain" /> : <span className="p-8 text-sm text-muted">{busy ? 'Taking a screenshot…' : 'No picture.'}</span>}
         </div>
-        <p className="text-sm text-muted">A snapshot of what the machine shows on its screen. A login prompt means it has booted; a boot menu or an error means it is stuck there.</p>
+        <p className="flex items-center gap-1 text-sm text-muted">
+          Screen snapshot
+          <InfoTip>A login prompt means the machine has booted; a boot menu or an error means it is stuck there.</InfoTip>
+        </p>
         <ErrorText error={error} />
       </ModalBody>
       <ModalFooter>

@@ -179,6 +179,8 @@ export interface AdminRound {
 
 export interface AdminRounds {
   enabled: boolean
+  /** Whether a player who registers after a round with a cut is over starts locked. */
+  lock_late: boolean
   rounds: AdminRound[]
   running: number | null
   /** Participants still in: not locked and not disqualified. */

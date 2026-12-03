@@ -9,6 +9,7 @@ import type {
   TextareaHTMLAttributes,
 } from 'react'
 import type { Status } from '../api/types'
+import { InfoTip } from './InfoTip'
 
 const control =
   'h-10 rounded-control border border-field-line bg-field px-3 text-ink placeholder:text-muted/60 transition-[border-color,box-shadow] hover:border-muted focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-accent/25 disabled:opacity-50'
@@ -56,7 +57,7 @@ export function Select({ className = '', ...props }: SelectHTMLAttributes<HTMLSe
   return <select {...props} className={`${control} ${className}`} />
 }
 
-export function Field({ label, hint, error, children }: { label: string; hint?: ReactNode; error?: ReactNode; children: ReactNode }) {
+export function Field({ label, hint, info, error, children }: { label: string; hint?: ReactNode; info?: ReactNode; error?: ReactNode; children: ReactNode }) {
   // The hint and the error sit outside the label, so they do not become part of the field's name;
   // they are the field's description instead, read after its name.
   const id = useId()
@@ -66,11 +67,17 @@ export function Field({ label, hint, error, children }: { label: string; hint?: 
       ? cloneElement(children, { 'aria-describedby': described, 'aria-invalid': error ? true : undefined })
       : children
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
+    <div className="relative flex min-w-0 flex-col gap-1.5">
+      {info && (
+        <span className="absolute right-0 top-0 -mt-0.5">
+          <InfoTip>{info}</InfoTip>
+        </span>
+      )}
       <label className="flex min-w-0 flex-col gap-1.5">
         <span className="text-xs font-medium text-ink/70">{label}</span>
         {field}
       </label>
+
       {error ? (
         <span id={described} role="alert" className="text-xs text-danger">
           {error}

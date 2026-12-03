@@ -72,6 +72,7 @@ async fn overview(state: &AppState, event: &EventRow) -> Result<Value, ApiError>
         .count();
     Ok(json!({
         "enabled": enabled,
+        "lock_late": rounds::lock_late_enabled(&state.pool, event.id).await?,
         "rounds": list.iter().map(|r| json!({
             "number": r.number,
             "name": r.name,
@@ -105,6 +106,9 @@ pub async fn show(
 #[derive(Deserialize)]
 pub struct ConfigBody {
     enabled: bool,
+    /// Lock players who register after a round with a cut is over. Left out, it stays as it was.
+    #[serde(default)]
+    lock_late: Option<bool>,
     #[serde(default)]
     rounds: Vec<RoundInput>,
 }
@@ -117,7 +121,7 @@ pub async fn configure(
 ) -> Result<Json<Value>, ApiError> {
     let _guard = state.write_lock.lock().await;
     let event = jeopardy(&state, id).await?;
-    rounds::configure(&state.pool, id, body.enabled, &body.rounds).await?;
+    rounds::configure(&state.pool, id, body.enabled, body.lock_late, &body.rounds).await?;
     crate::monitor_store::record(
         &state,
         &who.0,

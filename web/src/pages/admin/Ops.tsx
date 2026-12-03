@@ -1,3 +1,4 @@
+import { InfoTip } from '../../components/InfoTip'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Archive, Download, RefreshCw, Trash2 } from 'lucide-react'
 import { platform } from '../../api/platform'
@@ -226,10 +227,12 @@ function Backups() {
   const cleanup = useMutation({ mutationFn: platform.cleanup })
   return (
     <Panel className="flex flex-col gap-4">
-      <h2 className="text-lg font-semibold tracking-tight">Backups and cleanup</h2>
-      <p className="text-sm text-muted">
-        A download is a full copy of the database, including password hashes. Keep it private. To restore, stop the server and run <code className="font-mono">kymo-server restore backup.db</code>.
-      </p>
+      <h2 className="text-lg font-semibold tracking-tight">
+        Backups and cleanup{' '}
+        <InfoTip>
+          A download is a full copy of the database, including password hashes. Keep it private. To restore, stop the server and run <code className="font-mono">kymo-server restore backup.db</code>.
+        </InfoTip>
+      </h2>
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => download.mutate()} disabled={download.isPending}>
           <Download size={15} aria-hidden="true" /> Download a backup
@@ -239,7 +242,10 @@ function Backups() {
         </Button>
       </div>
       <div className="flex flex-col gap-2 border-t border-line pt-4">
-        <p className="text-sm text-muted">Maintenance: ends instances that have expired, removes old request logs and expired sign-in sessions. It does not touch events or accounts.</p>
+        <p className="flex items-center gap-1 text-sm text-muted">
+          Maintenance
+          <InfoTip>Ends instances that have expired and removes old request logs and expired sign-in sessions. It does not touch events or accounts.</InfoTip>
+        </p>
         <div>
           <Button onClick={() => cleanup.mutate()} disabled={cleanup.isPending}>
             <Trash2 size={15} aria-hidden="true" /> Clean up now

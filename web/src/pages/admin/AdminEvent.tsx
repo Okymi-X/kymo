@@ -1,3 +1,4 @@
+import { InfoTip } from '../../components/InfoTip'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, ExternalLink, Plus, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -301,7 +302,7 @@ function Settings({ event }: { event: EventInfo }) {
             <Textarea value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} maxLength={2000} />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Field label="Registration opens">
+            <Field label="Registration opens" info="Times use your browser's time zone. The event goes live and ends by itself at its start and end times unless it is paused.">
               <Input type="datetime-local" value={f.opens} onChange={(e) => setF({ ...f, opens: e.target.value })} />
             </Field>
             <Field label="Registration closes" hint={f.policy === 'at_time' ? undefined : 'Set by the policy below.'}>
@@ -319,7 +320,7 @@ function Settings({ event }: { event: EventInfo }) {
             </Field>
           </div>
           {f.policy === 'at_time' && (
-            <Field label="Closing time" hint="Registration stays open after the event starts, until this moment.">
+            <Field label="Closing time" info="Registration stays open after the event starts, until this moment.">
               <Input type="datetime-local" value={f.closes} onChange={(e) => setF({ ...f, closes: e.target.value })} className="max-w-xs" />
             </Field>
           )}
@@ -335,7 +336,6 @@ function Settings({ event }: { event: EventInfo }) {
               <Toggle label="Rosters lock when the event starts" checked={f.locked} onChange={(v) => setF({ ...f, locked: v })} />
             </div>
           )}
-          <p className="text-sm text-muted">Times use your browser's time zone. The event goes live and ends by itself at the start and end times unless it is paused.</p>
           <ErrorText error={save.error} />
           <div className="flex items-center gap-3">
             <Button type="submit" variant="primary" disabled={!f.name.trim() || save.isPending}>
@@ -397,7 +397,7 @@ function MaxStarts({ event }: { event: EventInfo }) {
   return (
     <Panel className="flex flex-col gap-3">
       <h2 className="text-lg font-semibold tracking-tight">Instance start limit</h2>
-      <Field label="Starts plus restarts allowed, by default" hint="A challenge can set its own value instead, under its Delivery settings. Applies the same way for a tournament or a Jeopardy event.">
+      <Field label="Starts plus restarts allowed, by default" info="A challenge can set its own value instead, under its Delivery settings. Applies the same way for a tournament or a Jeopardy event.">
         <span className="flex gap-2">
           <Input
             type="number"
@@ -475,15 +475,15 @@ function WhereInstancesRun({ event }: { event: EventInfo }) {
   return (
     <div className="flex flex-col gap-6">
       <Panel className="flex flex-col gap-3">
-        <h2 className="text-lg font-semibold tracking-tight">Where instances run</h2>
-        <p className="text-sm text-muted">
-          This server, one lab host, or several lab hosts when one machine cannot hold every instance. With the private VPN, players reach the lab host's gateway and nothing is published.{' '}
-          {list.length === 0 && (
-            <>
-              There is no lab host yet: <Link to="/organizer/labs" className="font-medium text-accent hover:underline">add one</Link>.
-            </>
-          )}
-        </p>
+        <h2 className="text-lg font-semibold tracking-tight">
+          Where instances run{' '}
+          <InfoTip>This server, one lab host, or several lab hosts when one machine cannot hold every instance. With the private VPN, players reach the lab host's gateway and nothing is published.</InfoTip>
+        </h2>
+        {list.length === 0 && (
+          <p className="text-sm text-muted">
+            There is no lab host yet: <Link to="/organizer/labs" className="font-medium text-accent hover:underline">add one</Link>.
+          </p>
+        )}
         <Select aria-label="Run on" value={where} disabled={place.isPending} className="w-72" onChange={(e) => choose(e.target.value as Where)}>
           <option value="server">This server</option>
           <option value="one" disabled={list.length === 0}>
@@ -513,7 +513,6 @@ function WhereInstancesRun({ event }: { event: EventInfo }) {
           </Select>
         )}
         {where === 'several' && saved !== 'several' && <p className="text-xs text-warning">Choose the lab hosts below and save: the single place set before stops being used.</p>}
-        <p className="text-xs text-muted">Stop all running instances before moving the event. Instances that are already running stay where they started.</p>
         <ErrorText error={place.error} />
       </Panel>
 
@@ -546,7 +545,12 @@ function NetworkMode({ event }: { event: EventInfo }) {
   const publishedAllowed = !gateway?.only
   return (
     <Panel className="flex flex-col gap-3">
-      <h2 className="text-lg font-semibold tracking-tight">Instance network</h2>
+      <h2 className="text-lg font-semibold tracking-tight">
+        Instance network{' '}
+        <InfoTip>
+          <strong>Published ports</strong>: each instance gets a port on the machine that runs it, open to anyone who can reach that machine. <strong>Private VPN</strong>: each player or team gets an isolated network and their own OpenVPN profile; nothing is published and instances cannot see each other. Stop all running instances before switching. Players download their VPN profile from the event page.
+        </InfoTip>
+      </h2>
       {loopback && event.network_mode === 'vpn' && (
         <p role="alert" className="rounded-control border border-danger/40 bg-danger/10 p-3 text-sm text-danger">
           Players cannot connect: the VPN address is {gateway?.host}, which only works on the machine itself. Set the VPN host ({lab ? <code className="font-mono">KYMO_LAB_VPN_HOST</code> : <code className="font-mono">KYMO_VPN_HOST</code>}) to its public address or name and restart, then have players download a new profile.
@@ -562,9 +566,6 @@ function NetworkMode({ event }: { event: EventInfo }) {
           The VPN gateway is set up at {gateway?.host}:{gateway?.port}, but the lab host {lab.name} is not answering right now{lab.last_error ? ` (${lab.last_error})` : ''}. Check that it is running; players can connect again once it is.
         </p>
       )}
-      <p className="text-sm text-muted">
-        <strong>Published ports</strong>: each instance gets a port on the machine that runs it; anyone who can reach that machine can reach it. <strong>Private VPN</strong>: each player or team gets an isolated network and connects through their own OpenVPN profile; nothing is published, and instances cannot see each other.
-      </p>
       <div className="flex flex-wrap items-center gap-3">
         <Select
           aria-label="Instance network"
@@ -585,7 +586,6 @@ function NetworkMode({ event }: { event: EventInfo }) {
         </Select>
         {event.network_mode === 'vpn' && gateway && <span className="text-sm text-muted">Players connect to <code className="font-mono text-ink">{gateway.host}:{gateway.port}</code> (UDP)</span>}
       </div>
-      <p className="text-xs text-muted">Stop all running instances before switching. Players need to download their VPN profile from the event page.</p>
       <ErrorText error={set.error} />
     </Panel>
   )
@@ -632,7 +632,7 @@ function JeopardySettingsForm({ eventId }: { eventId: number }) {
             <Input type="number" min={0} value={s.rate_lockout_secs} onChange={(e) => setS({ ...s, rate_lockout_secs: Math.trunc(Number(e.target.value)) })} className="font-mono" />
           </Field>
         </div>
-        <Field label="Freeze the public scoreboard at" hint="From then on the public board stays as it was until the event ends. Staff still see it live. Empty: no freeze.">
+        <Field label="Freeze the public scoreboard at" info="From then on the public board stays as it was until the event ends. Staff still see it live. Empty: no freeze.">
           <span className="flex gap-2">
             <Input type="datetime-local" value={toLocalInput(s.freeze_at)} onChange={(e) => setS({ ...s, freeze_at: fromLocalInput(e.target.value) })} className="max-w-xs" />
             {s.freeze_at !== null && (
@@ -643,7 +643,7 @@ function JeopardySettingsForm({ eventId }: { eventId: number }) {
           </span>
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="When a player submits another player's flag" hint="Applies to dynamic flags, which differ for every player or team.">
+          <Field label="When a player submits another player's flag" info="Applies to dynamic flags, which differ for every player or team.">
             <Select value={s.sharing_action} onChange={(e) => setS({ ...s, sharing_action: e.target.value as JeopardySettings['sharing_action'] })}>
               <option value="off">Do nothing</option>
               <option value="manual">Warn, then report to the organizers</option>
@@ -897,9 +897,9 @@ function TournamentTab({ event }: { event: EventInfo }) {
           <span className="text-sm text-muted">{t.teams.length} teams</span>
         </div>
         <TournamentAdmin t={t} />
-        <p className="text-sm text-muted">
-          Results are entered on the <a href={`/t/${t.slug}`} className="font-medium text-accent hover:underline">tournament page</a>, where players and referees see their matches too.
-        </p>
+        <a href={`/t/${t.slug}`} className="text-sm font-medium text-accent hover:underline">
+          Open the tournament page to enter results
+        </a>
       </Panel>
       {t.status === 'draft' ? <RosterEditor key={`${t.id}-draft`} tournament={t} /> : <p className="text-sm text-muted">The roster is fixed once the tournament has started. Reset the bracket above to change it.</p>}
     </div>
@@ -963,10 +963,12 @@ function Participants({ event }: { event: EventInfo }) {
         <p className="text-sm text-muted">This event is over, so its participants are history and no longer change.</p>
       ) : (
         <Panel className="flex flex-col gap-3">
-          <h2 className="text-sm font-semibold">Add a {noun}</h2>
-          <p className="text-sm text-muted">
-            Works whether registration is open or closed. {event.mode === 'team' ? 'The team keeps its own members; only its registration for this event is added, and it must meet the size rules.' : 'Only the registration is added.'}
-          </p>
+          <h2 className="text-sm font-semibold">
+            Add a {noun}{' '}
+            <InfoTip>
+              Works whether registration is open or closed. {event.mode === 'team' ? 'The team keeps its own members; only its registration for this event is added, and it must meet the size rules.' : 'Only the registration is added.'}
+            </InfoTip>
+          </h2>
           <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={event.mode === 'team' ? 'Search teams by name' : 'Search players by username'} aria-label={`Search ${noun}s`} />
           {search.trim() !== '' && found.data && found.data.length === 0 && <p className="text-sm text-muted">Nobody matches, or they are already registered.</p>}
           <ul className="flex flex-col gap-1.5">

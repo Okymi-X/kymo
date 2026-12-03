@@ -1,3 +1,4 @@
+import { InfoTip } from '../../components/InfoTip'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
 import { useState } from 'react'
@@ -240,10 +241,10 @@ export function ChallengeEditor({ eventId, eventKind, categories, challenges, ev
                 </Select>
               </Field>
             </div>
-            <Field label="Description" hint="Markdown works: **bold**, *italic*, `code`, lists, > quotes, [links](https://…), and ``` code blocks. Images, tables and HTML are not shown: attach files instead. Say what to do, not how to solve it.">
+            <Field label="Description" info="Markdown works: **bold**, *italic*, `code`, lists, > quotes, [links](https://…), and ``` code blocks. Images, tables and HTML are not shown: attach files instead. Say what to do, not how to solve it.">
               <Textarea value={d.description} onChange={(e) => set('description', e.target.value)} rows={4} />
             </Field>
-            <Field label="Author (optional)" hint="Credited to players as “Created by …”. Leave empty to show nobody.">
+            <Field label="Author (optional)" info="Credited to players as “Created by …”. Leave empty to show nobody.">
               <Input value={d.author} onChange={(e) => set('author', e.target.value)} maxLength={80} />
             </Field>
           </Section>
@@ -279,13 +280,16 @@ export function ChallengeEditor({ eventId, eventKind, categories, challenges, ev
                     </Select>
                   </Field>
                   <Num label="Number of flags" value={d.flagCount} onChange={setFlagCount} min={1} error={shown.flagCount} />
-                  <p className="text-xs text-muted sm:pt-6">
+                  <span className="flex items-center gap-1 text-xs text-muted sm:pt-6">
+                    How flags work
+                    <InfoTip>
                     {d.flagMode === 'dynamic'
                       ? `Kymo generates a different flag for every instance run: your prefix, a random part, your closing text. A flag from another player never works. ${delivery === 'vm' ? 'It is written into the machine over SSH, where the manifest says.' : delivery === 'container' ? 'It is passed to the container as an environment variable, as the manifest says.' : 'It is put into the text files you attach as per-player templates.'}`
                       : multi
                         ? 'Players find each flag once. Points are split between the flags by weight.'
                         : 'One flag for everybody.'}
-                  </p>
+                    </InfoTip>
+                  </span>
                 </div>
                 {flagsLocked && <p className="text-xs text-muted">Locked: it has runs or solves. Only labels can change.</p>}
               </>
@@ -366,7 +370,7 @@ export function ChallengeEditor({ eventId, eventKind, categories, challenges, ev
               <When label="Retire at" value={d.retire} onChange={(v) => set('retire', v)} error={shown.retire} hint="Empty: stays open until the event ends." />
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
-              {!dfir && <Num label="Attempt limit" value={d.maxAttempts} onChange={(v) => set('maxAttempts', v)} min={1} error={shown.maxAttempts} hint="Empty means unlimited. Wrong-format answers never count." />}
+              {!dfir && <Num label="Attempt limit" value={d.maxAttempts} onChange={(v) => set('maxAttempts', v)} min={1} error={shown.maxAttempts} info="Empty means unlimited. Wrong-format answers never count." />}
               <Num label="Order" value={d.position} onChange={(v) => set('position', v)} min={-1000} hint="Lower numbers come first in the category." />
             </div>
             <Field

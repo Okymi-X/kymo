@@ -1,3 +1,4 @@
+import { InfoTip } from '../../components/InfoTip'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { useState } from 'react'
@@ -69,12 +70,13 @@ export function LabPoolPanel({ event, several }: { event: EventInfo; several: bo
   const names = new Map(data.hosts.map((h) => [h.id, h.name]))
   return (
     <Panel className="flex flex-col gap-4">
-      <h2 className="text-lg font-semibold tracking-tight">{several ? 'Lab hosts and how players are spread' : 'Instances'}</h2>
-      {several && (
-        <p className="text-sm text-muted">
-          Each player or team gets one lab host when they join and keeps it: their VPN profile and lab network belong to it.
-        </p>
-      )}
+      <h2 className="text-lg font-semibold tracking-tight">
+        {several ? 'Lab hosts and how players are spread' : 'Instances'}{' '}
+        <InfoTip>
+          {several && "Each player or team gets one lab host when they join and keeps it: their VPN profile and lab network belong to it. "}
+          The lab hosts, the way players are spread and the instance mode change only while none of this event's instances run.
+        </InfoTip>
+      </h2>
       {several && (
         <Field label="How players are spread" hint={SPREAD_HINT[spreadOf(draft.placement)]}>
           <Select className="w-72" value={draft.placement} onChange={(e) => setDraft({ ...draft, placement: e.target.value as Spread })}>
@@ -91,7 +93,7 @@ export function LabPoolPanel({ event, several }: { event: EventInfo; several: bo
         <>
           {all.length === 0 ? (
             <p className="text-sm text-muted">
-              There is no lab host yet: <Link to="/organizer/labs" className="font-medium text-accent hover:underline">add one</Link>. This server alone works only with one lab host.
+              There is no lab host yet: <Link to="/organizer/labs" className="font-medium text-accent hover:underline">add one</Link>.
             </p>
           ) : (
             <fieldset className="flex flex-col gap-2">
@@ -137,17 +139,18 @@ export function LabPoolPanel({ event, several }: { event: EventInfo; several: bo
                   )
                 })}
               </ul>
-              <p className="text-xs text-muted">
-                Fullness is what the host reports now: the highest of memory, disk and instance slots, the same number the players and the Monitor see. When placing a player, those already placed who run nothing yet also count at the event's average instance memory times the expected instances below (shown as "placement counts"). Set tags, guards and draining on the lab hosts page.
+              <p className="flex items-center gap-1 text-xs text-muted">
+                Fullness
+                <InfoTip>Fullness is what the host reports now: the highest of memory, disk and instance slots, the same number the players and the Monitor see. When placing a player, those already placed who run nothing yet also count at the event's average instance memory times the expected instances below (shown as "placement counts"). Set tags, guards and draining on the lab hosts page.</InfoTip>
               </p>
             </fieldset>
           )}
           {draft.placement === 'fill_first' && (
-            <Field label="Fill a host up to (percent)" hint="Past this, new players go to the next host. When every host is past it, the least full one still takes players.">
+            <Field label="Fill a host up to (percent)" info="Past this, new players go to the next host. When every host is past it, the least full one still takes players.">
               <Input type="number" min={1} max={100} value={draft.fill_threshold_pct} onChange={(e) => setDraft({ ...draft, fill_threshold_pct: Math.trunc(Number(e.target.value)) })} className="max-w-32 font-mono" />
             </Field>
           )}
-          <Field label="Instances each player is expected to run" hint="Used only to place players who have not started anything yet.">
+          <Field label="Instances each player is expected to run" info="Used only to place players who have not started anything yet.">
             <Input
               type="number"
               min={1}
@@ -163,7 +166,7 @@ export function LabPoolPanel({ event, several }: { event: EventInfo; several: bo
 
       <Field
         label="Instances"
-        hint="Shared: players of a challenge marked shareable join one instance, which saves memory. A Responder, a challenge with a flag per player and a tournament match always get one per player or team."
+        info="Shared: players of a challenge marked shareable join one instance, which saves memory. A Responder, a challenge with a flag per player and a tournament match always get one per player or team."
       >
         <Select className="w-72" value={draft.instance_mode} onChange={(e) => setDraft({ ...draft, instance_mode: e.target.value as InstanceMode })} disabled={!data.shared_allowed}>
           {(Object.keys(MODE_LABEL) as InstanceMode[]).map((s) => (
@@ -186,7 +189,6 @@ export function LabPoolPanel({ event, several }: { event: EventInfo; several: bo
           </Button>
         )}
       </div>
-      <p className="text-xs text-muted">The lab hosts, the way players are spread and the instance mode change only while none of this event's instances run.</p>
       <ErrorText error={save.error} />
 
       {pooled && data.assignments.length > 0 && (

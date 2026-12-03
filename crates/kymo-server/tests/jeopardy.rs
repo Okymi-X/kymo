@@ -2078,6 +2078,44 @@ async fn a_player_who_joins_after_a_cut_is_not_in_the_next_round() {
 }
 
 #[tokio::test]
+async fn a_late_joiner_plays_on_when_the_lock_for_late_players_is_off() {
+    let c = Ctx::new("solo", json!({ "registration_policy": "manual" })).await;
+    let (alice, _) = player(&c.w.app, "alice").await;
+    c.register(&alice).await;
+    c.set_state("live").await;
+    let rounds = format!("/admin/events/{}/rounds", c.event_id);
+    let (_, setup) = c.admin("GET", &rounds, None).await;
+    assert_eq!(setup["lock_late"], true, "on by default");
+    let (_, setup) = c
+        .admin(
+            "PUT",
+            &rounds,
+            Some(json!({ "enabled": true, "lock_late": false, "rounds": [
+                { "minutes": 10, "keep_top": 1 }, { "minutes": 10 }] })),
+        )
+        .await;
+    assert_eq!(setup["lock_late"], false);
+    c.admin("POST", &format!("{rounds}/1/start"), None).await;
+    c.admin("POST", &format!("{rounds}/1/end"), None).await;
+    let (late, _) = player(&c.w.app, "late").await;
+    c.register(&late).await;
+    let two = c.challenge(json!({ "title": "Two" })).await;
+    c.admin("POST", &format!("{rounds}/2/start"), None).await;
+    assert_eq!(c.submit(&late, two, FLAG).await.0, StatusCode::OK);
+
+    // Saving without the field leaves the choice as it was.
+    let (_, setup) = c
+        .admin(
+            "PUT",
+            &rounds,
+            Some(json!({ "enabled": true, "rounds": [
+            { "minutes": 10, "keep_top": 1 }, { "minutes": 10 }] })),
+        )
+        .await;
+    assert_eq!(setup["lock_late"], false);
+}
+
+#[tokio::test]
 async fn rounds_start_in_order_so_a_misclick_cannot_end_a_later_round() {
     let c = Ctx::new("solo", json!({})).await;
     c.set_state("live").await;
