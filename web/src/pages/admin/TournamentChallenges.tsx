@@ -1,3 +1,4 @@
+import { InfoTip } from '../../components/InfoTip'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { platform } from '../../api/platform'
@@ -129,12 +130,10 @@ export function TournamentChallengeSettings({ event }: { event: EventInfo }) {
   const count = event.mode === 'solo' ? s.solo : s.team
   return (
     <Panel className="flex flex-col gap-4">
-      <div>
-        <h2 className="text-lg font-semibold tracking-tight">Challenges decide the matches</h2>
-        <p className="mt-1 text-sm text-muted">
-          Each side answers the same challenges; its points become the match score. Author them in the Challenges tab (fixed points).
-        </p>
-      </div>
+      <h2 className="text-lg font-semibold tracking-tight">
+        Challenges decide the matches{' '}
+        <InfoTip>Each side answers the same challenges; its points become the match score. Author them in the Challenges tab (fixed points).</InfoTip>
+      </h2>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="How challenges reach matches" hint={mode?.help}>
           <Select value={s.assignment} onChange={(e) => set({ assignment: e.target.value as ChallengeAssignment })}>
@@ -244,19 +243,24 @@ export function TournamentChallengeSettings({ event }: { event: EventInfo }) {
       <ErrorText error={save.error} />
       {t.challenges.assignment !== 'none' && t.challenges.round_start === 'manual' && (
         <div className="flex flex-col gap-2 border-t border-line pt-4">
-          <h3 className="text-sm font-semibold">Rounds</h3>
-          <p className="text-sm text-muted">
-            Each round lasts {t.challenges.time_limit ? formatDuration(t.challenges.time_limit) : 'without a limit'}. Start it when everyone is ready; a referee token for this tournament can start it too.
-          </p>
+          <h3 className="text-sm font-semibold">
+            Rounds{' '}
+            <InfoTip>Start a round when everyone is ready; a referee token for this tournament can start it too.</InfoTip>
+          </h3>
+          <p className="text-sm text-muted">Each round lasts {t.challenges.time_limit ? formatDuration(t.challenges.time_limit) : 'without a limit'}.</p>
           <Rounds t={t} />
         </div>
       )}
       {s.assignment !== 'none' && (
         <div className="flex flex-col gap-2 border-t border-line pt-4">
-          <h3 className="text-sm font-semibold">Who plays for each team</h3>
+          <h3 className="text-sm font-semibold">
+            Who plays for each team{' '}
+            <InfoTip>
+              {event.mode === 'solo' ? 'Each team here is one player.' : 'Each team here is a registered team.'} Only linked entries can receive challenges.
+            </InfoTip>
+          </h3>
           <p className="text-sm text-muted">
-            {event.mode === 'solo' ? 'Each team here is one player.' : 'Each team here is a registered team.'} {linked} of {t.teams.length} roster entries are linked to registered{' '}
-            {event.mode === 'solo' ? 'players' : 'teams'}. Only linked entries can receive challenges.
+            {linked} of {t.teams.length} roster entries are linked to registered {event.mode === 'solo' ? 'players' : 'teams'}.
           </p>
           {t.status === 'draft' ? (
             <Button className="self-start" onClick={() => setFilling(true)}>

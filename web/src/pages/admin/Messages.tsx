@@ -1,3 +1,4 @@
+import { InfoTip } from '../../components/InfoTip'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { broadcasts, type BroadcastBody, type BroadcastSent } from '../../api/notices'
@@ -143,8 +144,10 @@ export function Messages() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <PageTitle>Messages</PageTitle>
-        <p className="mt-1 text-sm text-muted">Tell every player, or one event, about an update, a maintenance window or a change of plan.</p>
+        <div className="flex items-center gap-2">
+          <PageTitle>Messages</PageTitle>
+          <InfoTip>Tell every player, or one event, about an update, a maintenance window or a change of plan.</InfoTip>
+        </div>
       </div>
       <Panel className="flex flex-col gap-4">
         <form onSubmit={submit} className="grid gap-4 lg:grid-cols-2">

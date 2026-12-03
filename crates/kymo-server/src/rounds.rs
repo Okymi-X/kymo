@@ -85,6 +85,16 @@ pub async fn enabled(pool: &SqlitePool, event_id: i64) -> Result<bool, ApiError>
     on.ok_or(ApiError::NotFound)
 }
 
+/// Whether a participant who registers after a round with a cut is over starts locked. On by
+/// default; an organizer can turn it off in the rounds settings.
+pub async fn lock_late_enabled(pool: &SqlitePool, event_id: i64) -> Result<bool, ApiError> {
+    let on: Option<bool> = sqlx::query_scalar("SELECT rounds_lock_late FROM event WHERE id = ?")
+        .bind(event_id)
+        .fetch_optional(pool)
+        .await?;
+    on.ok_or(ApiError::NotFound)
+}
+
 pub async fn list(pool: &SqlitePool, event_id: i64) -> Result<Vec<RoundRow>, ApiError> {
     Ok(sqlx::query_as(
         "SELECT number, name, minutes, started_at, ended_at, scheduled_at, keep_top, min_flags, closed_at FROM event_round WHERE event_id = ? ORDER BY number",
@@ -100,6 +110,7 @@ pub async fn configure(
     pool: &SqlitePool,
     event_id: i64,
     enabled: bool,
+    lock_late: Option<bool>,
     rounds: &[RoundInput],
 ) -> Result<(), ApiError> {
     if enabled && rounds.is_empty() {
@@ -107,10 +118,13 @@ pub async fn configure(
     }
     // Turning the option off keeps the rounds as they are.
     if !enabled && rounds.is_empty() {
-        sqlx::query("UPDATE event SET rounds_enabled = 0 WHERE id = ?")
-            .bind(event_id)
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            "UPDATE event SET rounds_enabled = 0, rounds_lock_late = COALESCE(?, rounds_lock_late) WHERE id = ?",
+        )
+        .bind(lock_late)
+        .bind(event_id)
+        .execute(pool)
+        .await?;
         return Ok(());
     }
     if rounds.len() > MAX_ROUNDS {
@@ -193,11 +207,14 @@ pub async fn configure(
         .execute(&mut *tx)
         .await?;
     }
-    sqlx::query("UPDATE event SET rounds_enabled = ? WHERE id = ?")
-        .bind(enabled)
-        .bind(event_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE event SET rounds_enabled = ?, rounds_lock_late = COALESCE(?, rounds_lock_late) WHERE id = ?",
+    )
+    .bind(enabled)
+    .bind(lock_late)
+    .bind(event_id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -442,14 +459,15 @@ pub async fn set_locked(
 
 /// A participant who registers once a round with places or a minimum of flags to continue is
 /// over did not play that round, so cannot have qualified: they start locked after it, as the
-/// players cut there are. An organizer can still let them in. Returns whether they were locked.
+/// players cut there are. An organizer can still let them in. Does nothing when the event turned
+/// this off. Returns whether they were locked.
 pub async fn lock_if_late(
     pool: &SqlitePool,
     event_id: i64,
     scorer: Scorer,
     now: i64,
 ) -> Result<bool, ApiError> {
-    if !enabled(pool, event_id).await? {
+    if !enabled(pool, event_id).await? || !lock_late_enabled(pool, event_id).await? {
         return Ok(false);
     }
     let Some(cut) = list(pool, event_id)

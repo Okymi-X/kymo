@@ -1,3 +1,4 @@
+import { InfoTip } from '../InfoTip'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { platform } from '../../api/platform'
@@ -29,8 +30,10 @@ export function RulesEditor({ eventId, slug }: { eventId: number; slug: string }
   })
   return (
     <Panel className="flex flex-col gap-3">
-      <h2 className="text-lg font-semibold tracking-tight">Rules</h2>
-      <p className="text-sm text-muted">Shown from a button on the event page. Written in Markdown: # heading, **bold**, - list, [link](https://…).</p>
+      <h2 className="text-lg font-semibold tracking-tight">
+        Rules{' '}
+        <InfoTip>Shown from a button on the event page. Written in Markdown: # heading, **bold**, - list, [link](https://…).</InfoTip>
+      </h2>
       <Field label="Button and dialog title">
         <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={60} className="max-w-xs" />
       </Field>

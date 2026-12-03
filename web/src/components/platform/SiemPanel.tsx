@@ -1,3 +1,4 @@
+import { InfoTip } from '../InfoTip'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, FileText, KeyRound, Trash2 } from 'lucide-react'
 import { useState } from 'react'
@@ -45,10 +46,11 @@ export function SiemPanel() {
   return (
     <Panel className="flex flex-col gap-4">
       <div>
-        <h2 className="text-lg font-semibold tracking-tight">SIEM</h2>
-        <p className="mt-1 text-sm text-muted">
-          Lets Wazuh, Elastic or any SIEM read the monitor: audit entries, bans, detector alerts and failed requests, as Elastic Common Schema events. Kymo sends nothing; the SIEM reads the file below or polls the feed. Ready-made Wazuh rules, Filebeat settings and a Kibana dashboard are in <code className="font-mono">deploy/siem</code>.
-        </p>
+        <h2 className="text-lg font-semibold tracking-tight">
+          SIEM{' '}
+          <InfoTip>Lets Wazuh, Elastic or any SIEM read the monitor: audit entries, bans, detector alerts and failed requests, as Elastic Common Schema events. Kymo sends nothing; the SIEM reads the file below or polls the feed. Ready-made Wazuh rules, Filebeat settings and a Kibana dashboard are in <code className="font-mono">deploy/siem</code>.</InfoTip>
+        </h2>
+        
       </div>
       {q.isPending ? (
         <Loading />
@@ -57,10 +59,11 @@ export function SiemPanel() {
       ) : (
         <>
           <section className="flex flex-col gap-2 border-t border-line pt-4" aria-label="Event feed">
-            <h3 className="font-medium">Event feed</h3>
-            <p className="text-sm text-muted">
-              For a SIEM that polls, such as Filebeat or Elastic Agent with the httpjson input. Send the token as <code className="font-mono">Authorization: Bearer</code>; it reads this feed and opens nothing else.
-            </p>
+            <h3 className="font-medium">
+              Event feed{' '}
+              <InfoTip>For a SIEM that polls, such as Filebeat or Elastic Agent with the httpjson input. Send the token as <code className="font-mono">Authorization: Bearer</code>; it reads this feed and opens nothing else.</InfoTip>
+            </h3>
+            
             <code className="break-all rounded-control border border-line bg-field px-3 py-2 font-mono text-xs">{FEED}</code>
             <div className="flex flex-wrap items-center gap-2">
               {data.token_created_at ? <Pill tone="text-win">Token made {timeAgo(data.token_created_at)}</Pill> : <Pill>No token</Pill>}
@@ -87,12 +90,13 @@ export function SiemPanel() {
           </section>
 
           <section className="flex flex-col gap-2 border-t border-line pt-4" aria-label="JSON file">
-            <h3 className="font-medium">JSON file</h3>
+            <h3 className="font-medium">
+              JSON file{' '}
+              <InfoTip>For a Wazuh agent (localfile, json) or Filebeat on this server.</InfoTip>
+            </h3>
             {data.file ? (
               <>
-                <p className="text-sm text-muted">
-                  For a Wazuh agent (localfile, json) or Filebeat on this server. Requests written: {data.file.requests}; moved to <code className="font-mono">.1</code> past {data.file.max_mb} MB.
-                </p>
+                <p className="text-sm text-muted">Requests written: {data.file.requests}; moved to <code className="font-mono">.1</code> past {data.file.max_mb} MB.</p>
                 <code className="break-all rounded-control border border-line bg-field px-3 py-2 font-mono text-xs">{data.file.path}</code>
                 <p className="text-sm">
                   {data.status.last_error ? (

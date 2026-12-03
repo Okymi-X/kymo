@@ -1,3 +1,4 @@
+import { InfoTip } from '../components/InfoTip'
 import { usePageTitle } from '../lib/usePageTitle'
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -41,10 +42,9 @@ const sampleName = (slot: Slot) => (slot.kind === 'team' ? (SAMPLE_NAMES.get(slo
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="flex flex-col gap-4 border-t border-line pt-6 first:border-t-0 first:pt-0">
-      <div>
-        <h2 className="text-base font-semibold tracking-tight">{title}</h2>
-        {hint && <p className="mt-0.5 text-sm text-muted">{hint}</p>}
-      </div>
+      <h2 className="text-base font-semibold tracking-tight">
+        {title} {hint && <InfoTip>{hint}</InfoTip>}
+      </h2>
       {children}
     </section>
   )
@@ -220,8 +220,10 @@ export function Settings() {
     <div className="flex flex-col gap-14">
     <form onSubmit={submit} className="flex flex-col gap-10">
       <div className="flex flex-col gap-2">
-        <PageTitle>Appearance</PageTitle>
-        <p className="max-w-xl text-lg text-muted">Pick a look for this instance. Changes preview on this page and apply to everyone once saved.</p>
+        <div className="flex items-center gap-2">
+          <PageTitle>Appearance</PageTitle>
+          <InfoTip>Pick a look for this instance. Changes preview on this page and apply to everyone once saved.</InfoTip>
+        </div>
       </div>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start">

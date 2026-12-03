@@ -1,3 +1,4 @@
+import { InfoTip } from '../InfoTip'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { platform } from '../../api/platform'
@@ -109,8 +110,9 @@ export function DetectorSettings({ canEdit }: { canEdit: boolean }) {
   if (q.isPending) return <Loading />
   return (
     <div className="flex flex-col gap-3">
-      <p className="max-w-3xl text-sm text-muted">
-        The alert level raises an alert. The ban level bans a signed-in player for the time set. Visitors known only by address are never banned automatically; staff are never counted.
+      <p className="flex items-center gap-1 text-sm text-muted">
+        Alert and ban levels per detector
+        <InfoTip>The alert level raises an alert. The ban level bans a signed-in player for the time set. Visitors known only by address are never banned automatically; staff are never counted.</InfoTip>
       </p>
       <ErrorText error={q.error} />
       <div className="grid gap-4 lg:grid-cols-2">

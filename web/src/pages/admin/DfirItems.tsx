@@ -1,3 +1,4 @@
+import { InfoTip } from '../../components/InfoTip'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
@@ -52,12 +53,10 @@ export function DfirItems({ challenge, onChanged }: { challenge: AdminChallenge;
   const ready = current.length > 0 && current.every((r) => r.question.trim() && r.answer.trim() && Number(r.points) >= 1) && sum === total
   return (
     <section className="flex flex-col gap-3 rounded-card border border-line p-4">
-      <div>
-        <h3 className="text-sm font-semibold">Questions</h3>
-        <p className="mt-0.5 text-xs text-muted">
-          Each question has its own answer and points; partial credit is automatic. The questions must add up to the challenge's {total} points.
-        </p>
-      </div>
+      <h3 className="text-sm font-semibold">
+        Questions{' '}
+        <InfoTip>Each question has its own answer and points; partial credit is automatic. The questions must add up to the challenge's {total} points.</InfoTip>
+      </h3>
       {current.map((r, i) => (
         <div key={i} className="flex flex-col gap-2 rounded-control border border-line p-3">
           <Field label={`Question ${i + 1}`}>

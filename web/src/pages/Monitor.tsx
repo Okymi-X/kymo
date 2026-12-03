@@ -1,3 +1,4 @@
+import { InfoTip } from '../components/InfoTip'
 import { useSearchParams } from 'react-router'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDeferredValue, useState, type FormEvent } from 'react'
@@ -267,7 +268,10 @@ function Rules({ canEdit }: { canEdit: boolean }) {
   const rules = q.data?.rules ?? []
   return (
     <div className="flex flex-col gap-4">
-      <p className="max-w-2xl text-sm text-muted">Limit how often one address or user may call an endpoint. Staff are never limited. Rules match the route pattern.</p>
+      <p className="flex items-center gap-1 text-sm text-muted">
+        Rate rules
+        <InfoTip>Limit how often one address or user may call an endpoint. Staff are never limited. Rules match the route pattern.</InfoTip>
+      </p>
       {canEdit && (
         <Button variant="primary" className="self-start" onClick={() => setEditing('new')}>
           New rule

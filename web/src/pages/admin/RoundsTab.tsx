@@ -5,6 +5,7 @@ import { platform } from '../../api/platform'
 import type { AdminRound, AdminRounds, EventInfo, LockPreview } from '../../api/platformTypes'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { DataTable, Empty, Loading, Panel, Pill, TD, Toggle, useNow } from '../../components/platform/bits'
+import { InfoTip } from '../../components/InfoTip'
 import { Button, ErrorText, Input } from '../../components/ui'
 import { fromLocalInput, toLocalInput } from '../../lib/platform'
 import { clock, roundProblem, type RoundRow } from '../../lib/rounds'
@@ -15,6 +16,7 @@ const when = (unix: number) => new Date(unix * 1000).toLocaleString([], { weekda
 function Setup({ event, data }: { event: EventInfo; data: AdminRounds }) {
   const client = useQueryClient()
   const [enabled, setEnabled] = useState(data.enabled)
+  const [lockLate, setLockLate] = useState(data.lock_late)
   const [rows, setRows] = useState<RoundRow[]>(
     data.rounds.length > 0
       ? data.rounds.map((r) => ({ name: r.name, minutes: String(r.minutes), at: toLocalInput(r.scheduled_at), keep: r.keep_top === null ? '' : String(r.keep_top), min: r.min_flags === null ? '' : String(r.min_flags) }))
@@ -27,6 +29,7 @@ function Setup({ event, data }: { event: EventInfo; data: AdminRounds }) {
       platform.saveEventRounds(
         event.id,
         enabled,
+        lockLate,
         enabled ? rows.map((r) => ({ name: r.name.trim(), minutes: Number(r.minutes), scheduled_at: fromLocalInput(r.at), keep_top: r.keep.trim() === '' ? null : Number(r.keep), min_flags: r.min.trim() === '' ? null : Number(r.min) })) : [],
       ),
     onSuccess: (fresh) => {
@@ -37,15 +40,21 @@ function Setup({ event, data }: { event: EventInfo; data: AdminRounds }) {
   const set = (i: number, patch: Partial<RoundRow>) => setRows((prev) => prev.map((r, n) => (n === i ? { ...r, ...patch } : r)))
   return (
     <Panel className="flex flex-col gap-4">
-      <div>
-        <h2 className="text-lg font-semibold tracking-tight">Rounds (manches)</h2>
-        <p className="text-sm text-muted">
-          An option. When it is on, players see a countdown for the running round, apart from the event's clock. Each round can start by itself at a set date and time, or you start it with its button. You still release each round's challenges yourself in the Challenges tab. Players who do not continue are locked, not removed: they stay on the scoreboard and see the same pages; only the challenges close for them.
-        </p>
-      </div>
+      <h2 className="text-lg font-semibold tracking-tight">
+        Rounds (manches){' '}
+        <InfoTip>
+          Players see a countdown for the running round. A round starts at its set time or with its button. You still release each round's challenges in the Challenges tab. Players who do not continue are locked, not removed: they stay on the scoreboard but the challenges close for them.
+        </InfoTip>
+      </h2>
       <Toggle label="Use rounds in this event" checked={enabled} onChange={setEnabled} />
       {enabled && (
         <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-1">
+            <Toggle label="Lock players who register after a round with a cut is over" checked={lockLate} onChange={setLockLate} />
+            <InfoTip>
+              A cut is a round with top places or a minimum of flags. Someone who registers once it is over did not play it, so they start locked. Turn this off to let late registrations play on. You can still lock or unlock anyone by hand.
+            </InfoTip>
+          </div>
           {rows.map((r, i) => (
             <div key={i} className="flex flex-wrap items-end gap-3 rounded-card border border-line p-3">
               <span className="w-16 pb-2 text-sm font-medium">Round {i + 1}</span>
@@ -76,7 +85,12 @@ function Setup({ event, data }: { event: EventInfo; data: AdminRounds }) {
               )}
             </div>
           ))}
-          <p className="text-xs text-muted">Leave the time empty to start a round with the button. After a round, the places that continue are kept by the scoreboard order, and players tied with the last place continue too. A minimum of flags (all the flags found so far, counted across rounds) is a second condition: a player in the top places with fewer flags does not continue. Players see the minimum and the length of every round.</p>
+          <p className="flex items-center gap-1 text-xs text-muted">
+            Leave the time empty to start a round with its button.
+            <InfoTip>
+              The places that continue follow the scoreboard, and players tied with the last place continue too. The minimum of flags counts every flag found so far, across rounds: a player in the top places with fewer flags does not continue. Players see the minimum and the length of every round.
+            </InfoTip>
+          </p>
           <div>
             <Button variant="ghost" onClick={() => setRows((prev) => [...prev, { name: '', minutes: prev[prev.length - 1]?.minutes ?? '55', at: '', keep: '', min: '' }])} disabled={rows.length >= 12}>
               <Plus size={15} aria-hidden="true" /> Add a round
@@ -145,9 +159,14 @@ function Run({ event, data }: { event: EventInfo; data: AdminRounds }) {
   return (
     <Panel className="flex flex-col gap-3">
       <div>
-        <h2 className="text-lg font-semibold tracking-tight">Run the rounds</h2>
+        <h2 className="text-lg font-semibold tracking-tight">
+          Run the rounds{' '}
+          <InfoTip>
+            Rounds run in order. Starting one starts its countdown and ends the round before it. It releases no challenge: release the next round's challenges in the Challenges tab. When a round is over (ended or out of time), every challenge released before that moment is retired. Then lock the players outside its top places.
+          </InfoTip>
+        </h2>
         <p className="text-sm text-muted">
-          Rounds run in order. Starting a round starts its countdown for players and ends the round before it. It does not release any challenge: release the next round's challenges in the Challenges tab. When a round is over, because it was ended or its countdown reached zero, every challenge released before that moment is retired. When a round is over, lock the players outside its top places. {data.playing} {data.playing === 1 ? 'participant is' : 'participants are'} still in.
+          {data.playing} {data.playing === 1 ? 'participant is' : 'participants are'} still in.
         </p>
       </div>
       <DataTable caption="Rounds" head={['Round', 'Length', 'State', 'To continue', '']}>
@@ -259,7 +278,7 @@ function Locked({ event, data }: { event: EventInfo; data: AdminRounds }) {
         )}
       </div>
       {data.locked.length === 0 ? (
-        <p className="text-sm text-muted">Nobody is locked. You can also lock one participant from the Participants tab.</p>
+        <p className="text-sm text-muted">Nobody is locked.</p>
       ) : (
         <ul className="flex flex-col gap-1.5">
           {data.locked.map((p) => (

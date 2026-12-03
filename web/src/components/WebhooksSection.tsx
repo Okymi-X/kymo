@@ -1,3 +1,4 @@
+import { InfoTip } from './InfoTip'
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
@@ -43,10 +44,10 @@ export function WebhooksSection() {
 
   return (
     <section aria-label="Webhooks" className="flex flex-col gap-4 border-t border-line pt-8">
-      <div>
-        <h2 className="text-xl font-semibold tracking-tight">Webhooks</h2>
-        <p className="mt-1 text-muted">Post results, corrections, forfeits and schedules to a chat channel as they happen. Works with Discord and Slack incoming webhooks and any URL that accepts JSON.</p>
-      </div>
+      <h2 className="text-xl font-semibold tracking-tight">
+        Webhooks{' '}
+        <InfoTip>Posts results, corrections, forfeits and schedules to a chat channel as they happen. Works with Discord and Slack incoming webhooks and any URL that accepts JSON.</InfoTip>
+      </h2>
       <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
         <Field label="Label">
           <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Event chat" className="w-48" maxLength={80} />

@@ -1,3 +1,4 @@
+import { InfoTip } from '../../components/InfoTip'
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Upload } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
@@ -195,10 +196,10 @@ function ImportBundle() {
   });
   return (
     <Panel className="flex flex-col gap-3">
-      <h2 className="text-sm font-semibold">Import an event bundle</h2>
-      <p className="text-sm text-muted">
-        Creates an event from an exported file. Challenges start as drafts unless you keep their state.
-      </p>
+      <h2 className="text-sm font-semibold">
+        Import an event bundle{' '}
+        <InfoTip>Creates an event from an exported file. Challenges start as drafts unless you keep their state.</InfoTip>
+      </h2>
       <div className="flex flex-wrap items-center gap-4">
         <Toggle
           label="Keep the schedule"

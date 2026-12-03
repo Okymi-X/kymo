@@ -1,3 +1,4 @@
+import { InfoTip } from '../../../components/InfoTip'
 import { Box, Cpu, Flag } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { LabArtifact, LabCatalog, LabChoice } from '../../../api/platformTypes'
@@ -74,7 +75,7 @@ export function DeliverySection(p: Props) {
           <Field
             label="Runs on"
             error={p.problems.labHost}
-            hint={vm ? 'Machines run on a lab host that has virtual machines set up.' : "Where this challenge's instances start. Leave it on the event's choice, or pick a lab host for this challenge alone."}
+            info={vm ? 'Machines run on a lab host that has virtual machines set up.' : "Where this challenge's instances start. Leave it on the event's choice, or pick a lab host for this challenge alone."}
           >
             <Select value={d.labHost} onChange={(e) => p.set('labHost', e.target.value)} aria-invalid={p.problems.labHost ? true : undefined}>
               <option value="">Same as the event ({eventName})</option>
@@ -91,7 +92,7 @@ export function DeliverySection(p: Props) {
 
           {!p.tournament && (
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Needs a lab host tagged" hint="It only runs on hosts with this tag (for example vm or windows); a player whose VPN lacks it is asked to switch. Empty runs on any host.">
+              <Field label="Needs a lab host tagged" info="It only runs on hosts with this tag (for example vm or windows); a player whose VPN lacks it is asked to switch. Empty runs on any host.">
                 <Input value={d.requiresTag} maxLength={24} onChange={(e) => p.set('requiresTag', e.target.value)} placeholder="any host" className="font-mono" />
               </Field>
               <Field
@@ -106,7 +107,7 @@ export function DeliverySection(p: Props) {
                 <Toggle label="Shareable: players join one instance" checked={d.shareable && notShareable(d) === null} disabled={notShareable(d) !== null} onChange={(v) => p.set('shareable', v)} />
               </Field>
               {d.shareable && notShareable(d) === null && (
-                <Field label="Players per instance" hint="When it is full, the next player starts a new copy. Empty is no limit.">
+                <Field label="Players per instance" info="When it is full, the next player starts a new copy. Empty is no limit.">
                   <Input type="number" min={1} max={10000} value={d.maxUsers} onChange={(e) => p.set('maxUsers', e.target.value)} placeholder="no limit" />
                 </Field>
               )}
@@ -143,7 +144,7 @@ export function DeliverySection(p: Props) {
             <Field
               label={vm ? 'Machine name' : 'Container image'}
               error={p.shown.image ?? p.problems.image}
-              hint={d.responder ? "The artifact name of the lab host's manifest for this image. That manifest must define a verifier." : 'A name the runtime can already run, for example registry.example.org/ctf/web:1.0.'}
+              info={d.responder ? "The artifact name of the lab host's manifest for this image. That manifest must define a verifier." : 'A name the runtime can already run, for example registry.example.org/ctf/web:1.0.'}
             >
               <Input value={d.image} onChange={(e) => p.set('image', e.target.value)} placeholder={vm ? 'kymera' : 'registry.example.org/ctf/web-1:1.0'} className="font-mono" autoComplete="off" spellCheck={false} aria-invalid={p.shown.image || p.problems.image ? true : undefined} />
             </Field>
@@ -171,11 +172,12 @@ export function DeliverySection(p: Props) {
               <Num label="Lifetime" value={d.ttl} onChange={(v) => p.set('ttl', v)} min={1} error={p.shown.ttl} hint="Seconds." />
             </div>
           )}
-          <p className="text-xs text-muted">
-            {artifact ? "Port, CPU, memory and processes come from the manifest." : 'The lab host runs the smaller of these numbers and what the manifest allows.'}
+          <p className="flex items-center gap-1 text-xs text-muted">
+            Limits
+            <InfoTip>{artifact ? 'Port, CPU, memory and processes come from the manifest.' : 'The lab host runs the smaller of these numbers and what the manifest allows.'}</InfoTip>
           </p>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Num label="Start limit" value={d.maxStarts} onChange={(v) => p.set('maxStarts', v)} min={1} error={p.shown.maxStarts} hint="Starts plus restarts a player gets here. Empty uses the event's default." />
+            <Num label="Start limit" value={d.maxStarts} onChange={(v) => p.set('maxStarts', v)} min={1} error={p.shown.maxStarts} info="Starts plus restarts a player gets here. Empty uses the event's default." />
           </div>
 
           {!p.tournament && (
@@ -183,7 +185,7 @@ export function DeliverySection(p: Props) {
               <Toggle label="Responder: players fix the machine and a Verifier gives the flag" checked={d.responder} onChange={p.onResponder} disabled={p.locked} />
               {d.responder && artifact && !artifact.verifier && <p className="text-xs text-danger">This manifest has no verifier block, so no Verifier would start.</p>}
               {d.responder && (
-                <p className="text-xs text-muted">The event must run on the private VPN with a lab host. The Verifier shows the flag once every check passes. One flag only.</p>
+                <InfoTip>The event must run on the private VPN with a lab host. The Verifier shows the flag once every check passes. One flag only.</InfoTip>
               )}
               {d.responder && d.flagMode === 'static' && (
                 <p className="text-xs text-danger">A static flag is the same for everyone: the first player to pass can share it. Make it dynamic so each player gets their own.</p>
