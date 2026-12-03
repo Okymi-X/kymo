@@ -464,3 +464,9 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] Release 0.8.0
 - [ ] An alert's later hits (count, last seen) are not sent again; only its creation is
 
+## Rounds gate play (2026-12-02)
+
+- [x] With rounds on, challenges were playable before the first round and between rounds (submissions and instance starts went through). Play now waits for a running round (`rounds::between_rounds`, `Play::between_rounds`). Test: `tests/jeopardy.rs` `with_rounds_on_nothing_is_played_while_no_round_runs`; the late-joiner test now starts round 2 before it submits
+- [x] The board and the dialog show the wait between rounds (`event.between_rounds`, every challenge `closed`): a banner, flags, hints, files and instances disabled; the rounds panel refetches when a round starts or runs out
+- [x] A round whose time ran out stayed `current` until ended by hand: admin showed it running, play stayed open during the rest. `rounds::current` now asks `over_at`. Test: `rounds.rs` `a_round_whose_time_ran_out_is_not_running_any_more`, and the rest case in the jeopardy test
+- [x] `lock-below` and locking one participant hung forever (until the client gave up) when a locked player had a running instance: `stop_all_of` took `state.write_lock` the route already held. Locks are written under it, instances stop after it is released. Test: `tests/instances.rs` `locking_a_player_with_a_running_instance_answers_and_stops_it` (fails on a 10 s timeout before the fix)

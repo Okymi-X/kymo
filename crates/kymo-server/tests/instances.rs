@@ -2601,3 +2601,79 @@ async fn a_player_is_told_when_the_lab_host_of_their_instance_stops_answering() 
     assert_eq!(seen["host_down"], true, "{seen}");
     assert_eq!(seen["ready"], false, "{seen}");
 }
+
+/// Locking a player out after a round stops their instances. It used to stop them while still
+/// holding the write lock, which stopping takes again: the request never answered.
+#[tokio::test]
+async fn locking_a_player_with_a_running_instance_answers_and_stops_it() {
+    let c = Ctx::new(roomy()).await;
+    let id = c.challenge(json!({})).await;
+    let alice = c.live_player("alice").await;
+    let bob = c.live_player("bob").await;
+    c.set_state("live").await;
+    let rounds = format!("/admin/events/{}/rounds", c.event_id);
+    let (status, body) = c
+        .admin(
+            "PUT",
+            &rounds,
+            Some(json!({ "enabled": true, "rounds": [{ "minutes": 30, "keep_top": 1 }, { "minutes": 30 }] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    c.admin("POST", &format!("{rounds}/1/start"), None).await;
+
+    // Bob solves and keeps his place; alice runs an instance and is cut.
+    let (status, body) = call(
+        &c.w.app,
+        "POST",
+        &format!("/api/v1/events/{}/challenges/{id}/submit", c.slug),
+        Some(&bob),
+        Some(json!({ "flag": FLAG })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(c.act(&alice, "POST", id, "").await.0, StatusCode::CREATED);
+    assert_eq!(c.fake.running_count(), 1);
+
+    let cut = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        c.admin("POST", &format!("{rounds}/1/lock-below"), Some(json!({}))),
+    )
+    .await
+    .expect("the cut answers instead of waiting on its own lock");
+    assert_eq!(cut.0, StatusCode::OK, "{}", cut.1);
+    assert_eq!(cut.1["locked"], json!(["alice"]));
+    assert_eq!(c.fake.running_count(), 0, "alice's instance stopped");
+
+    // Locking one player by hand, with an instance running, answers too.
+    c.admin("POST", &format!("{rounds}/unlock-all"), None).await;
+    c.set_time_forward(60); // past the restart cooldown
+    assert_eq!(c.act(&alice, "POST", id, "").await.0, StatusCode::CREATED);
+    let (_, people) = c
+        .admin(
+            "GET",
+            &format!("/admin/events/{}/participants", c.event_id),
+            None,
+        )
+        .await;
+    let row = people
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "alice")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let one = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        c.admin(
+            "POST",
+            &format!("/admin/events/{}/participants/{row}/lock", c.event_id),
+            None,
+        ),
+    )
+    .await
+    .expect("locking one player answers");
+    assert_eq!(one.0, StatusCode::NO_CONTENT, "{}", one.1);
+    assert_eq!(c.fake.running_count(), 0);
+}

@@ -202,13 +202,24 @@ pub async fn configure(
     Ok(())
 }
 
-/// The round that is running: begun (by hand or at its set time) and not ended. If several are
-/// open, the latest, because starting a round ends the one before it.
+/// The round that is running: begun (by hand or at its set time) and not over, neither ended by
+/// hand nor out of time. If several are open, the latest, because starting a round ends the one
+/// before it.
 pub fn current(rounds: &[RoundRow], now: i64) -> Option<&RoundRow> {
     rounds
         .iter()
-        .filter(|r| r.begun(now) && r.ended_at.is_none())
+        .filter(|r| r.begun(now) && r.over_at(now).is_none())
         .max_by_key(|r| r.number)
+}
+
+/// Whether rounds are on, at least one is set up, and none is running at `now`: before the
+/// first round, during the rest between two, or after the last. Play waits for a round.
+pub async fn between_rounds(pool: &SqlitePool, event_id: i64, now: i64) -> Result<bool, ApiError> {
+    if !enabled(pool, event_id).await? {
+        return Ok(false);
+    }
+    let rounds = list(pool, event_id).await?;
+    Ok(!rounds.is_empty() && current(&rounds, now).is_none())
 }
 
 /// The first round that has not begun.
@@ -528,6 +539,21 @@ mod tests {
         ];
         assert_eq!(current(&rounds, 100).map(|x| x.number), Some(2));
         assert!(current(&[r(1, Some(10), None, Some(20))], 100).is_none());
+    }
+
+    #[test]
+    fn a_round_whose_time_ran_out_is_not_running_any_more() {
+        let rounds = [
+            r(1, Some(1_000), None, None),
+            r(2, None, Some(1_000_000), None),
+        ];
+        let end = rounds[0].ends_at().unwrap();
+        assert_eq!(current(&rounds, end - 1).map(|x| x.number), Some(1));
+        assert!(
+            current(&rounds, end).is_none(),
+            "over by time, before the next one"
+        );
+        assert_eq!(next(&rounds, end).map(|x| x.number), Some(2));
     }
 
     #[test]

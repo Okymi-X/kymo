@@ -205,7 +205,7 @@ pub async fn lock_below(
     Path((id, number)): Path<(i64, i64)>,
     Json(body): Json<LockBody>,
 ) -> Result<Json<Value>, ApiError> {
-    let _guard = state.write_lock.lock().await;
+    let guard = state.write_lock.lock().await;
     let event = jeopardy(&state, id).await?;
     if !rounds::enabled(&state.pool, id).await? {
         return Err(ApiError::Conflict(
@@ -276,10 +276,11 @@ pub async fn lock_below(
     if !body.dry_run {
         let after = Some(number);
         let now = state.now();
+        let mut out = Vec::new();
         for (participant, _) in &to_lock {
             rounds::set_locked(&state.pool, id, *participant, true, after, now).await?;
             if let Some(scorer) = rounds::scorer_of_row(&state.pool, id, *participant).await? {
-                crate::instances::stop_all_of(&state, id, scorer).await;
+                out.push(scorer);
             }
         }
         // Both groups hear it: those who move on, and those who do not.
@@ -310,6 +311,13 @@ pub async fn lock_below(
         )
         .await;
         state.notify(&event.slug);
+        // The locks are written and nobody locked can start anything now. Their instances stop
+        // after the write lock is released: stopping one takes that lock itself, and a tokio
+        // Mutex is not re-entrant, so stopping under it would wait forever.
+        drop(guard);
+        for scorer in out {
+            crate::instances::stop_all_of(&state, id, scorer).await;
+        }
     }
     Ok(Json(json!({
         "dry_run": body.dry_run,
@@ -349,14 +357,14 @@ pub async fn lock_one(
     State(state): State<AppState>,
     Path((id, participant)): Path<(i64, i64)>,
 ) -> Result<StatusCode, ApiError> {
-    let _guard = state.write_lock.lock().await;
+    let guard = state.write_lock.lock().await;
     let event = jeopardy(&state, id).await?;
     let after = round_of_lock(&state, id).await?;
     if !rounds::set_locked(&state.pool, id, participant, true, after, state.now()).await? {
         return Err(ApiError::NotFound);
     }
-    if let Some(scorer) = rounds::scorer_of_row(&state.pool, id, participant).await? {
-        crate::instances::stop_all_of(&state, id, scorer).await;
+    let scorer = rounds::scorer_of_row(&state.pool, id, participant).await?;
+    if let Some(scorer) = scorer {
         let list = rounds::list(&state.pool, id).await?;
         let label = after
             .and_then(|n| list.iter().find(|r| r.number == n))
@@ -381,6 +389,11 @@ pub async fn lock_one(
     )
     .await;
     state.notify(&event.slug);
+    // Stopping an instance takes the write lock itself (not re-entrant): release it first.
+    drop(guard);
+    if let Some(scorer) = scorer {
+        crate::instances::stop_all_of(&state, id, scorer).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

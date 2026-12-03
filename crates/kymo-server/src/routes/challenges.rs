@@ -254,10 +254,13 @@ pub async fn list(
             id: parent.id,
             title: submit::visible(&parent, now).then(|| parent.title.clone()),
         });
-        // The parent was just checked, so only the time and state rules are left to ask.
+        // The parent was just checked, so only the time and state rules are left to ask. While
+        // no round runs, everything is closed until the next one starts.
         let status = if locked {
             "locked"
-        } else if !play.disqualified && can_submit(play.effective, Some(row.window()), now).is_ok()
+        } else if !play.disqualified
+            && !play.between_rounds
+            && can_submit(play.effective, Some(row.window()), now).is_ok()
         {
             "open"
         } else {
@@ -353,6 +356,7 @@ pub async fn list(
             "mode": play.event.mode,
             "effective_state": play.effective,
             "round_locked": play.round_locked,
+            "between_rounds": play.between_rounds,
         }),
         categories: store::categories(&state.pool, event_id).await?,
         challenges,
@@ -394,6 +398,9 @@ pub async fn download(
     let play = crate::submit::play_context_any(&state, &slug, player.id).await?;
     if play.round_locked {
         return Err(ApiError::RoundLocked);
+    }
+    if play.between_rounds {
+        return Err(ApiError::Conflict(submit::BETWEEN_ROUNDS.into()));
     }
     view_gate(play.effective)?;
     let challenge = challenge_of(&state, &play, challenge_id).await?;

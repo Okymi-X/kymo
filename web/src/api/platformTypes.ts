@@ -311,7 +311,8 @@ export interface CodeResult {
 export interface ChallengeList {
   categories: Category[]
   challenges: PlayerChallenge[]
-  event?: { round_locked?: boolean }
+  /** `between_rounds`: rounds are on and none is running, so every challenge is closed. */
+  event?: { round_locked?: boolean; between_rounds?: boolean }
 }
 
 export interface SubmitResult {

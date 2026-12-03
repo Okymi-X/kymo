@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Check, Lock } from 'lucide-react'
+import { Check, Hourglass, Lock } from 'lucide-react'
 import { useMemo } from 'react'
 import { useSearchParams } from 'react-router'
 import { platform } from '../../api/platform'
@@ -16,6 +16,8 @@ export function ChallengeBoard({ slug, vpn = false, labHost = null }: { slug: st
   // closes it. The header's instance icon links here the same way.
   const [params, setParams] = useSearchParams()
   const roundLocked = q.data?.event?.round_locked === true
+  // Rounds are on and none is running: the board stays readable, nothing can be played yet.
+  const betweenRounds = !roundLocked && q.data?.event?.between_rounds === true
   const shownId = Number(params.get('challenge')) || null
   const openChallenge = (id: number) =>
     setParams((prev) => {
@@ -44,6 +46,15 @@ export function ChallengeBoard({ slug, vpn = false, labHost = null }: { slug: st
   if (groups.length === 0) return <Empty>No challenges are visible yet.</Empty>
   return (
     <div className="flex flex-col gap-8">
+      {betweenRounds && (
+        <p className="flex items-start gap-3 rounded-card border border-warning/50 p-4 text-sm" role="status">
+          <Hourglass size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-warning" />
+          <span>
+            <span className="font-medium">No round is running.</span>{' '}
+            <span className="text-muted">You can read the challenges. Flags, hints, files and instances are open only during a round.</span>
+          </span>
+        </p>
+      )}
       {groups.map(({ category: cat, challenges }) => (
         <section key={cat.id} aria-labelledby={`cat-${cat.id}`} className="flex flex-col gap-3">
           <h2 id={`cat-${cat.id}`} className="text-sm font-semibold uppercase tracking-wide text-muted">
@@ -74,6 +85,8 @@ export function ChallengeBoard({ slug, vpn = false, labHost = null }: { slug: st
                         ? roundLocked
                           ? 'Not in this round'
                           : unlockText(c.requires)
+                        : betweenRounds && !c.solved
+                          ? 'Open during a round'
                         : c.kind === 'dfir'
                           ? `${c.items.filter((i) => i.solved).length} of ${c.items.length} answered`
                           : `${c.solved_by} ${c.solved_by === 1 ? 'solve' : 'solves'}`}
@@ -85,7 +98,7 @@ export function ChallengeBoard({ slug, vpn = false, labHost = null }: { slug: st
           </ul>
         </section>
       ))}
-      {selected && <ChallengeDialog slug={slug} roundLocked={roundLocked} challenge={selected} category={category} vpn={vpn} labHost={labHost} onClose={close} />}
+      {selected && <ChallengeDialog slug={slug} roundLocked={roundLocked} betweenRounds={betweenRounds} challenge={selected} category={category} vpn={vpn} labHost={labHost} onClose={close} />}
     </div>
   )
 }

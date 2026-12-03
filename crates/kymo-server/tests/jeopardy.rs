@@ -2071,6 +2071,7 @@ async fn a_player_who_joins_after_a_cut_is_not_in_the_next_round() {
     let (late, _) = player(&c.w.app, "late").await;
     c.register(&late).await;
     let two = c.challenge(json!({ "title": "Two" })).await;
+    c.admin("POST", &format!("{rounds}/2/start"), None).await;
     let (status, body) = c.submit(&late, two, FLAG).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(c.submit(&alice, two, FLAG).await.0, StatusCode::OK);
@@ -2410,4 +2411,82 @@ async fn a_flag_outside_its_own_format_is_refused_so_no_challenge_is_unsolvable(
         err["error"].as_str().unwrap().starts_with("remove"),
         "{err}"
     );
+}
+
+#[tokio::test]
+async fn with_rounds_on_nothing_is_played_while_no_round_runs() {
+    let c = Ctx::new("solo", json!({})).await;
+    let one = c.challenge(json!({ "title": "One" })).await;
+    let (alice, _) = player(&c.w.app, "alice").await;
+    c.register(&alice).await;
+    c.set_state("live").await;
+    let rounds = format!("/admin/events/{}/rounds", c.event_id);
+    let first = T0 + HOUR;
+    let second = first + 3600;
+    c.admin(
+        "PUT",
+        &rounds,
+        Some(json!({ "enabled": true, "rounds": [
+            { "minutes": 55, "scheduled_at": first },
+            { "minutes": 55, "scheduled_at": second }] })),
+    )
+    .await;
+    let two = c
+        .challenge(json!({ "title": "Two", "release_at": second }))
+        .await;
+
+    // Before the first round: published, but closed.
+    let (status, body) = c.submit(&alice, one, FLAG).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("no round is running")
+    );
+
+    // During round 1 it opens.
+    c.w.set_time(first + 10);
+    let (status, body) = c.submit(&alice, one, FLAG).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // During the rest between rounds 1 and 2 (round 1 out of time, nobody ended it): closed
+    // again, even a challenge published during the rest, which no round retires.
+    c.w.set_time(first + 55 * 60 + 30);
+    kymo_server::rounds::close_all(&c.w.state).await.unwrap();
+    let rest = c.challenge(json!({ "title": "Rest" })).await;
+    let (status, body) = c.submit(&alice, rest, FLAG).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("no round is running"),
+        "{body}"
+    );
+    let (_, shown) = call(
+        &c.w.app,
+        "GET",
+        &format!("/api/v1/events/{}", c.slug),
+        Some(&alice),
+        None,
+    )
+    .await;
+    assert!(shown["rounds"]["current"].is_null(), "{shown}");
+    assert_eq!(shown["rounds"]["next"]["number"], 2);
+
+    // Round 2 opens it.
+    c.w.set_time(second + 10);
+    assert_eq!(c.submit(&alice, two, FLAG).await.0, StatusCode::OK);
+
+    // Turned off, rounds gate nothing.
+    c.admin(
+        "PUT",
+        &rounds,
+        Some(json!({ "enabled": false, "rounds": [] })),
+    )
+    .await;
+    c.w.set_time(second + 56 * 60);
+    let three = c.challenge(json!({ "title": "Three" })).await;
+    assert_eq!(c.submit(&alice, three, FLAG).await.0, StatusCode::OK);
 }

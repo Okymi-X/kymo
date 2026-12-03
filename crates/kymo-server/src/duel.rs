@@ -1248,6 +1248,7 @@ async fn release(
             effective,
             disqualified: false,
             round_locked: false,
+            between_rounds: false,
         };
         for row in ev
             .rows

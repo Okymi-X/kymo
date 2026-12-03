@@ -1,12 +1,13 @@
 import { Check, ChevronDown, Lock } from 'lucide-react'
-import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
 import type { EventInfo, RoundsView } from '../../api/platformTypes'
 import { Modal, ModalBody, ModalFooter, ModalHeader } from '../Modal'
 import { MODAL_WITHIN, clock, roundLine, roundState, roundTrack, type RoundState } from '../../lib/rounds'
 import { Button } from '../ui'
 import { useNow } from './bits'
 
-type Props = { event: Pick<EventInfo, 'rounds' | 'locked'> }
+type Props = { event: Pick<EventInfo, 'rounds' | 'locked' | 'slug'> }
 
 /** Where the round stands, as a strip of steps: done, running, waiting. */
 function Track({ view }: { view: RoundsView }) {
@@ -124,14 +125,33 @@ function StartDialog({ state, locked, minFlags }: { state: RoundState; locked: b
 }
 
 /**
+ * A round starts and ends on the clock, with nothing pushed to the browser, so the moment the
+ * countdown crosses into another phase (a round starts, its time runs out) the event and the
+ * challenges are fetched again: the board opens or closes with the panel, not up to 20 s later.
+ */
+function usePhaseRefresh(slug: string, state: RoundState | null) {
+  const client = useQueryClient()
+  const phase = state === null ? '' : state.kind === 'done' ? 'done' : `${state.kind}:${state.title}`
+  const seen = useRef(phase)
+  useEffect(() => {
+    if (seen.current === phase) return
+    seen.current = phase
+    void client.invalidateQueries({ queryKey: ['event', slug] })
+    void client.invalidateQueries({ queryKey: ['challenges', slug] })
+    void client.invalidateQueries({ queryKey: ['instances', slug] })
+  }, [client, phase, slug])
+}
+
+/**
  * The rounds of the event, apart from the event's own countdown: where the round stands, its own
  * clock, the rest before the next one, and the notice for a player who is not continuing.
  */
 export function RoundsPanel({ event }: Props) {
   const now = useNow()
-  if (!event.rounds) return null
+  const state = event.rounds ? roundState(event.rounds, Math.floor(now / 1000)) : null
+  usePhaseRefresh(event.slug, state)
+  if (!event.rounds || !state) return null
   const view = event.rounds
-  const state = roundState(view, Math.floor(now / 1000))
   const locked = event.locked === true
   const heading = state.kind === 'running' ? 'Round in progress' : state.kind === 'rest' ? 'Rest between rounds' : state.kind === 'next' ? 'Next round' : state.kind === 'over' ? 'Last round' : 'Rounds'
   return (

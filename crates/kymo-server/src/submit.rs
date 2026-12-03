@@ -23,6 +23,9 @@ pub struct Play {
     pub disqualified: bool,
     /// Rounds are on and this participant is not continuing: the challenges are closed to them.
     pub round_locked: bool,
+    /// Rounds are on and none is running (before the first, during a rest, after the last):
+    /// nothing can be played until the next round starts.
+    pub between_rounds: bool,
 }
 
 /// Resolves the event by slug and the caller's scoring participant. Drafts and other event
@@ -36,12 +39,14 @@ pub async fn play_context(state: &AppState, slug: &str, user_id: i64) -> Result<
     let effective = event.effective_state(state.now())?;
     let disqualified = jeopardy_store::is_disqualified(&state.pool, event.id, scorer).await?;
     let round_locked = crate::rounds::is_locked(&state.pool, event.id, scorer).await?;
+    let between_rounds = crate::rounds::between_rounds(&state.pool, event.id, state.now()).await?;
     Ok(Play {
         event,
         scorer,
         effective,
         disqualified,
         round_locked,
+        between_rounds,
     })
 }
 
@@ -63,12 +68,14 @@ pub async fn play_context_any(
     let effective = event.effective_state(state.now())?;
     let disqualified = jeopardy_store::is_disqualified(&state.pool, event.id, scorer).await?;
     let round_locked = crate::rounds::is_locked(&state.pool, event.id, scorer).await?;
+    let between_rounds = crate::rounds::between_rounds(&state.pool, event.id, state.now()).await?;
     Ok(Play {
         event,
         scorer,
         effective,
         disqualified,
         round_locked,
+        between_rounds,
     })
 }
 
@@ -141,6 +148,9 @@ pub fn visible(row: &ChallengeRow, now: i64) -> bool {
     row.state != "draft" && released(row, now).is_ok()
 }
 
+/// Why play is refused while rounds are on and none is running.
+pub const BETWEEN_ROUNDS: &str = "no round is running: the challenges are open only during a round";
+
 /// Whether the challenge accepts submissions, hint purchases, instance starts or code runs right
 /// now: the event and the challenge are open, and the parent, if any, is solved.
 pub async fn open_for_play(
@@ -154,6 +164,9 @@ pub async fn open_for_play(
     }
     if play.round_locked {
         return Err(ApiError::RoundLocked);
+    }
+    if play.between_rounds {
+        return Err(ApiError::Conflict(BETWEEN_ROUNDS.into()));
     }
     can_submit(play.effective, Some(row.window()), now)
         .map_err(|denied| ApiError::Conflict(denied.message().into()))?;

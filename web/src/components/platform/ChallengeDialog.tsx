@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Check, Download, Lightbulb, Lock } from 'lucide-react'
+import { Check, Download, Hourglass, Lightbulb, Lock } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { platform } from '../../api/platform'
 import type { PlayerChallenge, SubmitResult } from '../../api/platformTypes'
@@ -21,6 +21,8 @@ interface Props {
   labHost?: number | null
   /** The player is not in the current round: every challenge is closed to them. */
   roundLocked?: boolean
+  /** Rounds are on and none is running: the challenge is closed until the next one starts. */
+  betweenRounds?: boolean
   onClose: () => void
 }
 
@@ -70,7 +72,7 @@ function QuestionForm({ slug, challengeId, itemId, label, locked, refresh }: { s
   )
 }
 
-export function ChallengeDialog({ slug, challenge, category, vpn = false, labHost = null, roundLocked = false, onClose }: Props) {
+export function ChallengeDialog({ slug, challenge, category, vpn = false, labHost = null, roundLocked = false, betweenRounds = false, onClose }: Props) {
   const client = useQueryClient()
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ['challenges', slug] })
@@ -136,7 +138,7 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
           <>
             {category} · {challenge.solved_by} {challenge.solved_by === 1 ? 'solve' : 'solves'}
             {challenge.solved && ' · solved by you'}
-            {locked ? ' · locked' : !open && ' · closed'}
+            {locked ? ' · locked' : betweenRounds ? ' · no round running' : !open && ' · closed'}
           </>
         }
         actions={<Pill tone="text-ink">{challenge.points} pts</Pill>}
@@ -155,6 +157,12 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
             )}
           </p>
         )}
+        {betweenRounds && !locked && (
+          <p className="flex items-start gap-2 rounded-card border border-dashed border-warning/50 p-4 text-sm text-muted" role="status">
+            <Hourglass size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-warning" />
+            <span>No round is running. You can read this challenge now; the flag, hints, files and instance are open only during a round.</span>
+          </p>
+        )}
         {challenge.description && <Markdown text={challenge.description} />}
         {challenge.author && <p className="text-xs text-muted">Created by <span className="font-medium text-ink">{challenge.author}</span></p>}
 
@@ -164,7 +172,7 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
             <ul className="flex flex-col gap-1.5">
               {challenge.attachments.map((a) => (
                 <li key={a.id}>
-                  <Button className="w-full justify-start" onClick={() => download.mutate({ id: a.id, name: a.name })}>
+                  <Button className="w-full justify-start" disabled={betweenRounds} onClick={() => download.mutate({ id: a.id, name: a.name })}>
                     <Download size={15} aria-hidden="true" />
                     <span className="truncate">{a.name}</span>
                     <span className="ml-auto text-xs text-muted">{fileSize(a.size)}</span>
@@ -312,7 +320,7 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
               {!result && challenge.max_attempts !== null && challenge.attempts_remaining !== null && (
                 <span className="text-muted">{challenge.attempts_remaining} attempts left on this challenge.</span>
               )}
-              {!open && <span className="text-muted">This challenge is closed.</span>}
+              {!open && <span className="text-muted">{betweenRounds ? 'Open only during a round.' : 'This challenge is closed.'}</span>}
             </div>
           </>
         )}
