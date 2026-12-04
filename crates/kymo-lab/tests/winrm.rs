@@ -131,7 +131,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let Some((head, _)) = read_request(&mut stream).await else {
         return;
     };
-    assert!(head.contains("Authorization: NTLM "), "{head}");
+    assert!(head.contains("Authorization: Negotiate "), "{head}");
     let mut challenge = vec![0u8; 56];
     challenge[..8].copy_from_slice(b"NTLMSSP\0");
     challenge[8..12].copy_from_slice(&2u32.to_le_bytes());
@@ -144,7 +144,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let _ = stream
         .write_all(&reply(
             "401 Unauthorized",
-            &format!("WWW-Authenticate: NTLM {token}\r\n"),
+            &format!("WWW-Authenticate: Negotiate {token}\r\n"),
             "",
         ))
         .await;
@@ -152,7 +152,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let Some((head, body)) = read_request(&mut stream).await else {
         return;
     };
-    let auth = between(&head, "Authorization: NTLM ", "\r\n").unwrap_or("");
+    let auth = between(&head, "Authorization: Negotiate ", "\r\n").unwrap_or("");
     let message = B64.decode(auth).unwrap_or_default();
     if !ntlm::verify(&message, &hash, &[9, 8, 7, 6, 5, 4, 3, 2]) {
         record.lock().unwrap().refused += 1;
@@ -293,21 +293,22 @@ async fn the_nt_hash_logs_in_without_the_password() {
 }
 
 #[tokio::test]
-async fn a_wrong_password_is_refused_at_once_and_says_so() {
+async fn a_wrong_password_is_retried_until_patience_runs_out_then_says_so() {
     let m = machine(ntlm::nt_hash("right"), 0, "", false).await;
     let started = std::time::Instant::now();
     let error = deliver(
         &target(m.port, Credential::Password("wrong".into())),
         &plan(),
-        Duration::from_secs(30),
+        Duration::from_secs(5),
     )
     .await
     .unwrap_err()
     .to_string();
     assert!(error.contains("refused the login"), "{error}");
+    // A domain controller refuses logons while it boots, so a refusal is retried to the end.
     assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "no retrying a login that cannot work"
+        started.elapsed() < Duration::from_secs(10),
+        "it must stop once patience is spent"
     );
     assert!(!error.contains("wrong"));
 }

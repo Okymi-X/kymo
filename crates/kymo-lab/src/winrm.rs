@@ -129,10 +129,9 @@ pub async fn deliver(
     loop {
         let why = match session.probe().await {
             Ok(()) => break,
-            // A refused login will not get better while the machine boots.
-            Err(WinrmError::Failed(why)) if why.contains("refused the login") => {
-                return Err(failed(why));
-            }
+            // A refused login is retried like the rest: a domain controller answers on its WinRM
+            // port well before Active Directory can check a logon, so the first 401s are normal
+            // while it boots. A wrong password still ends in the same error once patience runs out.
             Err(WinrmError::Failed(why)) => why,
         };
         if Instant::now() + RETRY_EVERY >= give_up {
@@ -404,7 +403,7 @@ impl Session<'_> {
             Box::new(tcp)
         };
         let host = format!("{}:{}", t.host, t.port);
-        let negotiate = format!("NTLM {}", B64.encode(ntlm::negotiate()));
+        let negotiate = format!("Negotiate {}", B64.encode(ntlm::negotiate()));
         send(&mut stream, &host, &negotiate, b"").await?;
         let first = read_response(&mut stream).await?;
         let token = first
@@ -425,7 +424,7 @@ impl Session<'_> {
             client_challenge,
             ntlm::filetime(now),
         );
-        let authorization = format!("NTLM {}", B64.encode(answer));
+        let authorization = format!("Negotiate {}", B64.encode(answer));
         send(&mut stream, &host, &authorization, body.as_bytes()).await?;
         let response = read_response(&mut stream).await?;
         Ok((
