@@ -401,6 +401,14 @@ if [ -z "$PUBLIC_HOST" ]; then
     say "Using $PUBLIC_HOST as this machine's address (change it with --public-host)"
 fi
 
+# Offline install: images saved with `docker save` in an images/ folder next to this script (the
+# gateway and the Verifier) are loaded, and an image that is already there is not built again.
+if [ "$HAS_DOCKER" -eq 1 ] && [ -d "$HERE/images" ]; then
+    for f in "$HERE"/images/*.tar.gz "$HERE"/images/*.tar; do
+        [ -f "$f" ] && { say "Loading image $(basename "$f")"; docker load -i "$f" >/dev/null || say "could not load $f"; }
+    done
+fi
+
 if [ "$VPN" -eq 1 ]; then
     [ -n "$VPN_HOST" ] || VPN_HOST=$PUBLIC_HOST
     [ -e /dev/net/tun ] || die "the VPN gateway needs /dev/net/tun (modprobe tun), or run with --no-vpn"
@@ -409,8 +417,12 @@ if [ "$VPN" -eq 1 ]; then
         [ -f "$candidate/Dockerfile" ] && { GW_DIR=$candidate; break; }
     done
     [ -n "$GW_DIR" ] || die "the vpn-gateway directory is not next to this script"
-    say "Building the VPN gateway image"
-    docker build -q -t localhost/kymo/vpn-gateway:1 "$GW_DIR" >/dev/null || die "could not build the gateway image (it needs to download Alpine packages)"
+    if docker image inspect localhost/kymo/vpn-gateway:1 >/dev/null 2>&1; then
+        say "The VPN gateway image is already here"
+    else
+        say "Building the VPN gateway image"
+        docker build -q -t localhost/kymo/vpn-gateway:1 "$GW_DIR" >/dev/null || die "could not build the gateway image (it needs to download Alpine packages)"
+    fi
 fi
 
 # The Verifier image, for Responder challenges: one container per instance, started by the lab
@@ -419,7 +431,9 @@ VER_DIR=""
 for candidate in "$HERE/verifier" "$HERE/../verifier"; do
     [ -f "$candidate/Dockerfile" ] && [ -f "$candidate/kymo-verifier" ] && { VER_DIR=$candidate; break; }
 done
-if [ -n "$VER_DIR" ] && [ "$HAS_DOCKER" -eq 1 ]; then
+if [ "$HAS_DOCKER" -eq 1 ] && docker image inspect localhost/kymo/verifier:1 >/dev/null 2>&1; then
+    say "The Verifier image is already here"
+elif [ -n "$VER_DIR" ] && [ "$HAS_DOCKER" -eq 1 ]; then
     say "Building the Verifier image"
     docker build -q -t localhost/kymo/verifier:1 "$VER_DIR" >/dev/null || say "could not build the Verifier image: Responder challenges will not start here (it needs to download Debian packages)"
 fi
