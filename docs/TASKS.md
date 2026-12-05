@@ -290,7 +290,7 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
   `#[serde(default)]` so older bundles without it still import)
 - [x] `cargo test -p kymo-server`, `cargo clippy -p kymo-server -p kymo-instances --all-targets -- -D warnings`, `tsc -b` and `npx vitest run` all pass. `the_start_budget_default_is_not_gated_to_jeopardy_events` proves a tournament event can set it while `/jeopardy` still refuses it; `the_start_budget_follows_the_events_default_unless_the_challenge_overrides_it` covers the override resolution; `the_start_budget_is_enforced_and_failed_starts_are_free` now sets its budget through a per-challenge override instead of the old fixture-level `Policy.max_starts`, which no longer drives this
 - [ ] No admin action yet resets or grants a specific participant extra starts on a challenge they have exhausted; raising the event or challenge limit helps everyone, not just them
-- [ ] A tournament challenge needs a scheduled match assigned to it before any player can start its instance (`duel::player_gate`, pre-existing, unrelated to this change) — not exercised end-to-end here, only the settings endpoint itself
+- [ ] A tournament challenge needs a scheduled match assigned to it before any player can start its instance (`duel::player_gate`, pre-existing, unrelated to this change): not exercised end-to-end here, only the settings endpoint itself
 
 
 ## VPN panel collapsible (2026-11-22)
