@@ -11,3 +11,4 @@ Dockerfile.dev
 .pnpm-store/
 dist-lab/
 .vecgrep/
+.serena/
