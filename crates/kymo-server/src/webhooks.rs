@@ -30,6 +30,8 @@ fn host_of(url: &str) -> String {
     url.split("://")
         .nth(1)
         .and_then(|rest| rest.split(['/', '?', '#']).next())
+        // Credentials in the authority (`user:pass@host`) are a secret like the path.
+        .map(|authority| authority.rsplit('@').next().unwrap_or(authority))
         .unwrap_or("")
         .to_owned()
 }
@@ -250,6 +252,10 @@ mod tests {
         ] {
             assert!(validate_url(bad).is_err(), "{bad}");
         }
+        assert_eq!(
+            host_of("https://user:pass@hooks.example.org/x"),
+            "hooks.example.org"
+        );
         assert_eq!(
             host_of("https://discord.com/api/webhooks/1/secret"),
             "discord.com"
