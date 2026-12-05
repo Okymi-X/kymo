@@ -711,6 +711,8 @@ export interface AdminInstance {
   user_id: number
   username: string | null
   state: InstanceStateName
+  /** The platform still counts this run as live: it can be stopped, even if it reads "expired". */
+  live: boolean
   host_port: number | null
   started_at: number
   expires_at: number
@@ -1456,4 +1458,13 @@ export interface SiemOverview {
   file: { path: string; requests: 'off' | 'errors' | 'all'; max_mb: number } | null
   status: { last_run_at: number | null; last_ok_at: number | null; last_error: string | null; last_error_at: number | null; written_total: number }
   backlog: Record<string, number> | null
+}
+
+/** What stopping many instances at once did. */
+export interface StopManyResult {
+  stopped: number
+  /** Ended on the platform, but the lab host could not be asked: it removes them when it is back. */
+  left_to_host: number
+  skipped: number
+  failed: { id: number; error: string }[]
 }

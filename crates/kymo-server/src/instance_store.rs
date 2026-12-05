@@ -388,6 +388,73 @@ pub async fn list_for_event(
     )
 }
 
+/// What an organizer can narrow the instances of an event by.
+#[derive(Debug, Default, Clone)]
+pub struct Search {
+    /// Only runs the platform still counts as live (starting or running), expired or not.
+    pub live_only: bool,
+    /// Runs that were going at some point of [from, to] (unix seconds). Either end may be open.
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    /// Part of a player or team name, a challenge title, or a run number.
+    pub text: Option<String>,
+    pub limit: i64,
+}
+
+/// The runs of an event that match a search, newest first. `total` is how many match before the
+/// limit, so the page can say there are more.
+pub async fn search_for_event(
+    pool: &SqlitePool,
+    event_id: i64,
+    search: &Search,
+) -> Result<(Vec<InstanceRow>, i64), ApiError> {
+    const FILTER: &str = "FROM instance i \
+        JOIN challenge c ON c.id = i.challenge_id \
+        LEFT JOIN user u ON u.id = i.user_id \
+        LEFT JOIN player_team t ON i.scorer_kind = 'team' AND t.id = i.scorer_id \
+        WHERE i.event_id = ?1 \
+          AND (?2 = 0 OR i.state IN ('starting', 'running')) \
+          AND (?3 IS NULL OR i.stopped_at IS NULL OR i.stopped_at >= ?3) \
+          AND (?4 IS NULL OR i.started_at <= ?4) \
+          AND (?5 IS NULL OR u.username LIKE ?5 ESCAPE '\\' OR t.name LIKE ?5 ESCAPE '\\' \
+               OR c.title LIKE ?5 ESCAPE '\\' OR CAST(i.id AS TEXT) = ?6)";
+    let text = search
+        .text
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty());
+    let like = text.map(|t| {
+        let escaped = t.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        format!("%{escaped}%")
+    });
+    let exact = text.map(|t| t.trim_start_matches('#').to_string());
+    let limit = search.limit.clamp(1, 2000);
+    let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT i.* {FILTER} ORDER BY i.id DESC LIMIT ?7"
+    )))
+    .bind(event_id)
+    .bind(i64::from(search.live_only))
+    .bind(search.from)
+    .bind(search.to)
+    .bind(like.clone())
+    .bind(exact.clone())
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) {FILTER}"
+    )))
+    .bind(event_id)
+    .bind(i64::from(search.live_only))
+    .bind(search.from)
+    .bind(search.to)
+    .bind(like)
+    .bind(exact)
+    .fetch_one(pool)
+    .await?;
+    Ok((rows, total))
+}
+
 /// A player's live instances in one event, with the challenge each belongs to.
 #[derive(Debug, Clone, FromRow)]
 pub struct ListRow {

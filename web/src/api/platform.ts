@@ -21,6 +21,7 @@ import type {
   MyInstance,
   VpnConnection,
   AdminInstance,
+  StopManyResult,
   VerifyLogEntry,
   AuditPage,
   Ban,
@@ -296,7 +297,13 @@ export const platform = {
   saveJeopardySettings: (id: number, body: JeopardySettings) => request<JeopardySettings>('PUT', `/admin/events/${id}/jeopardy`, body),
   submissions: (id: number, params: { page?: number; verdict?: string; user_id?: number; challenge_id?: number; ip?: string }) =>
     request<Page<SubmissionLine>>('GET', `/admin/events/${id}/submissions${query({ per_page: 25, ...params })}`),
-  adminInstances: (id: number) => request<{ instances: AdminInstance[] }>('GET', `/admin/events/${id}/instances`),
+  adminInstances: (id: number, params: { live?: boolean; from?: number | null; to?: number | null; q?: string } = {}) =>
+    request<{ instances: AdminInstance[]; total: number }>(
+      'GET',
+      `/admin/events/${id}/instances${query({ live: params.live || undefined, from: params.from, to: params.to, q: params.q?.trim() || undefined, limit: 1000 })}`,
+    ),
+  stopAdminInstances: (eventId: number, body: { ids?: number[]; all_live?: boolean; from?: number | null; to?: number | null; q?: string }) =>
+    request<StopManyResult>('POST', `/admin/events/${eventId}/instances/stop`, body),
   stopAdminInstance: (id: number) => request<unknown>('DELETE', `/admin/instances/${id}`),
   adminInstanceFlags: (id: number) => request<{ flags: { name: string; label: string; value: string }[] }>('GET', `/admin/instances/${id}/flags`),
   adminVerifyLog: (id: number) => request<{ log: VerifyLogEntry[] }>('GET', `/admin/instances/${id}/verify-log`),

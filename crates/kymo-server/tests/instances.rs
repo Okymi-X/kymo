@@ -695,6 +695,97 @@ async fn an_instance_challenge_needs_a_valid_setup_and_unregistered_players_are_
 }
 
 #[tokio::test]
+async fn a_run_whose_host_cannot_be_reached_still_ends_and_never_blocks_the_next_start() {
+    let c = Ctx::new(roomy()).await;
+    let id = c.challenge(json!({})).await;
+    let alice = c.live_player("alice").await;
+    c.set_state("live").await;
+    let (_, started) = c.act(&alice, "POST", id, "").await;
+    let run = started["id"].as_i64().unwrap();
+
+    // The lab host drops off the network: stopping fails on its side.
+    c.fake.set_fail_stops(true);
+    let (status, stopped) = c
+        .admin("DELETE", &format!("/admin/instances/{run}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{stopped}");
+    assert_eq!(
+        stopped["state"], "stopped",
+        "the run is over on the platform even though the host was not reached"
+    );
+    assert_eq!(c.fake.running_count(), 1, "the container is the host's to remove");
+
+    // The player is not stuck behind it: a new start goes through once the cooldown is over.
+    c.set_time_forward(31);
+    let (status, again) = c.act(&alice, "POST", id, "").await;
+    assert_eq!(status, StatusCode::CREATED, "{again}");
+    assert_ne!(again["id"].as_i64().unwrap(), run);
+
+    // When the host is back, the orphan pass removes the one nobody owns.
+    c.fake.set_fail_stops(false);
+    kymo_server::instances::reap(&c.state).await.unwrap();
+    assert_eq!(c.fake.running_count(), 1, "only the new run is left");
+}
+
+#[tokio::test]
+async fn admins_search_instances_by_time_and_stop_many_at_once() {
+    let c = Ctx::new(roomy()).await;
+    let id = c.challenge(json!({})).await;
+    let alice = c.live_player("alice").await;
+    let bob = c.live_player("bob").await;
+    c.set_state("live").await;
+    let (_, a) = c.act(&alice, "POST", id, "").await;
+    let (_, b) = c.act(&bob, "POST", id, "").await;
+    let (run_a, run_b) = (a["id"].as_i64().unwrap(), b["id"].as_i64().unwrap());
+    let base = format!("/admin/events/{}/instances", c.event_id);
+
+    let (_, all) = c.admin("GET", &base, None).await;
+    assert_eq!(all["total"], 2);
+    let (_, by_name) = c.admin("GET", &format!("{base}?q=bob"), None).await;
+    assert_eq!(by_name["total"], 1);
+    assert_eq!(by_name["instances"][0]["id"], run_b);
+    let (_, by_run) = c.admin("GET", &format!("{base}?q=%23{run_a}"), None).await;
+    assert_eq!(by_run["instances"][0]["id"], run_a);
+    // Percent and underscore are text, not wildcards.
+    let (_, wild) = c.admin("GET", &format!("{base}?q=%25"), None).await;
+    assert_eq!(wild["total"], 0);
+    // A period before anything started finds nothing; one around now finds both.
+    let (_, early) = c.admin("GET", &format!("{base}?to=1"), None).await;
+    assert_eq!(early["total"], 0);
+    let (_, now) = c
+        .admin("GET", &format!("{base}?from=1&to=99999999999&live=true"), None)
+        .await;
+    assert_eq!(now["total"], 2);
+
+    // A player cannot stop in bulk; the picked runs of another event are skipped.
+    let stop = format!("{base}/stop");
+    let (status, _) = call(
+        &c.w.app,
+        "POST",
+        &format!("/api/v1{stop}"),
+        Some(&alice),
+        Some(json!({ "ids": [run_b] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = c.admin("POST", &stop, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "nothing picked");
+
+    let (status, one) = c.admin("POST", &stop, Some(json!({ "ids": [run_a] }))).await;
+    assert_eq!(status, StatusCode::OK, "{one}");
+    assert_eq!(one["stopped"], 1);
+    assert_eq!(c.fake.running_count(), 1);
+
+    // Every live one, with the host unreachable: still ended, and said to be left to the host.
+    c.fake.set_fail_stops(true);
+    let (_, rest) = c.admin("POST", &stop, Some(json!({ "all_live": true }))).await;
+    assert_eq!(rest["stopped"], 1, "{rest}");
+    assert_eq!(rest["left_to_host"], 1, "{rest}");
+    let (_, live) = c.admin("GET", &format!("{base}?live=true"), None).await;
+    assert_eq!(live["total"], 0, "nothing is live on the platform any more");
+}
+
+#[tokio::test]
 async fn admins_list_and_stop_any_run_and_players_cannot() {
     let c = Ctx::new(roomy()).await;
     let id = c.challenge(json!({})).await;

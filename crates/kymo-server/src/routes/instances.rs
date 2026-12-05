@@ -2,7 +2,7 @@
 //! any run. Rules and ordering live in `crate::instances`.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -166,13 +166,40 @@ pub async fn stop(
     Ok(Json(outcome?))
 }
 
+/// How an organizer narrows the instances of an event. Times are unix seconds.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct AdminListQuery {
+    /// Only runs the platform still counts as live (starting or running).
+    #[serde(default)]
+    pub live: bool,
+    /// Runs that were going at some point between `from` and `to`.
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    /// A player, team, challenge or run number.
+    pub q: Option<String>,
+    pub limit: Option<i64>,
+}
+
+impl AdminListQuery {
+    fn search(&self) -> instance_store::Search {
+        instance_store::Search {
+            live_only: self.live,
+            from: self.from,
+            to: self.to,
+            text: self.q.clone(),
+            limit: self.limit.unwrap_or(500),
+        }
+    }
+}
+
 pub async fn admin_list(
     _: Require<needs::ManageEvents>,
     State(state): State<AppState>,
     Path(event_id): Path<i64>,
+    Query(query): Query<AdminListQuery>,
 ) -> Result<Json<Value>, ApiError> {
     event_store::by_id(&state.pool, event_id).await?;
-    let rows = instance_store::list_for_event(&state.pool, event_id).await?;
+    let (rows, total) = instance_store::search_for_event(&state.pool, event_id, &query.search()).await?;
     let now = state.now();
     let verify = crate::verify_store::summaries(&state.pool, event_id).await?;
     let mut list: Vec<Value> = Vec::with_capacity(rows.len());
@@ -222,6 +249,9 @@ pub async fn admin_list(
             "user_id": r.user_id,
             "username": username,
             "state": state_name,
+            // Still counted as live by the platform (a run past its time that the host could not
+            // be asked to stop reads "expired" but is still live until it is ended).
+            "live": r.state == "starting" || r.state == "running",
             "host_port": r.host_port,
             "started_at": r.started_at,
             "expires_at": r.expires_at,
@@ -229,7 +259,95 @@ pub async fn admin_list(
             "verify": verify.get(&r.id).map(crate::verify_store::Summary::to_json),
         }));
     }
-    Ok(Json(json!({ "instances": list })))
+    Ok(Json(json!({ "instances": list, "total": total })))
+}
+
+/// Which runs to stop at once: the ones picked, or every live run that matches a search.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct StopMany {
+    /// The runs picked in the list.
+    #[serde(default)]
+    pub ids: Vec<i64>,
+    /// Instead of picking: every live run of the event (narrowed by `from`, `to` and `q`).
+    #[serde(default)]
+    pub all_live: bool,
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub q: Option<String>,
+}
+
+/// Admin: stop many runs of an event. A run the lab host could not be asked about is ended on the
+/// platform anyway and counted in `left_to_host`, which the host removes when it is reachable.
+pub async fn admin_stop_many(
+    who: Require<needs::ManageEvents>,
+    State(state): State<AppState>,
+    Path(event_id): Path<i64>,
+    Json(body): Json<StopMany>,
+) -> Result<Json<Value>, ApiError> {
+    event_store::by_id(&state.pool, event_id).await?;
+    if !body.all_live && body.ids.is_empty() {
+        return Err(ApiError::BadRequest(
+            "pick some instances, or stop every live one".into(),
+        ));
+    }
+    let ids: Vec<i64> = if body.all_live {
+        let search = instance_store::Search {
+            live_only: true,
+            from: body.from,
+            to: body.to,
+            text: body.q.clone(),
+            limit: 2000,
+        };
+        instance_store::search_for_event(&state.pool, event_id, &search)
+            .await?
+            .0
+            .into_iter()
+            .map(|r| r.id)
+            .collect()
+    } else {
+        body.ids.clone()
+    };
+    let (mut stopped, mut left_to_host, mut skipped) = (0_u32, 0_u32, 0_u32);
+    let mut failed: Vec<Value> = Vec::new();
+    for id in ids {
+        // Only runs of this event: the page cannot be used to stop another event's runs.
+        match instance_store::by_id(&state.pool, id).await {
+            Ok(row) if row.event_id == event_id => {}
+            _ => {
+                skipped += 1;
+                continue;
+            }
+        }
+        match instances::force_stop_checked(&state, id).await {
+            Ok((row, confirmed)) => {
+                if row.state == "stopped" || row.state == "expired" {
+                    stopped += 1;
+                    if !confirmed {
+                        left_to_host += 1;
+                    }
+                    let _ = crate::monitor_store::audit(
+                        &state.pool,
+                        state.now(),
+                        Some(&who.0),
+                        "instance_stop",
+                        "instance",
+                        id,
+                        if confirmed { "bulk" } else { "bulk, host not reached" },
+                    )
+                    .await;
+                } else {
+                    skipped += 1;
+                }
+            }
+            Err(e) => failed.push(json!({ "id": id, "error": format!("{e:?}") })),
+        }
+    }
+    Ok(Json(json!({
+        "stopped": stopped,
+        "left_to_host": left_to_host,
+        "skipped": skipped,
+        "failed": failed,
+    })))
 }
 
 pub async fn admin_stop(

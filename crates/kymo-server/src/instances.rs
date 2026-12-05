@@ -472,22 +472,35 @@ async fn wait_ready(state: &AppState, setup: &InstanceSetup, id: i64) -> Result<
 
 /// Ends a run: the container first, then the row. If the platform refuses, the row stays
 /// live so the reaper retries.
+/// Ends a run. The run is over on the platform whatever the lab host says: a host that cannot be
+/// reached (a network cut, a reboot) must not keep a player's run "live" and block their next
+/// start. When the host could not be asked, the container may still exist; the host removes it
+/// when its time is up, and the platform's orphan pass and "reconcile" remove it too.
+/// Returns whether the host confirmed the stop (false: left for the host to clean up).
 async fn end_run(
     state: &AppState,
     setup: &InstanceSetup,
     row: &InstanceRow,
     outcome: InstanceState,
-) -> Result<(), ApiError> {
+) -> Result<bool, ApiError> {
     // The Verifier goes with the instance: keep its log first.
     archive_verify_log(state, row).await;
+    let mut confirmed = true;
     if let Some(handle) = &row.handle {
-        let target = labs::target(state, setup, row.lab_host_id).await?;
-        target.runtime.stop(handle).await.map_err(|e| {
-            tracing::warn!("stopping instance {}: {e}", row.id);
-            ApiError::Unavailable("could not stop the instance, try again".into())
-        })?;
+        let stopped = match labs::target(state, setup, row.lab_host_id).await {
+            Ok(target) => target.runtime.stop(handle).await.map_err(|e| e.to_string()),
+            Err(e) => Err(format!("{e:?}")),
+        };
+        if let Err(why) = stopped {
+            tracing::warn!(
+                "instance {} ended on the platform but could not be stopped on its host ({why}); the host removes it when its time is up",
+                row.id
+            );
+            confirmed = false;
+        }
     }
-    store::mark_ended(&state.pool, row.id, outcome, state.now()).await
+    store::mark_ended(&state.pool, row.id, outcome, state.now()).await?;
+    Ok(confirmed)
 }
 
 pub async fn start(
@@ -914,7 +927,7 @@ async fn reap_inner(state: &AppState) -> Result<usize, ApiError> {
             continue;
         };
         match end_run(state, setup, &row, outcome).await {
-            Ok(()) => ended += 1,
+            Ok(_) => ended += 1,
             Err(_) => tracing::warn!("instance {} is due but could not be stopped", row.id),
         }
     }
@@ -983,13 +996,23 @@ async fn remove_orphans(state: &AppState, setup: &InstanceSetup) -> Result<usize
 
 /// Admin: stop one run regardless of its owner.
 pub async fn force_stop(state: &AppState, id: i64) -> Result<InstanceRow, ApiError> {
+    Ok(force_stop_checked(state, id).await?.0)
+}
+
+/// Like `force_stop`, and says whether the lab host confirmed it (false: the run is over on the
+/// platform and the host still has to remove it). A run that was not live answers true.
+pub async fn force_stop_checked(
+    state: &AppState,
+    id: i64,
+) -> Result<(InstanceRow, bool), ApiError> {
     let setup = setup(state)?;
     let _guard = state.write_lock.lock().await;
     let row = store::by_id(&state.pool, id).await?;
+    let mut confirmed = true;
     if row.state == "running" || row.state == "starting" {
-        end_run(state, setup, &row, InstanceState::Stopped).await?;
+        confirmed = end_run(state, setup, &row, InstanceState::Stopped).await?;
     }
-    store::by_id(&state.pool, id).await
+    Ok((store::by_id(&state.pool, id).await?, confirmed))
 }
 
 /// Ends every live run of one challenge, whoever owns it, when it goes back to draft. Returns
@@ -1006,7 +1029,7 @@ pub async fn stop_all_of_challenge(state: &AppState, challenge_id: i64) -> (usiz
     for row in rows {
         let _guard = state.write_lock.lock().await;
         match end_run(state, setup, &row, InstanceState::Stopped).await {
-            Ok(()) => ended += 1,
+            Ok(_) => ended += 1,
             Err(e) => {
                 failed += 1;
                 tracing::warn!(
@@ -1039,7 +1062,7 @@ pub async fn stop_all_of(state: &AppState, event_id: i64, scorer: Scorer) -> usi
             continue;
         };
         match end_run(state, setup, &row, InstanceState::Stopped).await {
-            Ok(()) => ended += 1,
+            Ok(_) => ended += 1,
             Err(e) => tracing::warn!(
                 "stopping instance {} of a disqualified player: {e:?}",
                 item.id

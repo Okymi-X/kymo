@@ -313,6 +313,7 @@ struct FakeInner {
     exited: std::collections::HashSet<String>,
     not_reachable: bool,
     fail_starts: bool,
+    fail_stops: bool,
     extra_ports: Vec<ExtraPort>,
     ready_secs: Option<u32>,
     verifiers: HashMap<String, VerifierSpec>,
@@ -339,6 +340,11 @@ impl FakeRuntime {
 
     pub fn set_fail_starts(&self, fail: bool) {
         self.lock().fail_starts = fail;
+    }
+
+    /// Makes every stop fail, as a lab host that cannot be reached would. The containers stay.
+    pub fn set_fail_stops(&self, fail: bool) {
+        self.lock().fail_stops = fail;
     }
 
     pub fn running_count(&self) -> usize {
@@ -456,6 +462,9 @@ impl InstanceRuntime for FakeRuntime {
 
     async fn stop(&self, handle: &str) -> Result<(), RuntimeError> {
         let mut inner = self.lock();
+        if inner.fail_stops {
+            return Err(RuntimeError::Failed("the lab host did not answer".into()));
+        }
         inner.live.remove(handle);
         inner.placements.remove(handle);
         inner.verifiers.remove(handle);

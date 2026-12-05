@@ -1165,39 +1165,92 @@ function Submissions({ event }: { event: EventInfo }) {
 
 function Instances({ event }: { event: EventInfo }) {
   const client = useQueryClient()
-  const q = useQuery({ queryKey: ['admin-instances', event.id], queryFn: () => platform.adminInstances(event.id), refetchInterval: 10_000 })
+  const [search, setSearch] = useState('')
+  const [liveOnly, setLiveOnly] = useState(false)
+  const [fromText, setFromText] = useState('')
+  const [toText, setToText] = useState('')
+  const [stateFilter, setStateFilter] = useState('')
+  const [page, setPage] = useState(1)
+  const [details, setDetails] = useState<number | null>(null)
+  const [picked, setPicked] = useState<Set<number>>(new Set())
+  const [confirm, setConfirm] = useState<'picked' | 'all' | null>(null)
+  const [outcome, setOutcome] = useState<string | null>(null)
+  // The text, the period and "live only" are answered by the server, so a long event is not cut at the newest rows.
+  const from = fromLocalInput(fromText)
+  const to = fromLocalInput(toText)
+  const q = useQuery({
+    queryKey: ['admin-instances', event.id, search.trim(), liveOnly, from, to],
+    queryFn: () => platform.adminInstances(event.id, { live: liveOnly, from, to, q: search }),
+    refetchInterval: 10_000,
+    placeholderData: (previous) => previous,
+  })
   const stop = useMutation({
     mutationFn: (id: number) => platform.stopAdminInstance(id),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['admin-instances', event.id] }),
   })
-  const [details, setDetails] = useState<number | null>(null)
-  const [page, setPage] = useState(1)
-  const [stateFilter, setStateFilter] = useState('')
-  const [search, setSearch] = useState('')
+  const stopMany = useMutation({
+    mutationFn: (body: { ids?: number[]; all_live?: boolean }) => platform.stopAdminInstances(event.id, { ...body, from, to, q: search.trim() || undefined }),
+    onSuccess: (r) => {
+      const parts = [`Stopped ${r.stopped}.`]
+      if (r.left_to_host > 0) parts.push(`${r.left_to_host} could not be reached on the lab host: they are ended here and the host removes them when it answers (or press Reconcile on the lab host).`)
+      if (r.skipped > 0) parts.push(`${r.skipped} skipped (already over or not in this event).`)
+      if (r.failed.length > 0) parts.push(`${r.failed.length} failed: ${r.failed.map((f) => `#${f.id}`).join(', ')}.`)
+      setOutcome(parts.join(' '))
+      setPicked(new Set())
+      setConfirm(null)
+      void client.invalidateQueries({ queryKey: ['admin-instances', event.id] })
+    },
+  })
   if (q.isPending) return <Loading />
   if (q.error) return <ErrorText error={q.error} />
   const all = q.data?.instances ?? []
-  if (all.length === 0) return <Empty>No instances have been started.</Empty>
-  // A long history of stopped and failed runs is paged and filterable, so a live problem is easy to find.
-  const needle = search.trim().toLowerCase()
-  const matching = all.filter(
-    (r) =>
-      (stateFilter === '' || r.state === stateFilter) &&
-      (needle === '' || `${r.challenge_title ?? ''} ${r.username ?? ''} ${r.participant.team ?? ''} #${r.id}`.toLowerCase().includes(needle)),
-  )
+  const filtered = search.trim() !== '' || liveOnly || from !== null || to !== null
+  const matching = all.filter((r) => stateFilter === '' || r.state === stateFilter)
   const states = [...new Set(all.map((r) => r.state))].sort()
   const size = 25
   const pages = Math.max(1, Math.ceil(matching.length / size))
   const at = Math.min(page, pages)
   const rows = matching.slice((at - 1) * size, at * size)
+  const liveRows = matching.filter((r) => r.live)
+  const livePage = rows.filter((r) => r.live)
+  const allOnPagePicked = livePage.length > 0 && livePage.every((r) => picked.has(r.id))
+  const toggle = (id: number) =>
+    setPicked((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  const togglePage = () =>
+    setPicked((prev) => {
+      const next = new Set(prev)
+      for (const r of livePage) {
+        if (allOnPagePicked) next.delete(r.id)
+        else next.add(r.id)
+      }
+      return next
+    })
+  const change = (apply: () => void) => {
+    apply()
+    setPage(1)
+    setPicked(new Set())
+    setOutcome(null)
+  }
+  const when = (unix: number) => new Date(unix * 1000).toLocaleString()
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Search">
-          <Input type="search" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} placeholder="Challenge, player, team or #run" className="w-64 max-w-full" />
+          <Input type="search" value={search} onChange={(e) => change(() => setSearch(e.target.value))} placeholder="Challenge, player, team or #run" className="w-64 max-w-full" />
+        </Field>
+        <Field label="Running from">
+          <Input type="datetime-local" value={fromText} onChange={(e) => change(() => setFromText(e.target.value))} />
+        </Field>
+        <Field label="Running until">
+          <Input type="datetime-local" value={toText} onChange={(e) => change(() => setToText(e.target.value))} />
         </Field>
         <Field label="State">
-          <Select value={stateFilter} onChange={(e) => { setStateFilter(e.target.value); setPage(1) }}>
+          <Select value={stateFilter} onChange={(e) => change(() => setStateFilter(e.target.value))}>
             <option value="">All states</option>
             {states.map((s) => (
               <option key={s} value={s}>
@@ -1206,47 +1259,111 @@ function Instances({ event }: { event: EventInfo }) {
             ))}
           </Select>
         </Field>
+        <label className="flex h-10 items-center gap-2 text-sm">
+          <input type="checkbox" checked={liveOnly} onChange={(e) => change(() => setLiveOnly(e.target.checked))} />
+          Active only
+          <InfoTip>Only runs the platform still counts as active (starting or running). A run past its time that the lab host could not be asked to stop is still active here until it is ended.</InfoTip>
+        </label>
+        {filtered && (
+          <Button variant="ghost" onClick={() => change(() => { setSearch(''); setFromText(''); setToText(''); setLiveOnly(false); setStateFilter('') })}>
+            Clear filters
+          </Button>
+        )}
       </div>
-      {rows.length === 0 && <Empty>No instances match these filters.</Empty>}
+      <p className="text-sm text-muted">
+        {q.data && q.data.total > all.length ? `Showing the newest ${all.length} of ${q.data.total} matching runs. ` : `${matching.length} ${matching.length === 1 ? 'run' : 'runs'}. `}
+        {liveRows.length} active. A period finds runs that were going at some point between the two times.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="danger" disabled={picked.size === 0 || stopMany.isPending} onClick={() => setConfirm('picked')}>
+          Stop selected ({picked.size})
+        </Button>
+        <Button variant="danger" disabled={liveRows.length === 0 || stopMany.isPending} onClick={() => setConfirm('all')}>
+          Stop all active ({liveRows.length})
+        </Button>
+        {picked.size > 0 && (
+          <Button variant="ghost" onClick={() => setPicked(new Set())}>
+            Clear selection
+          </Button>
+        )}
+      </div>
+      {outcome && (
+        <p role="status" className="rounded-control border border-line px-3 py-2 text-sm">
+          {outcome}
+        </p>
+      )}
+      {all.length === 0 && <Empty>{filtered ? 'No instances match these filters.' : 'No instances have been started.'}</Empty>}
+      {all.length > 0 && rows.length === 0 && <Empty>No instances match these filters.</Empty>}
       {rows.length > 0 && (
-      <DataTable caption="Instances" head={['Run', 'Challenge', 'Owner', 'State', 'Verify', 'Port', 'Started', 'Expires', '']}>
-        {rows.map((r) => (
-          <tr key={r.id}>
-            <td className={`${TD} font-mono`}>#{r.id}</td>
-            <td className={TD}>{r.challenge_title ?? `#${r.challenge_id}`}</td>
-            <td className={TD} title={`user id ${r.user_id}`}>
-              <span className="font-medium">{r.participant.team ? `Team ${r.participant.team}` : (r.username ?? `user #${r.user_id}`)}</span>
-              {r.participant.team && r.username && <span className="block text-xs text-muted">started by {r.username}</span>}
-            </td>
-            <td className={TD}>{r.state}</td>
-            <td className={TD}>
-              {r.verify && (
-                <span title={r.verify.green_at ? `All checks green at ${new Date(r.verify.green_at * 1000).toLocaleString()}` : 'Not all checks were green yet'}>
-                  <span className={`font-medium ${r.verify.passed === r.verify.total ? 'text-win' : ''}`}>
-                    {r.verify.passed}/{r.verify.total}
+        <DataTable caption="Instances" head={['', 'Run', 'Challenge', 'Owner', 'State', 'Verify', 'Port', 'Started', 'Expires', '']}>
+          {rows.map((r) => (
+            <tr key={r.id}>
+              <td className={TD}>
+                {r.live ? (
+                  <input type="checkbox" checked={picked.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Select run ${r.id}`} />
+                ) : null}
+              </td>
+              <td className={`${TD} font-mono`}>#{r.id}</td>
+              <td className={TD}>{r.challenge_title ?? `#${r.challenge_id}`}</td>
+              <td className={TD} title={`user id ${r.user_id}`}>
+                <span className="font-medium">{r.participant.team ? `Team ${r.participant.team}` : (r.username ?? `user #${r.user_id}`)}</span>
+                {r.participant.team && r.username && <span className="block text-xs text-muted">started by {r.username}</span>}
+              </td>
+              <td className={TD}>
+                {r.state}
+                {r.live && r.state === 'expired' && <span className="block text-xs text-muted" title="Past its time but not ended yet: the lab host may not have been reached">still active</span>}
+              </td>
+              <td className={TD}>
+                {r.verify && (
+                  <span title={r.verify.green_at ? `All checks green at ${new Date(r.verify.green_at * 1000).toLocaleString()}` : 'Not all checks were green yet'}>
+                    <span className={`font-medium ${r.verify.passed === r.verify.total ? 'text-win' : ''}`}>
+                      {r.verify.passed}/{r.verify.total}
+                    </span>
+                    <span className="block text-xs text-muted">{r.verify.runs} {r.verify.runs === 1 ? 'press' : 'presses'}</span>
                   </span>
-                  <span className="block text-xs text-muted">{r.verify.runs} {r.verify.runs === 1 ? 'press' : 'presses'}</span>
-                </span>
-              )}
-            </td>
-            <td className={`${TD} font-mono`}>{r.host_port ?? ''}</td>
-            <td className={`${TD} text-muted`}>{timeAgo(r.started_at)}</td>
-            <td className={`${TD} text-muted`}>{new Date(r.expires_at * 1000).toLocaleTimeString()}</td>
-            <td className={`${TD} flex flex-wrap gap-2`}>
-              <Button onClick={() => setDetails(r.id)}>Details</Button>
-              {(r.state === 'running' || r.state === 'starting') && (
-                <Button variant="danger" onClick={() => stop.mutate(r.id)} disabled={stop.isPending}>
-                  Stop
-                </Button>
-              )}
-            </td>
-          </tr>
-        ))}
-      </DataTable>
+                )}
+              </td>
+              <td className={`${TD} font-mono`}>{r.host_port ?? ''}</td>
+              <td className={`${TD} text-muted`} title={when(r.started_at)}>{timeAgo(r.started_at)}</td>
+              <td className={`${TD} text-muted`} title={when(r.expires_at)}>{new Date(r.expires_at * 1000).toLocaleTimeString()}</td>
+              <td className={`${TD} flex flex-wrap gap-2`}>
+                <Button onClick={() => setDetails(r.id)}>Details</Button>
+                {r.live && (
+                  <Button variant="danger" onClick={() => stop.mutate(r.id)} disabled={stop.isPending}>
+                    Stop
+                  </Button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </DataTable>
+      )}
+      {livePage.length > 0 && (
+        <div>
+          <Button variant="ghost" onClick={togglePage}>
+            {allOnPagePicked ? 'Unselect this page' : `Select the ${livePage.length} active on this page`}
+          </Button>
+        </div>
       )}
       <Pager page={at} pages={pages} from={(at - 1) * size + 1} to={Math.min(at * size, matching.length)} total={matching.length} onChange={setPage} noun="instances" />
       <ErrorText error={stop.error} />
       {details !== null && <InstanceDetails run={details} onClose={() => setDetails(null)} />}
+      {confirm !== null && (
+        <ConfirmDialog
+          title={confirm === 'all' ? 'Stop all active instances?' : 'Stop the selected instances?'}
+          message={
+            confirm === 'all'
+              ? `${liveRows.length} active ${liveRows.length === 1 ? 'instance' : 'instances'}${filtered ? ' matching the current filters' : ' of this event'} will be stopped. Players lose their machines and can start new ones if they have starts left.`
+              : `${picked.size} ${picked.size === 1 ? 'instance' : 'instances'} will be stopped. Players lose their machines and can start new ones if they have starts left.`
+          }
+          confirmLabel="Stop"
+          danger
+          pending={stopMany.isPending}
+          error={stopMany.error}
+          onConfirm={() => stopMany.mutate(confirm === 'all' ? { all_live: true } : { ids: [...picked] })}
+          onClose={() => setConfirm(null)}
+        />
+      )}
     </div>
   )
 }

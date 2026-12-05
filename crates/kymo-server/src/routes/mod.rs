@@ -238,6 +238,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/events/{slug}/instances", get(instances::list))
         .route("/admin/events/{id}/instances", get(instances::admin_list))
+        .route(
+            "/admin/events/{id}/instances/stop",
+            post(instances::admin_stop_many),
+        )
         .route("/admin/instances/{id}", delete(instances::admin_stop))
         .route("/admin/instances/{id}/flags", get(instances::admin_flags))
         .route(
