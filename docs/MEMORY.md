@@ -97,6 +97,7 @@
 - 2026-12-03: `rounds_lock_late` (migration 0056) gates `rounds::lock_if_late`; `rounds::configure` takes `lock_late: Option<bool>` and COALESCEs so an old client that omits it keeps the value.
 
 ## Pitfalls
+- 2026-12-06 T-045: `tsc --noEmit -p .` in web/ does not check `src` (project references); the release build runs `tsc -b`, which caught a T-040 regression after the push. Check the web app with `pnpm exec tsc -b`.
 - 2026-12-06 T-039: advertising `h2` in ALPN without axum's `http2` feature breaks every HTTP/2 client after the handshake (curl: unexpected eof); a custom `axum::serve` listener needs `.tap_io(|_| {})` for `ConnectInfo<SocketAddr>`, because axum only implements it for `TcpListener` and `TapIo`.
 - 2026-12-06 T-038: read-only board views use `Board::cached`; a test or job that changes challenges, solves or participants with raw SQL must call `AppState::notify(slug)` or the views may show the old board for up to 2 s (`crates/kymo-server/tests/progress_units.rs` `Ctx::sql` does).
 - 2026-12-06 T-037: a lab host that went down and came back used to leave runs live on the platform until their player looked; `labs::check_row` now calls `instances::resync_lab_host` on the down to up change.

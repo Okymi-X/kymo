@@ -182,6 +182,8 @@ export function baseHeaders(): Record<string, string> {
 }
 
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  // The token this request is made with, so a 401 ends only that session (see below).
+  const token = session.token()
   const headers = baseHeaders()
   if (body !== undefined) headers['content-type'] = 'application/json'
   let res: Response

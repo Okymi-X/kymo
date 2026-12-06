@@ -801,4 +801,5 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - Acceptance: version 0.9.0 in Cargo.toml and Cargo.lock; main pushed so release.yml tests, builds and publishes v0.9.0
 - Verification: `cargo update -w --offline` refreshed the lockfile; release run checked with `gh run list` after the push (2026-12-06)
 - [x] Version bump and push
+- [x] First release run failed in `tsc -b` (`token` lost in `request` by the T-040 `baseHeaders` change); fixed, `tsc -b` clean, vitest 265 passed
 
