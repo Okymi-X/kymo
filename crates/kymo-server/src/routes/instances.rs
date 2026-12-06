@@ -199,7 +199,8 @@ pub async fn admin_list(
     Query(query): Query<AdminListQuery>,
 ) -> Result<Json<Value>, ApiError> {
     event_store::by_id(&state.pool, event_id).await?;
-    let (rows, total) = instance_store::search_for_event(&state.pool, event_id, &query.search()).await?;
+    let (rows, total) =
+        instance_store::search_for_event(&state.pool, event_id, &query.search()).await?;
     let now = state.now();
     let verify = crate::verify_store::summaries(&state.pool, event_id).await?;
     let mut list: Vec<Value> = Vec::with_capacity(rows.len());
@@ -332,7 +333,11 @@ pub async fn admin_stop_many(
                         "instance_stop",
                         "instance",
                         id,
-                        if confirmed { "bulk" } else { "bulk, host not reached" },
+                        if confirmed {
+                            "bulk"
+                        } else {
+                            "bulk, host not reached"
+                        },
                     )
                     .await;
                 } else {

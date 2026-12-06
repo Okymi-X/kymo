@@ -376,6 +376,19 @@ pub async fn live(pool: &SqlitePool) -> Result<Vec<InstanceRow>, ApiError> {
     )
 }
 
+/// Live runs on one place: a lab host, or this server when `None`.
+pub async fn live_on(
+    pool: &SqlitePool,
+    lab_host_id: Option<i64>,
+) -> Result<Vec<InstanceRow>, ApiError> {
+    Ok(sqlx::query_as(
+        "SELECT * FROM instance WHERE state IN ('starting', 'running') AND lab_host_id IS ?",
+    )
+    .bind(lab_host_id)
+    .fetch_all(pool)
+    .await?)
+}
+
 pub async fn list_for_event(
     pool: &SqlitePool,
     event_id: i64,
@@ -424,7 +437,10 @@ pub async fn search_for_event(
         .map(str::trim)
         .filter(|t| !t.is_empty());
     let like = text.map(|t| {
-        let escaped = t.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let escaped = t
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
         format!("%{escaped}%")
     });
     let exact = text.map(|t| t.trim_start_matches('#').to_string());
@@ -441,17 +457,15 @@ pub async fn search_for_event(
     .bind(limit)
     .fetch_all(pool)
     .await?;
-    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT COUNT(*) {FILTER}"
-    )))
-    .bind(event_id)
-    .bind(i64::from(search.live_only))
-    .bind(search.from)
-    .bind(search.to)
-    .bind(like)
-    .bind(exact)
-    .fetch_one(pool)
-    .await?;
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) {FILTER}")))
+        .bind(event_id)
+        .bind(i64::from(search.live_only))
+        .bind(search.from)
+        .bind(search.to)
+        .bind(like)
+        .bind(exact)
+        .fetch_one(pool)
+        .await?;
     Ok((rows, total))
 }
 

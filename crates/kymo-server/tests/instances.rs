@@ -713,7 +713,11 @@ async fn a_run_whose_host_cannot_be_reached_still_ends_and_never_blocks_the_next
         stopped["state"], "stopped",
         "the run is over on the platform even though the host was not reached"
     );
-    assert_eq!(c.fake.running_count(), 1, "the container is the host's to remove");
+    assert_eq!(
+        c.fake.running_count(),
+        1,
+        "the container is the host's to remove"
+    );
 
     // The player is not stuck behind it: a new start goes through once the cooldown is over.
     c.set_time_forward(31);
@@ -753,7 +757,11 @@ async fn admins_search_instances_by_time_and_stop_many_at_once() {
     let (_, early) = c.admin("GET", &format!("{base}?to=1"), None).await;
     assert_eq!(early["total"], 0);
     let (_, now) = c
-        .admin("GET", &format!("{base}?from=1&to=99999999999&live=true"), None)
+        .admin(
+            "GET",
+            &format!("{base}?from=1&to=99999999999&live=true"),
+            None,
+        )
         .await;
     assert_eq!(now["total"], 2);
 
@@ -771,14 +779,18 @@ async fn admins_search_instances_by_time_and_stop_many_at_once() {
     let (status, _) = c.admin("POST", &stop, Some(json!({}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "nothing picked");
 
-    let (status, one) = c.admin("POST", &stop, Some(json!({ "ids": [run_a] }))).await;
+    let (status, one) = c
+        .admin("POST", &stop, Some(json!({ "ids": [run_a] })))
+        .await;
     assert_eq!(status, StatusCode::OK, "{one}");
     assert_eq!(one["stopped"], 1);
     assert_eq!(c.fake.running_count(), 1);
 
     // Every live one, with the host unreachable: still ended, and said to be left to the host.
     c.fake.set_fail_stops(true);
-    let (_, rest) = c.admin("POST", &stop, Some(json!({ "all_live": true }))).await;
+    let (_, rest) = c
+        .admin("POST", &stop, Some(json!({ "all_live": true })))
+        .await;
     assert_eq!(rest["stopped"], 1, "{rest}");
     assert_eq!(rest["left_to_host"], 1, "{rest}");
     let (_, live) = c.admin("GET", &format!("{base}?live=true"), None).await;
@@ -2691,6 +2703,52 @@ async fn a_player_is_told_when_the_lab_host_of_their_instance_stops_answering() 
     let (_, seen) = c.act(&alice, "GET", id, "").await;
     assert_eq!(seen["host_down"], true, "{seen}");
     assert_eq!(seen["ready"], false, "{seen}");
+}
+
+/// A lab host that loses an instance while it is away (a reboot) and then answers again: the
+/// platform settles the run at the first good health check, without waiting for the player to
+/// look, so the run no longer counts as live and the player can start again.
+#[tokio::test]
+async fn a_lab_host_that_answers_again_settles_the_runs_it_lost() {
+    let lab = lab_host().await;
+    let c = Ctx::new(roomy()).await;
+    let (_, added) = c.add_lab("Lab A", &lab.url, LAB_TOKEN).await;
+    let lab_id = added["lab"]["id"].as_i64().unwrap();
+    let id = c.challenge(json!({})).await;
+    let alice = c.live_player("alice").await;
+    c.set_state("live").await;
+    c.use_lab(Some(lab_id)).await;
+    let (_, started) = c.act(&alice, "POST", id, "").await;
+    assert_eq!(started["state"], "running", "{started}");
+
+    // The host goes away and comes back without the container.
+    kymo_server::lab_store::record_check(&c.state.pool, lab_id, 1, Some("connection refused"))
+        .await
+        .unwrap();
+    let handle = lab.client.list_managed().await.unwrap()[0].handle.clone();
+    lab.runtime.inner.stop(&handle).await.unwrap();
+    assert_eq!(
+        kymo_server::instance_store::live_on(&c.state.pool, Some(lab_id))
+            .await
+            .unwrap()
+            .len(),
+        1,
+        "still live on the platform while the host is away"
+    );
+
+    kymo_server::labs::refresh_one(&c.state, lab_id)
+        .await
+        .unwrap();
+    assert!(
+        kymo_server::instance_store::live_on(&c.state.pool, Some(lab_id))
+            .await
+            .unwrap()
+            .is_empty(),
+        "settled at the first good health check"
+    );
+    let (_, seen) = c.act(&alice, "GET", id, "").await;
+    assert_eq!(seen["host_down"], false, "{seen}");
+    assert_ne!(seen["state"], "running", "{seen}");
 }
 
 /// Locking a player out after a round stops their instances. It used to stop them while still
