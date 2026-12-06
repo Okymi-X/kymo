@@ -783,3 +783,13 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] Removed `docs/PROMPT.md`: its backlog (tournament challenges, DFIR, participants, Manage Events, Ladder chart) was delivered, see the PROMPT items above; the text stays in git history
 - [x] README links `docs/DEMO.md` and mentions HTTPS and local DNS in the operations row
 
+## T-044 Docs follow the contract headings
+- Status: done
+- Type: chore
+- Branch: chore/T-044-doc-headings
+- Depends: T-043
+- Acceptance: ARCHITECTURE, DESIGN, PRD and RULES carry every heading the docs contract asks for, with real content under each and no section lost
+- Verification: `teamflow.py check` -> 0 errors, 0 warnings (2026-12-06)
+- [x] Existing sections moved under the contract headings one level down; nothing deleted
+- [x] ARCHITECTURE: overview with the current crate layout, interfaces, dependencies, deployment; DESIGN: workflows, states, decisions; PRD: scope, requirements, open questions taken from TASKS; RULES: engineering, security, testing, style, operations
+
