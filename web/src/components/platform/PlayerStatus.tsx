@@ -3,8 +3,9 @@ import { Server, ShieldCheck, ShieldOff } from 'lucide-react'
 import { Link } from 'react-router'
 import { platform } from '../../api/platform'
 
-/** How often the header asks again, so a tunnel that comes up shows without a refresh. */
-const VPN_POLL_MS = 5_000
+/** How often the header asks again, so a tunnel that comes up shows without a refresh. It also
+ *  asks when the tab is shown again, so coming back to the page is current at once. */
+const VPN_POLL_MS = 20_000
 const INSTANCE_POLL_MS = 10_000
 
 const minutes = (secs: number) => (secs >= 3600 ? `${Math.floor(secs / 3600)}h ${Math.round((secs % 3600) / 60)}m` : `${Math.max(1, Math.round(secs / 60))} min`)

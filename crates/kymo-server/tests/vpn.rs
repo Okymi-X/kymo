@@ -1201,6 +1201,31 @@ impl Lab {
 }
 
 #[tokio::test]
+async fn a_crowd_asking_who_is_connected_costs_the_gateway_one_call() {
+    let lab = Lab::new(true, "solo").await;
+    let (pat, _) = lab.player("pat").await;
+    lab.register(&pat).await;
+    lab.set_state("live").await;
+    assert_eq!(lab.profile(&pat).await.status, StatusCode::OK);
+    lab.gateway.set_connected(&["u1"]);
+    // A gateway that takes a moment to answer, so the six requests really overlap.
+    lab.gateway.set_slow(true);
+    lab.set_time(T0 + 100);
+    let before = lab.gateway.connected_calls();
+    let ask = || lab.call("GET", "/vpn/connection", Some(&pat), None);
+    let (a, b, c, d, e, f) = tokio::join!(ask(), ask(), ask(), ask(), ask(), ask());
+    for (status, body) in [a, b, c, d, e, f] {
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["connected"], true);
+    }
+    assert_eq!(
+        lab.gateway.connected_calls() - before,
+        1,
+        "six players whose answer expired together shared one call"
+    );
+}
+
+#[tokio::test]
 async fn a_vpn_event_on_a_lab_host_uses_that_hosts_gateway_and_publishes_nothing() {
     let lab = Lab::new(true, "solo").await;
     let remote = remote_lab().await;
@@ -1363,6 +1388,25 @@ async fn the_header_knows_whether_a_player_is_connected_and_which_instance_is_ru
     let (s, b) = lab.call("GET", "/vpn/connection", Some(&pat), None).await;
     assert_eq!((s, b["connected"].clone()), (StatusCode::OK, json!(false)));
     lab.gateway.set_fail(false);
+
+    // A gateway that stops answering does not flicker the pill: the last good answer holds for
+    // a minute, then the player counts as not connected.
+    lab.gateway.set_connected(&["u1"]);
+    lab.set_time(T0 + 40);
+    let (_, b) = lab.call("GET", "/vpn/connection", Some(&pat), None).await;
+    assert_eq!(b["connected"], true);
+    lab.gateway.set_fail(true);
+    lab.set_time(T0 + 50);
+    let (_, b) = lab.call("GET", "/vpn/connection", Some(&pat), None).await;
+    assert_eq!(
+        b["connected"], true,
+        "one missed answer is not a disconnect"
+    );
+    lab.set_time(T0 + 120);
+    let (_, b) = lab.call("GET", "/vpn/connection", Some(&pat), None).await;
+    assert_eq!(b["connected"], false, "a minute without an answer is");
+    lab.gateway.set_fail(false);
+    lab.gateway.set_connected(&[]);
 
     // The instance shows from the moment it starts and is the player's own.
     let (s, started) = lab.act(&pat, "POST", challenge, "").await;

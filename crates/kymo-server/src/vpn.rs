@@ -62,6 +62,10 @@ fn setup(state: &AppState) -> Result<&VpnSetup, ApiError> {
 /// certificate for one lab host opens nothing on another.
 /// How long an answer about who is connected stays good, in seconds.
 const CONNECTED_TTL_SECS: i64 = 3;
+/// How long the platform waits for a gateway to say who is connected.
+const CONNECTED_ASK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long the last good answer is kept when the gateway stops answering, in seconds.
+const CONNECTED_STALE_SECS: i64 = 60;
 
 /// Whether the player has a VPN profile on any host, and whether they are connected through one
 /// of them right now. A gateway that cannot be asked counts as not connected.
@@ -79,29 +83,60 @@ pub async fn connection(state: &AppState, user_id: i64) -> Result<(bool, bool), 
     Ok((!hosts.is_empty(), false))
 }
 
-async fn connected_on(state: &AppState, hid: i64) -> Vec<String> {
+/// The cached answer for a host if it is still fresh.
+fn fresh_connected(state: &AppState, hid: i64) -> Option<Vec<String>> {
     let now = state.now();
-    {
-        let cache = state
-            .connected_cache()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some((at, names)) = cache.get(&hid)
-            && now - *at < CONNECTED_TTL_SECS
-        {
-            return names.clone();
-        }
-    }
-    let names = match setup_for(state, hid).await {
-        Ok(setup) => setup.gateway.connected().await.unwrap_or_default(),
-        Err(_) => Vec::new(),
-    };
-    state
+    let cache = state
         .connected_cache()
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(hid, (now, names.clone()));
-    names
+        .unwrap_or_else(|e| e.into_inner());
+    match cache.get(&hid) {
+        Some((asked, names, _)) if now - *asked < CONNECTED_TTL_SECS => Some(names.clone()),
+        _ => None,
+    }
+}
+
+async fn connected_on(state: &AppState, hid: i64) -> Vec<String> {
+    if let Some(names) = fresh_connected(state, hid) {
+        return names;
+    }
+    // One caller at a time asks the gateway. The ones that waited find the new answer in the
+    // cache and use it, so a crowd whose answer just expired costs one call, not hundreds.
+    let flight = state.connected_flight(hid);
+    let _turn = flight.lock().await;
+    if let Some(names) = fresh_connected(state, hid) {
+        return names;
+    }
+    let now = state.now();
+    let asked = tokio::time::timeout(CONNECTED_ASK_TIMEOUT, async {
+        setup_for(state, hid)
+            .await
+            .ok()?
+            .gateway
+            .connected()
+            .await
+            .ok()
+    })
+    .await;
+    let mut cache = state
+        .connected_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let names = match asked {
+        Ok(Some(names)) => {
+            cache.insert(hid, (now, names.clone(), now));
+            return names;
+        }
+        // The gateway did not answer in time. The last answer holds for a minute, so a
+        // player's pill does not flicker to "not connected" on one slow call; after that, or
+        // with no earlier answer, they count as not connected. Asking again waits one TTL.
+        _ => match cache.get(&hid) {
+            Some((_, names, ok)) if now - *ok < CONNECTED_STALE_SECS => (names.clone(), *ok),
+            _ => (Vec::new(), 0),
+        },
+    };
+    cache.insert(hid, (now, names.0.clone(), names.1));
+    names.0
 }
 
 pub async fn setup_for(state: &AppState, hid: i64) -> Result<VpnSetup, ApiError> {

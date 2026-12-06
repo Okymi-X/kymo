@@ -59,7 +59,24 @@ struct FakeState {
     kicked: Vec<String>,
     not_reachable: bool,
     connected: Vec<String>,
+    connected_calls: usize,
+    slow: bool,
     fail: bool,
+}
+
+/// Lets other tasks run once before this one goes on.
+async fn give_way() {
+    let mut yielded = false;
+    std::future::poll_fn(|cx| {
+        if yielded {
+            std::task::Poll::Ready(())
+        } else {
+            yielded = true;
+            cx.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }
+    })
+    .await;
 }
 
 /// An in memory gateway for tests.
@@ -90,6 +107,17 @@ impl FakeGateway {
     /// Sets who counts as connected.
     pub fn set_connected(&self, names: &[&str]) {
         self.lock().connected = names.iter().map(|n| (*n).to_owned()).collect();
+    }
+
+    /// Makes `connected` take a while (it gives way to other tasks many times before it answers),
+    /// so that calls made together really overlap, as they do against a lab host over a network.
+    pub fn set_slow(&self, slow: bool) {
+        self.lock().slow = slow;
+    }
+
+    /// How many times the gateway was asked who is connected.
+    pub fn connected_calls(&self) -> usize {
+        self.lock().connected_calls
     }
 
     pub fn networks(&self) -> Vec<String> {
@@ -146,7 +174,17 @@ impl Gateway for FakeGateway {
     }
 
     async fn connected(&self) -> Result<Vec<String>, GatewayError> {
-        Ok(self.check()?.connected.clone())
+        let (names, slow) = {
+            let mut state = self.check()?;
+            state.connected_calls += 1;
+            (state.connected.clone(), state.slow)
+        };
+        if slow {
+            for _ in 0..200 {
+                give_way().await;
+            }
+        }
+        Ok(names)
     }
 
     async fn status(&self) -> Result<GatewayStatus, GatewayError> {
