@@ -1152,7 +1152,11 @@ async fn the_platform_copies_the_lab_hosts_own_log_once_each_and_keeps_it() {
             .await
             .unwrap()
     };
-    assert_eq!(count().await, 0, "nothing is copied until the platform asks");
+    assert_eq!(
+        count().await,
+        0,
+        "nothing is copied until the platform asks"
+    );
     kymo_server::labs::refresh_health(&c.state).await;
     let first = count().await;
     assert!(first >= 1, "the host's create line was copied");
@@ -1163,7 +1167,11 @@ async fn the_platform_copies_the_lab_hosts_own_log_once_each_and_keeps_it() {
     .fetch_one(&c.state.pool)
     .await
     .unwrap();
-    assert!(create.1.starts_with(&format!("kymo-c{id}-u")), "{}", create.1);
+    assert!(
+        create.1.starts_with(&format!("kymo-c{id}-u")),
+        "{}",
+        create.1
+    );
 
     // Asking again copies only what is new: each line is kept once.
     kymo_server::labs::refresh_health(&c.state).await;

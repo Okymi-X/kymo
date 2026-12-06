@@ -430,7 +430,10 @@ async fn lab_host_samples_submissions_and_a_heartbeat_reach_the_feed_and_never_t
             .await
             .unwrap();
     }
-    for (action, detail) in [("create", "610towerhacking (vm)"), ("inject-failed", "the guest refused the login")] {
+    for (action, detail) in [
+        ("create", "610towerhacking (vm)"),
+        ("inject-failed", "the guest refused the login"),
+    ] {
         sqlx::query("INSERT INTO lab_host_log (lab_host_id, at, action, name, detail) VALUES (1, ?, ?, 'kymo-c50-u2-aaaaaa', ?)")
             .bind(now - 60)
             .bind(action)
@@ -471,11 +474,17 @@ async fn lab_host_samples_submissions_and_a_heartbeat_reach_the_feed_and_never_t
     // The lab host: the raw samples only, and the one it missed is loud.
     let lab = of("kymo.lab");
     assert_eq!(lab.len(), 2, "{lab:?}");
-    let up = lab.iter().find(|e| e["event"]["action"] == "lab_host_sample").unwrap();
+    let up = lab
+        .iter()
+        .find(|e| e["event"]["action"] == "lab_host_sample")
+        .unwrap();
     assert_eq!(up["kymo"]["lab_host"]["running"], 60);
     assert_eq!(up["kymo"]["lab_host"]["cpu_pct"], 42);
     assert_eq!(up["host"]["name"], "NDH Africa");
-    let down = lab.iter().find(|e| e["event"]["action"] == "lab_host_unreachable").unwrap();
+    let down = lab
+        .iter()
+        .find(|e| e["event"]["action"] == "lab_host_unreachable")
+        .unwrap();
     assert_eq!(down["event"]["severity"], 7);
     assert_eq!(down["event"]["outcome"], "failure");
 
@@ -484,15 +493,24 @@ async fn lab_host_samples_submissions_and_a_heartbeat_reach_the_feed_and_never_t
     assert_eq!(submissions.len(), 1);
     assert_eq!(submissions[0]["kymo"]["submission"]["verdict"], "incorrect");
     assert_eq!(submissions[0]["source"]["ip"], "203.0.113.9");
-    assert!(!page.to_string().contains("the_secret_flag_value"), "the flag must not leave the platform");
+    assert!(
+        !page.to_string().contains("the_secret_flag_value"),
+        "the flag must not leave the platform"
+    );
 
     // What the lab host said it did, copied by the platform: failures are marked.
     let lablog = of("kymo.lablog");
     assert_eq!(lablog.len(), 2, "{lablog:?}");
-    let failed_line = lablog.iter().find(|e| e["event"]["action"] == "inject-failed").unwrap();
+    let failed_line = lablog
+        .iter()
+        .find(|e| e["event"]["action"] == "inject-failed")
+        .unwrap();
     assert_eq!(failed_line["event"]["outcome"], "failure");
     assert_eq!(failed_line["event"]["severity"], 5);
-    assert_eq!(failed_line["kymo"]["lab_log"]["instance"], "kymo-c50-u2-aaaaaa");
+    assert_eq!(
+        failed_line["kymo"]["lab_log"]["instance"],
+        "kymo-c50-u2-aaaaaa"
+    );
     assert_eq!(failed_line["host"]["name"], "NDH Africa");
 
     // The heartbeat of the last closed minute counts that minute's traffic.
@@ -505,12 +523,17 @@ async fn lab_host_samples_submissions_and_a_heartbeat_reach_the_feed_and_never_t
     assert_eq!(beat["kymo"]["platform"]["server_errors"], 1);
     assert_eq!(beat["event"]["severity"], 5);
     let latest = beats.last().unwrap();
-    assert!(latest["kymo"]["platform"]["lab_hosts"].is_number(), "the latest minute reports lab hosts");
+    assert!(
+        latest["kymo"]["platform"]["lab_hosts"].is_number(),
+        "the latest minute reports lab hosts"
+    );
     // Older minutes written after a stop do not carry today's instance counts.
     assert!(beats[0]["kymo"]["platform"]["lab_hosts"].is_null());
 
     // A cursor from before these streams (four numbers) is still accepted, and the new one has eight.
-    let (status, _) = w.call("GET", "/siem/events?after=0.0.0.0", Some(&token), None).await;
+    let (status, _) = w
+        .call("GET", "/siem/events?after=0.0.0.0", Some(&token), None)
+        .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(page["next"].as_str().unwrap().split('.').count(), 8);
 }

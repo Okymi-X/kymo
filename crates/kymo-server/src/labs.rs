@@ -289,8 +289,7 @@ async fn pull_log(state: &AppState, id: i64) {
     let Ok(client) = state.labs().client(&row) else {
         return;
     };
-    let Ok(Ok(lines)) =
-        tokio::time::timeout(std::time::Duration::from_secs(5), client.log()).await
+    let Ok(Ok(lines)) = tokio::time::timeout(std::time::Duration::from_secs(5), client.log()).await
     else {
         return;
     };

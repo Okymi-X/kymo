@@ -791,7 +791,11 @@ fn lab_doc(tag: &str, r: LabRow) -> Doc {
         stream: Stream::Lab,
         id: r.rid,
         at: r.at,
-        action: if up { "lab_host_sample" } else { "lab_host_unreachable" },
+        action: if up {
+            "lab_host_sample"
+        } else {
+            "lab_host_unreachable"
+        },
         kind: "metric",
         category: &["host"],
         kind_type: &["info"],
@@ -821,7 +825,8 @@ fn lab_doc(tag: &str, r: LabRow) -> Doc {
     });
     doc.body["host"] = json!({ "name": r.name });
     if let Some(cpu) = r.cpu_pct {
-        doc.body["host"]["cpu"] = json!({ "usage": f64::from(i32::try_from(cpu).unwrap_or(0)) / 100.0 });
+        doc.body["host"]["cpu"] =
+            json!({ "usage": f64::from(i32::try_from(cpu).unwrap_or(0)) / 100.0 });
     }
     doc.body["kymo"] = json!({
         "lab_host": {
@@ -875,8 +880,14 @@ fn lab_log_doc(tag: &str, r: LabLogRow) -> Doc {
 
 fn submission_doc(tag: &str, r: SubmissionRow) -> Doc {
     let correct = r.verdict == "correct";
-    let title = r.challenge.clone().unwrap_or_else(|| format!("#{}", r.challenge_id));
-    let who = r.username.clone().unwrap_or_else(|| format!("user #{}", r.user_id));
+    let title = r
+        .challenge
+        .clone()
+        .unwrap_or_else(|| format!("#{}", r.challenge_id));
+    let who = r
+        .username
+        .clone()
+        .unwrap_or_else(|| format!("user #{}", r.user_id));
     let mut doc = head(Head {
         tag,
         stream: Stream::Submission,
@@ -978,7 +989,11 @@ async fn health_doc(
         kind: "metric",
         category: &["web"],
         kind_type: &["info"],
-        outcome: Some(if server_errors > 0 { "failure" } else { "success" }),
+        outcome: Some(if server_errors > 0 {
+            "failure"
+        } else {
+            "success"
+        }),
         severity,
         message: format!(
             "{total} requests, {server_errors} server errors, {client_errors} client errors, {} ms on average",
@@ -1065,10 +1080,14 @@ pub async fn page(
     let mut docs = Vec::new();
     for stream in Stream::ALL {
         if stream == Stream::Request && requests == RequestMode::Off {
-            next.set(stream, newest(pool, stream, now).await?.max(from.get(stream)));
+            next.set(
+                stream,
+                newest(pool, stream, now).await?.max(from.get(stream)),
+            );
             continue;
         }
-        let (batch, last) = read(pool, &tag, stream, from.get(stream), limit, requests, now).await?;
+        let (batch, last) =
+            read(pool, &tag, stream, from.get(stream), limit, requests, now).await?;
         if let Some(last) = last {
             next.set(stream, last);
         }
@@ -1111,7 +1130,9 @@ pub async fn backlog(
                 .fetch_one(pool)
                 .await?
             }
-            (Stream::Health, _) => (newest(pool, s, now).await? - after).clamp(0, HEALTH_BACKFILL_MINUTES),
+            (Stream::Health, _) => {
+                (newest(pool, s, now).await? - after).clamp(0, HEALTH_BACKFILL_MINUTES)
+            }
             _ => (newest(pool, s, now).await? - after).max(0),
         };
         out.insert(s.name().into(), json!(waiting));
@@ -1227,7 +1248,14 @@ mod tests {
             Some(Cursor([120, 4, 2, 9930, 77, 310, 29_941_000, 0]))
         );
         assert_eq!(Cursor::parse(""), Some(Cursor::default()));
-        for bad in ["1.2.3", "1.2.3.4.5", "1.2.3.4.5.6", "a.b.c.d", "1.-2.3.4", "1..3.4"] {
+        for bad in [
+            "1.2.3",
+            "1.2.3.4.5",
+            "1.2.3.4.5.6",
+            "a.b.c.d",
+            "1.-2.3.4",
+            "1..3.4",
+        ] {
             assert_eq!(Cursor::parse(bad), None, "{bad}");
         }
     }
