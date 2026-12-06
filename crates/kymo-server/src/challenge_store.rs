@@ -1239,6 +1239,20 @@ pub struct Base64Upload {
     pub data_base64: String,
 }
 
+/// Why a challenge cannot be marked shareable, if it cannot.
+pub fn not_shareable(challenge: &ChallengeRow) -> Option<&'static str> {
+    if challenge.responder {
+        Some("a Responder is always dedicated: every participant fixes their own machine")
+    } else if challenge.flag_mode == "dynamic"
+        || challenge.uses_flag_set()
+        || matches!(challenge.flag, kymo_jeopardy::FlagSpec::PerTeam { .. })
+    {
+        Some("shared instances need a static flag")
+    } else {
+        None
+    }
+}
+
 /// What one challenge needs from a host and whether a shared event may share it.
 pub async fn set_placement(
     pool: &SqlitePool,

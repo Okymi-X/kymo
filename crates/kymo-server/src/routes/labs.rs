@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::auth::{Require, needs};
-use crate::challenge_store::ChallengeRow;
+use crate::challenge_store::not_shareable;
 use crate::error::ApiError;
 use crate::lab_store::{self as store, LabFields, LabHostRow};
 use crate::state::AppState;
@@ -812,20 +812,6 @@ pub struct PlacementBody {
     shareable: bool,
     #[serde(default)]
     max_users_per_instance: Option<i64>,
-}
-
-/// Why a challenge cannot be marked shareable, if it cannot.
-pub fn not_shareable(challenge: &ChallengeRow) -> Option<&'static str> {
-    if challenge.responder {
-        Some("a Responder is always dedicated: every participant fixes their own machine")
-    } else if challenge.flag_mode == "dynamic"
-        || challenge.uses_flag_set()
-        || matches!(challenge.flag, kymo_jeopardy::FlagSpec::PerTeam { .. })
-    {
-        Some("shared instances need a static flag")
-    } else {
-        None
-    }
 }
 
 /// What one challenge needs from a host and whether a shared event may share it.
