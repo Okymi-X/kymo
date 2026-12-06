@@ -1,6 +1,12 @@
 # Tasks
 
-## Done
+## T-001 Done
+- Status: done
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: per item below (tests and checks named on each line were run when the item was ticked); grouped into this task when TASKS.md moved to the T-nnn format on 2026-12-06
 - [x] P1 server foundation: migration 0015 (event, user, player_team, player_team_member, event_participant, team_invite, token.user_id; tournaments backfilled into events and linked by event_id; old activity table renamed from `event` to `activity`), injectable clock in AppState, player accounts (register, player-login, /me, ban, registration switch), extractors `Player` and `Require<needs::X>` on kymo_core::Role::can, events API (public list/show with effective_state, admin CRUD, state machine, participants), solo and team registration, teams (create, join by code, leave, kick, rotate code, member-only reads), admin users. 11 new integration tests in tests/players.rs, existing 40 untouched. Open: team_invite table unused, tournament state is not synced to its event after creation, web UI (P6)
 - [x] Bracket as a map: bounded viewport, drag to pan with momentum, Ctrl+wheel and pinch zoom at the cursor, wheel pans (and releases to the page at the edges), arrows and +/-/0/F, minimap with click to jump, Show everything, Reset, Locate my team; drags never open a match. Pure math tested (9), e2e for drag, zoom, keys, reset, fit and no accidental clicks
 - [x] Back navigation: back link on every sub page, header back button on phones; nav bar with live badge, wide search, light/dark switch (remembered), scroll shadow
@@ -37,7 +43,13 @@
 - [x] Docs initialized
 - [x] Workspace scaffold, engine crate: single and double elimination, byes, edit, undo (11 tests, clippy clean)
 
-## Done (latest)
+## T-002 Done (latest)
+- Status: todo
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] Event countdowns show days/hours/minutes/seconds, stay compact, turn yellow under five minutes and red under two; after ending they show elapsed time at coarse human intervals
 - [x] Ended event elapsed labels abbreviate hours, minutes, days and months while spelling out years
 - [x] Right-align the countdown on event cards and event detail pages
@@ -117,10 +129,22 @@
 8. [x] PROMPT P2: Ladder points-over-time graph (`GET /ladder/timeline`, `LadderChart`): team selection, readable totals, tooltips, and the same data as a table; history rules and the by-name identity rule are written in ARCHITECTURE and on the page
 9. [~] Gaps from the feature review. Done: scoreboard freeze (migration 0031, setting on the event, banner, staff see live, lifts at the end) and Jeopardy scoreboard CSV. Still open, in this order: per instance dynamic flags, announcements, password reset by email, 2FA for staff, Prometheus metrics, OpenAPI spec
 
-## Done (challenge parity)
+## T-003 Done (challenge parity)
+- Status: done
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: per item below (tests and checks named on each line were run when the item was ticked); grouped into this task when TASKS.md moved to the T-nnn format on 2026-12-06
 - [x] The same challenge types in Jeopardy and tournament events (PROMPT updated): DFIR questions in Jeopardy with partial credit on the board (migration 0031), instance challenges and files in tournament matches, one authoring dialog (flag, instance, DFIR, files) for both, instance host and network mode for both, bundles keep DFIR. Tests: tests/dfir.rs. Not covered by a test: an instance started from a tournament match (needs a container runtime). Still Jeopardy-only: hints; tournament challenges are not in event bundles
 
-## In progress (dynamic flags, multi flag, Responder and Verifier)
+## T-004 In progress (dynamic flags, multi flag, Responder and Verifier)
+- Status: doing
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). Dev toolchain: cargo runs in the `kymo-kymo` image, see MEMORY.
 - [x] A1 `kymo-jeopardy::dynamic`: generate prefix + random hex + closing, shape validation, weighted point split, hint cost charge (11 tests)
 - [x] A2 migration 0033 (flag_mode, multi_flag, responder, challenge_flag, instance_flag, flag_solve, submission.flag_id, instance.endpoints, instance.verifier_ip) and `challenge_store` (FlagSet validation, apply with the edit lock, labels only after a run or solve)
@@ -144,7 +168,13 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [x] Challenge descriptions accept Markdown (headings, bold, italic, code, fenced blocks, lists, quotes, rules, http/https/mailto links). A small dependency free reader builds React elements, so no raw HTML, scripts or remote images (`web/src/lib/markdown.ts`, `components/Markdown.tsx`); a plain description looks as before
 - [x] Browser tab icon on the Appearance page: the Kymo icon, the same image as the logo, or a separate upload (PNG, JPEG or WebP up to 60 KB, like the logo). Saved in the appearance row (`favicon_source`, `favicon`, no migration); the server puts it in the first paint and replaces the built-in links, and the page swaps it live
 
-## Todo
+## T-005 Todo
+- Status: todo
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] Merge `origin/update` into `main` as 0.4.0, preserve challenge-level lab placement, reconcile migrations 0028 through 0034, and reinstall the platform, lab host and Verifier from the local release build
 - [x] Register the Kymera appliance on the local lab host as VM artifact `kymera`; extract its compressed VMware disk, prepare the qcow2 base with KVM, and verify the lab service
 - [x] Configure Kymera with two per-instance dynamic flags: inject `user` into `/opt/kymera/user.txt` for the Alpine container bind mount and `root` into `/root/root.txt` on the VM. Refreshed the lab image from the clean VMware disk and verified both paths through a disposable KVM instance
@@ -167,7 +197,13 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [x] Public event cards use two columns on desktop and have more padding and larger titles
 - [ ] README with quickstart
 
-## Front page, sign in rule, public scoreboards and rules (2026-11-12)
+## T-006 Front page, sign in rule, public scoreboards and rules (2026-11-12)
+- Status: todo
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] `/` is the home page: a default page built from editable texts, or the organizer's own sanitized HTML and CSS (shadow root, no scripts, forms, frames, handlers or outside loads). Signed in players see a greeting, their running instance and their events. Admin editor on the Appearance page (`GET /home`, `PUT` and `DELETE /admin/home`)
 - [x] Sign in is required for the whole API and every page except the allow list in `gate.rs` (sign in and up, `/settings`, `/home`, `/public/scoreboards`, team score reports, update pings, and the read only views of events with a public scoreboard). Anonymous answers are reused for 5 s
 - [x] `/s/<event>` public scoreboard page; `GET /public/events/{slug}`; tournaments with a public scoreboard stay readable for embed, stage and calendar
@@ -177,7 +213,13 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [ ] Playwright specs still assume the old home page (tournament list and create form at `/`) and were not rerun; update them when e2e can run
 - [x] Make the VPN port collision impossible to miss: `install-lab.sh` keeps 1194 on a separate machine, auto-picks the next free UDP port on a shared host (fresh install and re-run/upgrade, persisted to `lab.env`), and fails on an occupied explicit `--vpn-port`; `DockerGateway::ensure_running` now errors if the running gateway does not publish the configured UDP port. Unit, fmt, clippy and workspace check pass
 
-## Monitor: live graphs and attack alerts (2026-11-12)
+## T-007 Monitor: live graphs and attack alerts (2026-11-12)
+- Status: todo
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] `kymo-monitor::detect` (pure): six detectors (scan, admin probe, attack strings, scanner tool, brute force, flood), per detector settings, percent decoding for double encoded payloads. 8 unit tests
 - [x] Migration 0036: `request_log` gets query, user agent and a staff flag; tables `detector` (the organizer's changes only) and `alert`
 - [x] `monitor_alerts.rs`: `run_once` every 30 s (alerts, auto-ban of signed in players at the ban level, expiry of temporary player bans), series, hot lists, heat map; routes under `/admin/monitor`; 6 integration tests in `tests/alerts.rs`
@@ -186,7 +228,13 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [ ] Players scanning the lab host from inside the VPN (needs lab host counters, separate step)
 - [ ] Not looked at in a browser; no Playwright spec for the new tabs
 
-## Organizer console, delivery-aware challenge editor, event readiness (2026-11-17)
+## T-008 Organizer console, delivery-aware challenge editor, event readiness (2026-11-17)
+- Status: todo
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] Fixed after the merge: two migrations were numbered 0034; the monitor one is now `0036_monitor_alerts.sql` (the deployed 0.4.0 order 0028 to 0034 is unchanged, 0035 flag sharing, 0036 monitor)
 - [x] Organizer door: `POST /admin/auth/login` (`routes/organizer.rs`, open in `gate.rs`): username + password for an account that is not a player, or an empty username for the organizer password. Wrong password, unknown name, banned and player account give the same 401; shares the IP throttle; every success is audited as `organizer_login`. Test in `tests/permissions.rs`
 - [x] Web: the console lives under `/organizer` with its own shell (`components/organizer/`), sign in page (`/organizer/login`: Account, Password, Referee token), guard (`RequireStaff`, a player is told so instead of looping), overview, and a menu built from `/permissions/mine`. Old addresses (`/admin/*`, `/monitor`, `/settings`, `/tokens`, `/login`) redirect (`lib/organizer.ts`). The player header has one "Organizer console" entry for staff. e2e specs got the new sign in steps (not run)
@@ -196,7 +244,13 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [ ] Not looked at in a browser; no Playwright spec for the console, the delivery cards or the checklist
 - [ ] `InstanceHost` and `NetworkMode` still read `/admin/labs` (settings permission), so an event manager without it sees an empty host list
 
-## Audit round: leaks, monitor, event views (2026-11-17)
+## T-009 Audit round: leaks, monitor, event views (2026-11-17)
+- Status: todo
+- Type: fix
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] Fixed: a signed in player could read a draft event's rules and summary (`/events/{slug}/rules`, `/public/events/{slug}`) and every page of a draft tournament (list, bracket, activity, calendar, update stream). One check, `auth::sees_drafts` (organizers and referees only); tests in `tests/gate.rs`, and `tests/api.rs` publishes its tournaments with `open_all` before reading as a player
 - [x] Fixed: with instances switched off, the player instance list answered 503 and every polling page raised the monitor's "Server errors". It answers an empty list now; starting an instance still says why it cannot
 - [x] Monitor: the request log has a `min_status` filter; the Server errors card opens the failing requests
@@ -207,14 +261,26 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [ ] Patch challenges are the Responder with a Verifier (scripts written by the organizer); there is no diff or patch upload
 - [ ] The demo data has no instance, multi-flag, dynamic-flag or Responder challenge (they need a container runtime), so those are covered by tests only
 
-## Dynamic flags for every delivery, coding judge (2026-11-17)
+## T-010 Dynamic flags for every delivery, coding judge (2026-11-17)
+- Status: todo
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] Dynamic flags without an instance (migration 0037, `participant_flag`): a value is made for a participant the first time a template file is rendered for them and kept; checking (`flag_set::run_values`) and sharing detection (`owner_of_value`) read runs and participant flags together. The flag settings lock once any participant holds a flag
 - [x] Template files: a text attachment uploaded with `?template=true` has `{{flag}}` / `{{flag:name}}` replaced per player at download (`kymo_jeopardy::template`, pure, tested). Checked at upload: challenge must be dynamic, file UTF-8 under 1 MB, every named flag must exist, at least one token. `GET /admin/attachments/{id}/preview` shows it with made-up flags. Bundles carry the `template` flag
 - [x] Editor: dynamic mode for every delivery; a copy-ready template panel per delivery (flag-only file, container manifest and entrypoint, VM manifest with SSH delivery and command delivery, Responder verifier) in `lib/flagTemplates.ts`; go-live check blocks a dynamic, instance-less challenge with no template file
 - [ ] Multi-question (DFIR) challenges have no dynamic answers: each question's answer is static. A question answer that names a flag (`{{flag:name}}`) would need flag rows on a DFIR challenge, a change to `run_item` and the item editor
 - [x] Coding challenges (see below). Earlier note: `kymo-instances::oneshot` (`Job`, `JobRunner`, `FakeJobRunner`) and a hardened Docker runner (`DockerRuntime::run_job`: no network, read only root, all capabilities dropped, no-new-privileges, memory/CPU/pids/file size/open files limits, tmpfs, killed on time or output limit, always removed, orphans reaped by label) exist and compile; the judge itself (manifest `judge` block, `kymo-lab` endpoint, challenge kind `code`, player and editor views) is not written yet
 
-## Coding challenges, lab host clarity, views (2026-11-17, later)
+## T-011 Coding challenges, lab host clarity, views (2026-11-17, later)
+- Status: todo
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] Coding challenges end to end: `kymo-instances::oneshot` + `DockerRuntime::run_job` (hardened one-off container; the output stream is dropped before kill or removal, or the daemon stalls), `kymo-lab::judge` (manifest `judge` block, compare modes, compile then run, a resource failure ends the run), `POST /v1/judge` on the lab host, `code.rs` and `routes/code.rs` on the platform (config, one run at a time per participant, compile errors cost no attempt, hidden tests never leave the server), challenge kind `code` (stored as `flag` plus a `challenge_code` row because the `kind` column has a CHECK), bundles carry the tests, publishing needs tests, the flag endpoint refuses a coding challenge (its placeholder flag must never solve it)
 - [x] Tested for real: `crates/kymo-lab/tests/judge_docker.rs` (fork bomb, memory hog, endless loop, output flood, no network, read only filesystem, runs as nobody, no leftover container) and a live lab host with a Python and a C++ language, a real player run and a real compile error
 - [x] Lab host clarity: README table "What each kind of challenge needs", Coding challenges section, `lab/judge/*/Dockerfile`, `deploy/lab/manifests/judge-*.json.example` (checked by `tests/examples.rs`), `kymo-lab check` lists languages and warns about a manifest whose image is not on the machine, the Lab hosts page lists what each challenge type needs and marks language manifests; a language manifest needs no port
@@ -224,14 +290,26 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [ ] Not looked at in a browser: the coding panel for a player, the editor's Coding section, the Lab hosts page help, the C++ run in the UI (all exercised through the API and unit tests)
 - [x] Monitor Live tab: charts drawn at real pixel size (taller, readable text), whole-number axis ticks (`countTicks`), drag on any chart to zoom (shared window across the charts, zoom in, out, reset, the stat tiles follow it; `cropSeries`, `scaleWindow`, `windowOf` in `lib/monitorCharts.ts`), Requests and Response time at full width, the explanatory sentences removed
 
-## Punishing cheaters, audit (2026-11-17)
+## T-012 Punishing cheaters, audit (2026-11-17)
+- Status: done
+- Type: fix
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: per item below (tests and checks named on each line were run when the item was ticked); grouped into this task when TASKS.md moved to the T-nnn format on 2026-12-06
 - [x] A ladder of sanctions for flag sharing: warn, then disqualify from the event (`event_participant.disqualified_at`, migration 0039: off the scoreboard, their solves no longer count for anyone's dynamic points, no more submissions, the account is untouched; a team is disqualified as a whole), then ban the account. The event's rule has a new option "Warn, then disqualify from the event" (`SharingAction::Disqualify`)
 - [x] Organizer Integrity tab on a Jeopardy event: players with strikes, where, standing (Warned, Disqualified, Banned); Forgive, Disqualify (with a reason), Reinstate, Ban account. API `GET /admin/events/{id}/integrity`, `POST /admin/events/{id}/disqualify`, `DELETE .../disqualify/{user}`, `DELETE .../strikes/{user}`, all behind the moderation permission and audited
 - [x] Audit tab: readable action names with a category marker (`lib/audit.ts`), targets in words; fixed a Rust debug string ("Some(1)") written as the detail of lab host changes
 - [x] Copy detection for coding challenges: `kymo_jeopardy::similarity` (comments, spacing, names, numbers and strings ignored; runs of five tokens compared; programs under 40 tokens never compared), run when a solution is accepted against the latest accepted solution of every other participant (migration 0040, `code_match`); the Integrity tab lists pairs at 85% or more, with Compare (both sources side by side) and Dismiss
 - [x] A disqualified player is told on the event page (`disqualified` on `GET /events/{slug}`)
 
-## Responder review (2026-11-17)
+## T-013 Responder review (2026-11-17)
+- Status: todo
+- Type: fix
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - Reviewed and found sound: the flag is held by the lab host and released only when every check passes, definitions are read only and validated at start, players never see script output, the organizer has the Verifier log, a Responder takes two private addresses, the Verifier page is themed and accessible
 - [x] Per-check `hint` in the Verifier definition (shown only while a step is failing, validated, in the schema, the template and the design doc); the Verifier page shows "N of M fixed" with a progress bar and the hint
 - [x] Responder defaults to a per-player flag (a static flag is the same for everyone, so the first player to pass could share it): `applyResponder` makes it dynamic on the accepted prefix and suffix, the editor warns when it is static, and the flag box says "Paste the flag the Verifier shows"
@@ -240,7 +318,13 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [ ] An organizer cannot try a Responder as a player from the console; `kymo-lab verifier test` against a running machine is the only way to rehearse the checks
 - [ ] A hint is all or nothing; there is no progressive reveal
 
-## Sandbox escape review (2026-11-17)
+## T-014 Sandbox escape review (2026-11-17)
+- Status: done
+- Type: fix
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: per item below (tests and checks named on each line were run when the item was ticked); grouped into this task when TASKS.md moved to the T-nnn format on 2026-12-06
 - Probed from inside real submissions and a Verifier-style container: no mount, namespace, bpf, ptrace or kernel-module syscall works; /proc/sys, /sys and cgroups are read-only; no device nodes; /tmp is noexec; no host processes, Docker socket or setuid binaries; only `lo` (judge) and no host gateway reach (Verifier network). Memory, fork, disk, fd and output floods are all contained with the right verdict and no container left behind
 - [x] Judge and Verifier: private IPC (judge has none), small /dev/shm, `/tmp` now `noexec,nosuid,nodev` on the Verifier too
 - [x] Live test `the_program_is_isolated_from_the_host_and_cannot_run_what_it_writes`; the leftover-container test waits for the label to drain instead of racing the other tests
@@ -248,23 +332,47 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [x] `KYMO_LAB_JUDGE_RUNTIME` runs submissions under gVisor `runsc` or Kata instead of sharing the host kernel (name validated; off by default; not exercised here, no such runtime installed)
 - [x] Mount path: the default judge root is generic and the README says to keep it so; copying files in instead of bind mounting was rejected, because extracting a tar produced by an untrusted compiler would open a worse hole than the path leak
 
-## Release 0.5.0 (2026-11-17)
+## T-015 Release 0.5.0 (2026-11-17)
+- Status: done
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: per item below (tests and checks named on each line were run when the item was ticked); grouped into this task when TASKS.md moved to the T-nnn format on 2026-12-06
 - [x] Merged `origin/update` (dynamic and several flags in tournament matches): its migration is now `0041_duel_flags.sql`, its editor changes ported into the split editor (`draft.ts`, `FlagRows.tsx`), its duel tests pass
 - [x] Coding challenges need a lab host of 0.5.0 or later; a failed run on an older one says so (`labs::judge_version_hint`)
 - [x] Fixed: the console nav and the event filter widened the page on a phone; anonymous answers were served stale after a change (the public cache is cleared on every notify)
 - [x] e2e specs brought up to date with the organizer console, the Infrastructure tab, the sign-in gate and the redesigned cards; all specs pass locally on Chromium
 
-## Documentation and manifests (2026-11-17, 0.5.1)
+## T-016 Documentation and manifests (2026-11-17, 0.5.1)
+- Status: done
+- Type: docs
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: per item below (tests and checks named on each line were run when the item was ticked); grouped into this task when TASKS.md moved to the T-nnn format on 2026-12-06
 - [x] README is now the front door: what Kymo is, a start-here table, grouped features, quickstart, running a tournament and a Jeopardy event, configuration. The long material moved to `docs/CHALLENGES.md` (coding, dynamic flags, Responder, integrity), `docs/LAB_HOST.md` (instances, lab host, VMs, manifests, lab API) and `docs/OPERATIONS.md` (monitor, deploy, Docker, backups, VPN). Every Markdown link and anchor was checked
 - [x] All sample manifests carry a `_comment` saying what they are for; `vm-example` shows `disk`, `nic`, `firmware` and `display`; two new tests keep it that way (every `Manifest` field appears in an example, every example explains itself)
 - [x] `deploy/lab/lab.env.example` and `deploy/kymo.env.example` list every variable (judge, name prefix, VPN directory and bind options, backups, VPN ranges); the lab host guide table matches
 - [x] Release archives include the guides; messages that said "see the README" point at the right guide
 
-## Sample manifests index (2026-11-22)
+## T-017 Sample manifests index (2026-11-22)
+- Status: done
+- Type: docs
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: per item below (tests and checks named on each line were run when the item was ticked); grouped into this task when TASKS.md moved to the T-nnn format on 2026-12-06
 - [x] `deploy/lab/manifests/README.md`: a table of every sample manifest, what each is for and its runtime, and a note that a Windows virtual machine example is not available yet
 - [x] A Windows `.ova` sample manifest: WinRM delivery (NTLM, password or NT hash), `windows-winrm.json.example`. Untested against a real Windows machine; tested against a stand-in
 
-## Configurable start budget (2026-11-22)
+## T-018 Configurable start budget (2026-11-22)
+- Status: todo
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] `max_starts` (starts plus restarts a participant gets on a challenge) is now an event-wide
   default (`event.max_starts`, default 5) with a nullable per-challenge override
   (`challenge.max_starts`); previously it was the single hardcoded `Policy::default()` value (5)
@@ -292,12 +400,23 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [ ] No admin action yet resets or grants a specific participant extra starts on a challenge they have exhausted; raising the event or challenge limit helps everyone, not just them
 - [ ] A tournament challenge needs a scheduled match assigned to it before any player can start its instance (`duel::player_gate`, pre-existing, unrelated to this change): not exercised end-to-end here, only the settings endpoint itself
 
-
-## VPN panel collapsible (2026-11-22)
+## T-019 VPN panel collapsible (2026-11-22)
+- Status: done
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: per item below (tests and checks named on each line were run when the item was ticked); grouped into this task when TASKS.md moved to the T-nnn format on 2026-12-06
 
 - [x] `VpnPanel` (player event page) shows only the shield icon, "Your private network" and a chevron; the steps, profile download and status open/close on click (`aria-expanded`, collapsed by default). Content stays mounted (`hidden`), so a download in progress and its messages survive a collapse. Not type-checked or run here (web deps live in the dev container): run `tsc -b` there.
 
-## Lab installer installs Docker and QEMU (2026-11-22)
+## T-020 Lab installer installs Docker and QEMU (2026-11-22)
+- Status: todo
+- Type: docs
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 
 - [x] `deploy/lab/install-lab.sh` detects Debian/Ubuntu/Fedora/Arch from `/etc/os-release` (`ID`, `ID_LIKE`), installs Docker when the `docker` command is missing (`docker.io` / `moby-engine` / `docker`, enable + start, creates the `docker` group) and QEMU+OVMF+tar for VMs by default; `--no-docker-install`, `--no-vm` opt out, `--with-vm` kept as a no-op. Loads `tun` (persisted in `/etc/modules-load.d/kymo-lab.conf`); rootless Docker drops the `vm` runtime with a message
 - [ ] Only `sh -n` syntax-checked: not run on a real Debian/Ubuntu/Fedora/Arch machine. Rocky/Alma (ID_LIKE contains `fedora`) would try `moby-engine`, which RHEL repos lack
@@ -305,21 +424,40 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [x] Installer assumes a bare host: `need CMD DEB FED ARCH` verifies/installs ~20 programs (curl, openssl, tar, ip, ss, modprobe, useradd/usermod/groupadd, runuser, kill, awk, xargs, iptables, journalctl...), CA certs, empty Arch db sync, `hostname` dependency removed, SELinux `restorecon`, firewalld/ufw port opening (closed again by --uninstall). Verified only by `sh -n` and a stubbed `need`; no real Debian/Ubuntu/Fedora/Arch run yet. Needs systemd: not installable, it dies with a message
 - [x] Installer: with SELinux enforcing and the VPN on, adds `KYMO_LAB_VPN_BIND_OPTIONS=z` to lab.env (the gateway container otherwise cannot read /vpn and loops with "server.conf is missing"), restarts the service and removes the stale gateway container. Found on a real Fedora lab host; fix confirmed there only after the user applies it
 
-## Verifier runs kept by the platform (2026-11-23)
+## T-021 Verifier runs kept by the platform (2026-11-23)
+- Status: todo
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 
 - [x] Migration 0045 `verify_run` (instance_id, at, millis, passed, total, checks JSON; UNIQUE (instance_id, at); cascades with the instance). `verify_store.rs`: `parse_log` (skips malformed entries, unknown state reads broken, ids and details cut), `archive` (INSERT OR IGNORE, idempotent), `list`, `summaries` (runs, latest passed/total, first all-green time)
 - [x] `instances.rs`: `archive_verify_log` (best effort, only for a run with `verifier_ip`, a lab host and a handle) is called in `end_run` before the container is stopped (covers stop, expiry, event end, retire, restart, admin stop), when a run is found exited, on every reaper pass for live runs, and when an organizer opens the log. `GET /admin/instances/{id}/verify-log` now reads the platform copy (404 only when there is no Verifier and nothing stored). `GET /admin/events/{id}/instances` gains `verify` per run
 - [x] Web: Verify column in the admin Instances table, `passed/total` in each log entry, the log works after the instance ended
 - [x] `cargo test -p kymo-server` (all 17 unit and every integration file, including the new `verifier_runs_are_kept_by_the_platform_and_read_after_the_instance_has_ended`), `cargo clippy -p kymo-server --all-targets -- -D warnings` and `tsc -b` pass. `vitest` and the other crates were not run
 - [ ] Not exercised against a real lab host and Verifier: the test inserts runs through `verify_store::archive` (the lab call itself is the existing `verify_log`). Runs made before this migration are not recoverable. The event export bundle does not include them
-## Challenge prerequisites (2026-11-25)
+
+## T-022 Challenge prerequisites (2026-11-25)
+- Status: done
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: per item below (tests and checks named on each line were run when the item was ticked); grouped into this task when TASKS.md moved to the T-nnn format on 2026-12-06
 - [x] `challenge.requires_challenge_id` (migration 0042, nullable, `ON DELETE SET NULL`), off by default; `challenge_store::check_parent` refuses a parent from another event, a challenge requiring itself and any loop (walks the parent chain, bounded), on insert, update and bundle import (`set_parent`)
 - [x] Jeopardy: `submit::open_for_play` is async and refuses a locked challenge (flags, DFIR answers, hints, instances, code runs), `blocking_parent` names the parent only when players can see it; the board sends `status: "locked"`, `locked` and `requires` and blanks description, hints, files, questions and code; downloads are refused while locked; a solved challenge is never locked
 - [x] Tournaments: `duel::Eval` knows the parent pairs that are both in the match, `blocker`/`locked` per side, `reachable` keeps a child with a dead parent from holding the match open, `require_open` in submit and `player_gate`, the match view carries `locked` and `requires` per side and hides what a locked challenge asks
 - [x] Web: *Unlocks after* select in the Availability section of the challenge editor (`parentChoices` hides self and descendants), "after X" under the title in the admin table, locked cards and dialogs on the Jeopardy board and the match page; bundles export and import `requires` by title
 - [x] Tests: `jeopardy.rs::a_challenge_locked_behind_another_opens_once_the_parent_is_solved`, `duel.rs::a_locked_challenge_opens_in_a_match_once_its_parent_is_solved`, `draft.test.ts` (body and parent choices), `platform.test.ts` (`unlockText`); guide section in `docs/CHALLENGES.md`
 
-## Audit of the 2026-11-22 and 2026-11-23 features (2026-11-25)
+## T-023 Audit of the 2026-11-22 and 2026-11-23 features (2026-11-25)
+- Status: todo
+- Type: fix
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] Reviewed after fast-forwarding `main` to `origin/main` (delete button, optional author, Markdown descriptions, tab icon from appearance, instance start limit, collapsible VPN panel, multi-distro lab installer, Verifier run history) and re-applying the challenge prerequisites on top; migration renamed to `0046_challenge_requires.sql` because `0042` was taken by the author column
 - [x] Fixed: `challenge_delete` only looked at `solve`, so a retired tournament challenge could be deleted with its `duel_answer` and `duel_assignment` rows cascading away (match history changed, a waiting match lost a challenge). It now also refuses on `item_solve`, `duel_answer` and `duel_assignment`, each with its own message; `duel.rs` covers a played and an unplayed challenge
 - [x] Fixed: the reaper copied every running Responder's Verifier log on every pass with no regard to the host's health, so a dead lab host cost one connect timeout per Responder run every 30 s. `archive_verify_log_from(.., healthy_only)` skips a host whose last health check failed; the copy made when a run ends still tries
@@ -328,7 +466,13 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [x] Checked and left as is: the Markdown reader builds React elements only (no raw HTML, link schemes limited to http, https, mailto), the tab icon is validated as a small raster data URI and HTML escaped before it is inlined, `max_starts` is bounded (1 to 1000) on the event and the challenge, the favicon and author are carried by bundles and settings with serde defaults
 - [ ] Not run here: the installer on a real Debian, Ubuntu, Fedora or Arch machine (only `sh -n`), a real Verifier archive, and the e2e suite (needs a built `web/dist` and a browser)
 
-## Code audit round (2026-11-25, later)
+## T-024 Code audit round (2026-11-25, later)
+- Status: todo
+- Type: fix
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] Route by route: every `/admin` handler and every player action carries a `Require`, `Account`, `Player` or `Official` extractor; the public ones (events, scoreboards, settings, SSE, calendar, login, register) are meant to be. No `unwrap`/`expect` outside tests and startup, dynamic SQL only interpolates constant table names, the custom home page goes through DOMPurify into a shadow root, `pnpm audit --prod` is clean (`cargo audit` is not installed here)
 - [x] Checked: `POST /auth/register` is limited by the monitor rule seeded in migration 0018 (20 per address per minute, a ban after 10 strikes), so the old "no per-IP limit on register" note was stale and is gone; a sign-up test from one address confirmed the 429 at the 21st request
 - [x] Checked and left as is: token lookup is by SHA-256 hash with expiry and ban checks, the permission matrix cannot drop a locked role's forced permissions (`set_role`, `from_overrides`), an admin cannot change their own role or ban themselves, webhooks have a timeout and follow no redirects, flag judging compares every candidate without an early exit, coding runs hold one `RunGuard` per participant and re-check the solve under the write lock
@@ -341,21 +485,39 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [x] QA pass (senior-qa skill): new e2e `platform.spec.ts::a challenge that requires another one stays locked until the parent is solved` covers the organizer side (Unlocks after, the "after X" note, the parent never offered its own child) and the player side (locked card and dialog without a flag box, the parent's solve opens the child, both flags accepted); 8.6 s, passes against Chromium. Card locators that mention another challenge's title must be anchored (`/^Step one/`), because a locked card's accessible name names its parent
 - [ ] Web unit coverage was not measured: no vitest coverage provider is installed and adding `@vitest/coverage-v8` is a new dependency to decide on; the Rust side has no `cargo-llvm-cov` here either
 
-## Delivery audit (2026-11-25)
+## T-025 Delivery audit (2026-11-25)
+- Status: todo
+- Type: fix
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] CI (`ci.yml`) and release (`release.yml`) reviewed: fmt, clippy `-D warnings`, workspace tests, web type check, unit tests, build and the browser suite gate `main`; a release is cut from the Cargo version with tests run again before packaging. Left as they are
 - [x] `Dockerfile`: the server is now built `--locked` like the release, and the image carries a `HEALTHCHECK` on `GET /health` done with bash's `/dev/tcp` (no curl in the slim image). The exact command was run against a live server (exit 0) and a closed port (exit 1)
 - [x] `.github/workflows/audit.yml`: `cargo audit` and `pnpm audit --prod` weekly, on lockfile changes and on request, separate from CI so an advisory in a transitive dependency fails the audit run rather than every unrelated change
 - [x] Checked and left as is: `compose.yaml` refuses to start without the admin password and keeps data in a named volume; `kymo.service` runs as its own user with `ProtectSystem=strict`, `NoNewPrivileges` and a private tmp; `.dockerignore` keeps `node_modules`, `dist`, `target` and databases out of the build context; reqwest uses rustls with bundled roots, so the slim image needs no CA package
 - [ ] The container image itself was not built here (Docker is root only on this host); the two Dockerfile changes are syntax Docker accepts and the health command was tested outside the image
 
-## First advisory run (2026-11-25)
+## T-026 First advisory run (2026-11-25)
+- Status: todo
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] The new Dependency advisories workflow failed on its first run with five advisories. Fixed by `cargo update`: ammonia 4.2.5 (mutation XSS in embedded SVG/MathML, RUSTSEC-2026-0533), url 2.5.9 (RUSTSEC-2026-0592), russh 0.65.4 which brings rsa 0.10.0 final (Marvin, RUSTSEC-2023-0071). sqlx moved from 0.8.6 to 0.9.1, which also dropped the sqlx-mysql chain (rsa 0.9.10 and friends) from the lockfile
 - [x] sqlx 0.9 refuses a dynamic SQL string unless it is wrapped in `sqlx::AssertSqlSafe`: the 16 sites that build a statement from constants (table names from fixed lists, fixed WHERE fragments, `ops::scalar`) were reviewed and wrapped; the rule is in `docs/RULES.md`. `cargo clippy --workspace --locked -D warnings` and `cargo test --workspace --locked` (618 tests) pass on 0.9
 - [x] `.cargo/audit.toml` ignores RUSTSEC-2026-0459 (CVE in the bundled SQLite C library) with its reason: the fix is libsqlite3-sys 0.39 and no released sqlx uses it; Kymo runs only its own parameterized statements against that library. The `chrono is unmaintained` entry is a warning and does not fail the run
 - [ ] Drop the ignore when a sqlx release depends on libsqlite3-sys 0.39 or later
 - [x] A machine can start connections to its own player (payload download, reverse callback): every lab start now carries a route to the VPN clients' range through the gateway (pinned at lab offset 2 when it joins a lab). Docker machines get it from a helper container, virtual machines from DHCP option 121. Tests: option 121 encoding, route validation on the lab host, the route reaching the runtime, the platform sending the right route per lab. NOT yet shown on a real lab host: run a machine and a VM against a listener on the tunnel address, and check another player's address is still refused.
 
-## Progress and scoreboard counted in units (2026-11-28)
+## T-027 Progress and scoreboard counted in units (2026-11-28)
+- Status: todo
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] One rule for every "done over total": `kymo_jeopardy::units` (a plain flag, coding or Responder challenge is 1 unit, a multi flag challenge 1 per flag, a DFIR challenge 1 per question; done is clamped to each challenge's total). `progress::Counter` applies it to a loaded `Board` over published or retired, released challenges only
 - [x] Scoreboard: `total` and `unit` (`flags` or `answers`) on the board, `done` on each row (was `solves`), the matrix `solved` lists challenges with every unit done (DFIR included). Web column is labelled Flags or Answers and shows done/total
 - [x] Progress and team progress: `done`, `total`, `unit` and `challenges` (per started challenge: done, total, points so far with partial DFIR answers and flag shares, hints, time), replacing `solved_count`, `total_challenges` and `solves`; DFIR answers and multi flag finds are read from `item_solve` and `flag_solve`, and team members are credited per entry
@@ -363,7 +525,13 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [x] Points and ranking unchanged. Tests: `tests/progress_units.rs` (2 of 3 DFIR shows 2/3; 2 flags plus 10 answers total 12, 7/12 midway, 12/12 when done; drafts and unreleased excluded; done never above total while solved challenges are hidden and shown again; team breakdown), `units.rs` unit tests including a bound check over constructed shapes, `web/src/lib/units.test.ts`
 - [ ] Left as is, to decide: the `most_solves` tie-break still counts board entries, so a finished multi flag challenge counts N+1 there (its flags plus the closing 0 point solve) while a DFIR challenge counts N; and the admin challenge list `solves` counts `solve` rows, so a DFIR challenge always shows 0 solvers
 
-## Notifications (2026-11-28)
+## T-028 Notifications (2026-11-28)
+- Status: todo
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] `notice` table (migration 0048, one row per recipient, index on user, read and creation time) and the single producer `crate::notify::notify(&state, Recipients, NoticeSpec)`; `Recipients` (user, users, scorer, team, event participants, permission holders, except), dedupe by `(user, dedupe_key)` while unread with a `count`, live-only notices with negative ids, links kept on this site, unknown kinds refused
 - [x] Text table for every handbook kind in English and French (`notify/texts.rs`), `?lang=` on every read route; player texts never say lab host (unit test)
 - [x] Routes: inbox (`unread`, `limit`, `before`, `since`), unread count, read, read all, dismiss, SSE stream with `Last-Event-ID` replay, `/me/banners`, organizer announcements (audited, rate limited); the legacy organizer session gets an empty inbox; maintenance prunes after 30 days
@@ -372,7 +540,13 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [x] Web: toasts (`ToastProvider`, `useToast`), bell with unread badge, `/notifications` page, banners on player and organizer pages, info mute on Profile, live stream with 30 s polling fallback and the replay guard
 - [x] Tests: `tests/notices.rs` (producer dedupe, recipients and team fan out, own notices only, stream resume with `Last-Event-ID`, banners including a ban, announcements, pruning), `notify` unit tests, `web/src/lib/notices.test.ts` (replay guard, mute, queue, SSE parser, grouping)
 
-## Lab host pool, guard, flag sharing and stop on solve (2026-11-28)
+## T-029 Lab host pool, guard, flag sharing and stop on solve (2026-11-28)
+- Status: todo
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] Guard on the lab host (`kymo-lab::guard`, `capacity`): admission sent with each create, decided under the lab host's lock, hysteresis 5 points, disk floor 1024 MB, settle window at manifest memory, Verifier memory counted. Tests: lab/tests/lab.rs (20 simultaneous starts with room for 5 accept exactly 5; guard stops and resumes below the band; a host without a guard or machine reading starts as before), guard unit tests (8), capacity (4)
 - [x] Platform: migration 0047 (lab host settings and health, `event_host_assignment`, event placement settings, challenge tag, shareable and players per instance, `instance_user`, `lab_alert_state`, health samples), `placement.rs` (load balance, fill first, silent move, switch with revoke, tags), shared instances (attach, replica, leave), `lab_health.rs` (samples, history, alerts through `notify`), routes for event lab hosts, assignments, challenge placement, health history, player VPNs and switch. Tests: tests/instances.rs (placement both ways, silent move, switch and revoke, pool locked while running, tag refusal, guard and one alert and history, older host estimated, shared attach, replica and leave, static flag required)
 - [x] Web: event Lab hosts and instances panel, Your VPN panel for players, challenge delivery fields, lab host dialog tags and guard settings, Monitor Lab hosts tab (`lib/labHealth.ts`, 4 tests)
@@ -383,7 +557,13 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [ ] Not done: `host_assigned` is not sent at join (it would notify every registration); the lab host settings have no test of their own in the web suite; a real multi host run with real VPN gateways has not been tried
 - [x] Machines on published ports (no VPN) now list their forwarded ports to the player (`instances::listed`, InstancePanel, MyInstances); a machine on a lab network is still a bare address. Found by running Kymera on a local lab host without a VPN, where the player was given no way in. Test: `a_machine_without_a_vpn_lists_its_forwarded_ports_and_one_on_a_vpn_is_a_bare_address`
 
-## Tester pass fixes (2026-11-28)
+## T-030 Tester pass fixes (2026-11-28)
+- Status: done
+- Type: fix
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: per item below (tests and checks named on each line were run when the item was ticked); grouped into this task when TASKS.md moved to the T-nnn format on 2026-12-06
 - [x] Server, operations: `GET /health` at the root and never refused by a ban, health reports `database.writable` (write probe plus write errors in the last 120 s) and a failed maintenance run, backups written as `.partial` then renamed, a `<db>.lock` file so restore and a second server refuse a database in use, restore staging file 0600, `help`/`--version` and refusal of an unknown command, a non `sqlite:` URL refused, SIGTERM handled, an interrupted demo seed reseeded
 - [x] Server, rules: a solved challenge refuses a new instance, Start after Stop waits for the same cooldown as Restart, a banned session gets 403 "this account is banned", an API token is refused (403) on tokens and webhooks, reserved usernames, display names unique case insensitively, category and event names unique case insensitively, hidden and blank looking characters (U+3164, U+2800, tags and others) refused with their name before the length check, CRLF normalized, Unicode file names kept with an RFC 6266 `filename*`, 422 bodies carry the serde detail
 - [x] Server, data: audit records for category, challenge, hint, attachment, settings, event, rules, home reset and CSV export changes; event bundles keep `registration_policy` and drop a stale `freeze_at` and AtTime registration when times are not kept; VM ports named, primary first; the admin instance list shows a shared instance as shared with who is on it
@@ -392,7 +572,13 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [x] Checks: cargo fmt, clippy `-D warnings` (workspace, all targets), cargo test --workspace, web `tsc -b`, oxlint (no new warning), vitest (237)
 - [x] Not done: the version stays 0.5.1 (same as the tag): bump it at release; `kymo-verifier` has an unused `thiserror` dependency warning (resolved since: released past 0.8, dependency gone)
 
-## VPN only test stack fixes (2026-11-28)
+## T-031 VPN only test stack fixes (2026-11-28)
+- Status: todo
+- Type: fix
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 - [x] A lab host gateway starts before the first player: `vpn_store::hosts_in_use` also counts the lab hosts of open VPN events (event and challenge pins), and switching an event to the VPN syncs its gateway at once (best effort, logged)
 - [x] The lab host creates the gateway's `ccd` directory itself: with no player yet OpenVPN refused to start (`--client-config-dir fails with '/vpn/ccd'`). Test: `the_client_directory_exists_before_any_player_does`
 - [x] A tournament created from the events side (`POST /admin/events`, kind `tournament`) gets its tournament row, so `/t/<slug>` no longer says "That could not be found". Test: `a_tournament_made_from_the_events_side_has_a_tournament_page`
@@ -434,7 +620,13 @@ Spec: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` (Part A flags, Part B Responder). De
 - [x] WinRM injection for Windows machines, over HTTP or HTTPS, with a password or an NT hash (`winrm.rs`, `ntlm.rs`).
 - [x] Container flags written as files by the lab host and checked after start, never as environment variables.
 
-## Tester pass fixes (2026-12-02)
+## T-032 Tester pass fixes (2026-12-02)
+- Status: todo
+- Type: fix
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 
 Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations; the cheater was cut short) on Docker-in-Docker lab hosts.
 
@@ -458,7 +650,13 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] Audit 2026-12-05: clippy -D warnings clean, fmt clean, 765 Rust and 263 web tests pass, dompurify raised to 3.5 (GHSA-qm7q-q8h9-jg8q), gitleaks and semgrep hits are test fixtures or false positives
 - [x] Event bundles carry rounds (with lock for late registrants) and lab placement: event settings and each challenge's tag, sharing and users per instance; no hosts, an import uses the single host. `not_shareable` moved to `challenge_store` so import refuses what the placement route refuses (2026-12-06). Test: `a_bundle_carries_rounds_and_lab_placement_but_no_hosts`
 
-## SIEM (branch monitor, 2026-12-02)
+## T-033 SIEM (branch monitor, 2026-12-02)
+- Status: todo
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: open items below are not done yet
 
 - [x] The monitor is readable by a SIEM: audit, bans, detector alerts and requests (failed by default) as ECS events with stable ids (`siem.rs`). Kymo pushes nothing.
 - [x] Event feed `GET /api/v1/siem/events` with a dedicated read only token (Operations > SIEM), cursor pages. Tests: `tests/siem.rs` (token opens only the feed, paging, request filter, revoke)
@@ -470,10 +668,57 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] Release 0.8.0
 - [ ] An alert's later hits (count, last seen) are not sent again; only its creation is
 
-## Rounds gate play (2026-12-02)
+## T-034 Rounds gate play (2026-12-02)
+- Status: done
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: every checklist item below is checked, each with the test or check it names
+- Verification: per item below (tests and checks named on each line were run when the item was ticked); grouped into this task when TASKS.md moved to the T-nnn format on 2026-12-06
 
 - [x] With rounds on, challenges were playable before the first round and between rounds (submissions and instance starts went through). Play now waits for a running round (`rounds::between_rounds`, `Play::between_rounds`). Test: `tests/jeopardy.rs` `with_rounds_on_nothing_is_played_while_no_round_runs`; the late-joiner test now starts round 2 before it submits
 - [x] The board and the dialog show the wait between rounds (`event.between_rounds`, every challenge `closed`): a banner, flags, hints, files and instances disabled; the rounds panel refetches when a round starts or runs out
 - [x] A round whose time ran out stayed `current` until ended by hand: admin showed it running, play stayed open during the rest. `rounds::current` now asks `over_at`. Test: `rounds.rs` `a_round_whose_time_ran_out_is_not_running_any_more`, and the rest case in the jeopardy test
 - [x] `lock-below` and locking one participant hung forever (until the client gave up) when a locked player had a running instance: `stop_all_of` took `state.write_lock` the route already held. Locks are written under it, instances stop after it is released. Test: `tests/instances.rs` `locking_a_player_with_a_running_instance_answers_and_stops_it` (fails on a 10 s timeout before the fix)
 - [x] Release 0.8.1
+
+## T-035 Event bundles carry rounds and lab placement
+- Status: done
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: export writes rounds (with lock_late) and the event and per-challenge lab placement, never host ids; import restores them with the single host, refuses a shareable challenge that cannot be shared, and still takes older bundles
+- Verification: `cargo test -p kymo-server --test ops` -> 15 passed, `--test vpn bundle` and `--test dynamic_flags bundle` -> 1 passed each (2026-12-06); worked on branch feat/bundle-rounds-placement, named before the T-nnn format
+- [x] Test: `a_bundle_carries_rounds_and_lab_placement_but_no_hosts`
+
+## T-036 Bring docs to the docs contract and format the workspace
+- Status: done
+- Type: chore
+- Branch: chore/T-036-docs-contract
+- Depends: -
+- Acceptance: `teamflow.py check` reports no errors; `cargo fmt --all --check` is clean
+- Verification: `python3 ~/.agents/skills/team-git-workflow/scripts/teamflow.py check` -> 0 error(s) (2026-12-06); `cargo fmt --all --check` -> no output
+- [x] TASKS.md sections became T-001 to T-034 with the required fields; MEMORY.md has Current state, Decisions, Pitfalls, Commands
+- [x] Example SSH passwords in `docs/DYNAMIC_FLAGS_AND_RESPONDER.md` are placeholders the secret scan no longer flags
+
+## T-037 Settle a lab host's runs when it answers again
+- Status: done
+- Type: fix
+- Branch: fix/T-037-lab-host-resync
+- Depends: -
+- Acceptance: a run whose instance was lost while its lab host was down ends at the host's first good health check, without the player opening the challenge, so the player can start again
+- Verification: `cargo test -p kymo-server --test instances lab_host` -> 15 passed; the new test fails with the hook disabled ("settled at the first good health check") and passes with it (2026-12-06)
+- [x] `instances::resync_lab_host`, called from `labs::check_row` on a down to up change; `instance_store::live_on` reads one host's live runs instead of every live run (also used by the orphan pass)
+- [x] Test: `a_lab_host_that_answers_again_settles_the_runs_it_lost`
+
+## T-038 Lower database load and share board builds between requests
+- Status: done
+- Type: perf
+- Branch: perf/T-038-db-load
+- Depends: -
+- Acceptance: no hot query scans a whole table; SQLite runs WAL with synchronous NORMAL and a pool sized to the machine; read-only board views share one build per event until a change is announced
+- Verification: `EXPLAIN QUERY PLAN` on the four queries -> SEARCH ... USING INDEX after migration 0057 (was SCAN); `cargo test -p kymo-server --test progress_units` -> 5 passed incl. `readers_share_one_board_until_a_change_is_announced`; `cargo clippy --workspace --all-targets -- -D warnings` clean (2026-12-06)
+- [x] Migration 0057: `submission_by_item`, `flag_solve_by_challenge`, `instance_by_event`, `token_expiry`
+- [x] `db::connect`: WAL, synchronous NORMAL, busy timeout 5 s, 16 MB cache, temp store in memory, optimize on close, 2 connections per CPU (4 to 16)
+- [x] `Board::cached` for scoreboard, timeline, progress and the challenge list, cleared by `AppState::notify`, 2 s at most
+

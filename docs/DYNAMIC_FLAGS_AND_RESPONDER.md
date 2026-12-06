@@ -133,7 +133,7 @@ Rate limit and the attempt cap are **per challenge**, shared by all its flags, b
   "port": 22,
   "user": "root",
   "ssh_key": "/etc/kymo-lab/keys/b2r.key",
-  "ssh_password": "optional-password",
+  "ssh_password": "<set-when-no-key>",
   "sudo": false,
   "flags": [
     { "name": "user", "path": "/home/ctf/user.txt", "owner": "ctf:ctf", "mode": "0640" },
@@ -384,7 +384,7 @@ A directory, for example `/etc/kymo-lab/verifiers/ghost-files/`, holds one `veri
   "min_interval_secs": 20,
   "run_timeout_secs": 90,
   "target": {
-    "ssh": { "port": 22, "user": "verify", "key": "keys/verify.key", "password": "optional", "sudo": true }
+    "ssh": { "port": 22, "user": "verify", "key": "keys/verify.key", "password": "<set-when-no-key>", "sudo": true }
   },
   "checks": [
     {
