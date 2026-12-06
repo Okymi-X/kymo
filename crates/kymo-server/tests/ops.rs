@@ -1141,3 +1141,35 @@ async fn a_tournament_made_from_the_events_side_has_a_tournament_page() {
     assert_eq!(status, StatusCode::OK, "{t}");
     assert_eq!(t["name"], "Side Cup");
 }
+
+/// Served over HTTPS by Kymo itself: browsers are told to stay on HTTPS when the operator's own
+/// certificate is used, and the local authority is offered at /ca.crt. Behind a proxy neither
+/// header nor file is there.
+#[tokio::test]
+async fn https_adds_hsts_and_offers_the_local_authority() {
+    let w = World::new(None).await;
+    let get = |app: Router, uri: &'static str| async move {
+        app.oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    };
+    let plain = get(w.app.clone(), "/health").await;
+    assert!(plain.headers().get("strict-transport-security").is_none());
+    assert_eq!(
+        get(w.app.clone(), "/ca.crt").await.status(),
+        StatusCode::NOT_FOUND
+    );
+
+    let secured = kymo_server::router(w.state.clone().with_https(kymo_server::state::Https {
+        hsts: true,
+        ca_pem: Some("-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n".into()),
+    }));
+    let page = get(secured.clone(), "/health").await;
+    assert_eq!(
+        page.headers()["strict-transport-security"],
+        "max-age=31536000"
+    );
+    let ca = get(secured, "/ca.crt").await;
+    assert_eq!(ca.status(), StatusCode::OK);
+    assert_eq!(ca.headers()["content-type"], "application/x-x509-ca-cert");
+}

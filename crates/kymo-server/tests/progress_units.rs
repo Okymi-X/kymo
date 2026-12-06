@@ -663,5 +663,8 @@ async fn readers_share_one_board_until_a_change_is_announced() {
     assert!(std::sync::Arc::ptr_eq(&first, &second), "one build shared");
     c.state.notify(&c.slug);
     let third = Board::cached(&c.state, &event).await.unwrap();
-    assert!(!std::sync::Arc::ptr_eq(&first, &third), "rebuilt after a change");
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &third),
+        "rebuilt after a change"
+    );
 }
