@@ -30,7 +30,8 @@ It is a Rust API with a React interface and SQLite storage, built into one binar
 | --- | --- |
 | [Challenge guide](docs/CHALLENGES.md) | Coding challenges judged automatically, dynamic flags, several flags, Responder challenges, cheating detection and disqualification |
 | [Lab host guide](docs/LAB_HOST.md) | Docker and Podman instances, separate lab hosts, virtual machines, manifests, the lab API and its security |
-| [Operations guide](docs/OPERATIONS.md) | The monitor and alerts, deploying, Docker, backups, the private VPN per player |
+| [Operations guide](docs/OPERATIONS.md) | The monitor and alerts, deploying, Docker, backups, HTTPS (own certificate, local authority, Let's Encrypt), local DNS, the private VPN per player |
+| [Sample data](docs/DEMO.md) | The sample accounts and events `seed-demo` creates |
 | [Design of dynamic flags and the Responder](docs/DYNAMIC_FLAGS_AND_RESPONDER.md) | The full design, protocol and security reasoning |
 | [Architecture](docs/ARCHITECTURE.md) and [Product notes](docs/PRD.md) | How the pieces fit, and what Kymo is for |
 | [Sample manifests](deploy/lab/manifests) and [Verifier template](deploy/lab/verifiers/template) | Files to copy when you add a challenge machine, a judge language or a Responder |

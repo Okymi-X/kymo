@@ -772,3 +772,14 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] `kymo_vpn::VpnDns`, `server_conf(.., dns)`, `firewall_script(.., dns)`, `KYMO_VPN_DNS`, `KYMO_VPN_DNS_DOMAIN`
 - [x] `acme.rs`, `Source::Acme`, challenge route on the plain HTTP router, `KYMO_TLS_ACME_EMAIL`, `KYMO_TLS_ACME_DIRECTORY`
 - [ ] Not run: a live order against Let's Encrypt staging (needs a public name and port 80 from the internet); a real OpenVPN 2.6 client resolving through the tunnel
+
+## T-043 Clean docs
+- Status: done
+- Type: chore
+- Branch: chore/T-043-clean-docs
+- Depends: -
+- Acceptance: no obsolete planning file in docs/; every guide reachable from the README
+- Verification: `teamflow.py check` -> 0 errors (2026-12-06)
+- [x] Removed `docs/PROMPT.md`: its backlog (tournament challenges, DFIR, participants, Manage Events, Ladder chart) was delivered, see the PROMPT items above; the text stays in git history
+- [x] README links `docs/DEMO.md` and mentions HTTPS and local DNS in the operations row
+
