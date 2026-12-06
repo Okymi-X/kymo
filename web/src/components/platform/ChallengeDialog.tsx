@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check, Download, Hourglass, Lightbulb, Lock } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { platform } from '../../api/platform'
+import { ownRefreshDone } from '../../api/platformHooks'
 import type { PlayerChallenge, SubmitResult } from '../../api/platformTypes'
 import { flagProgress } from '../../lib/flags'
 import { fileSize, flagHint, unlockText, verdictText } from '../../lib/platform'
@@ -75,6 +76,8 @@ function QuestionForm({ slug, challengeId, itemId, label, locked, refresh }: { s
 export function ChallengeDialog({ slug, challenge, category, vpn = false, labHost = null, roundLocked = false, betweenRounds = false, onClose }: Props) {
   const client = useQueryClient()
   const refresh = () => {
+    // This refresh fetches the newest board, so a reload still waiting on the event stream is not needed.
+    ownRefreshDone(slug)
     void client.invalidateQueries({ queryKey: ['challenges', slug] })
     void client.invalidateQueries({ queryKey: ['scoreboard', slug] })
     void client.invalidateQueries({ queryKey: ['progress', slug] })

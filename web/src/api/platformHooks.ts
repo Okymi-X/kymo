@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { session, useSignedIn, useWho } from './client'
+import { createCoalescer, type Coalescer } from '../lib/coalesce'
 import { platform } from './platform'
 import type { Permission } from './platformTypes'
 
@@ -35,19 +36,46 @@ export const useMyTeam = (needed = true) => {
   })
 }
 
-/** Refetches the board and scoreboard whenever the server reports a solve in this event. */
+/** How long a page waits before reloading after the server says the board changed. A solve
+ *  by someone else is not urgent, and a page that reloaded for each of them would, with a few
+ *  hundred players open, ask the server for the same board hundreds of times a second. The
+ *  challenge list is the costly one, so it waits longest; the scoreboard people watch comes
+ *  sooner. Each page picks its own moment inside the range, so they do not all ask at once. */
+const BOARD_DELAY_MS = { minMs: 10_000, maxMs: 15_000 }
+const SCORE_DELAY_MS = { minMs: 5_000, maxMs: 8_000 }
+
+const gates = new Map<string, Coalescer[]>()
+
+/** The page just refreshed because of something its own player did (a flag, a start). That
+ *  refresh already fetched the newest board, so a reload still waiting for the stream is dropped. */
+export function ownRefreshDone(slug: string) {
+  for (const gate of gates.get(slug) ?? []) gate.cancel()
+}
+
+/** Refetches the board and scoreboard after the server reports a change in this event, grouped
+ *  so a burst of solves costs one reload. A player's own actions refresh at once elsewhere. */
 export function useEventStream(slug: string, enabled: boolean) {
   const client = useQueryClient()
   useEffect(() => {
     if (!enabled) return
-    const source = new EventSource(`/api/v1/events/${encodeURIComponent(slug)}/stream`)
-    source.addEventListener('update', () => {
-      void client.invalidateQueries({ queryKey: ['challenges', slug] })
+    const board = createCoalescer(() => void client.invalidateQueries({ queryKey: ['challenges', slug] }), BOARD_DELAY_MS)
+    const scores = createCoalescer(() => {
       void client.invalidateQueries({ queryKey: ['scoreboard', slug] })
       void client.invalidateQueries({ queryKey: ['timeline', slug] })
       void client.invalidateQueries({ queryKey: ['progress', slug] })
+    }, SCORE_DELAY_MS)
+    gates.set(slug, [board, scores])
+    const source = new EventSource(`/api/v1/events/${encodeURIComponent(slug)}/stream`)
+    source.addEventListener('update', () => {
+      board.request()
+      scores.request()
     })
-    return () => source.close()
+    return () => {
+      source.close()
+      board.cancel()
+      scores.cancel()
+      if (gates.get(slug)?.[0] === board) gates.delete(slug)
+    }
   }, [slug, enabled, client])
 }
 

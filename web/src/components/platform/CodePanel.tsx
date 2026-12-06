@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Play } from 'lucide-react'
 import { useState, type KeyboardEvent } from 'react'
 import { platform } from '../../api/platform'
+import { ownRefreshDone } from '../../api/platformHooks'
 import type { PlayerChallenge } from '../../api/platformTypes'
 import { Button, ErrorText, Select } from '../ui'
 import { CodeResult } from './CodeResult'
@@ -36,6 +37,7 @@ export function CodePanel({ slug, challenge, open }: { slug: string; challenge: 
     mutationFn: () => platform.runCode(slug, challenge.id, language, source),
     onSuccess: (r) => {
       if (r.correct) {
+        ownRefreshDone(slug)
         void client.invalidateQueries({ queryKey: ['challenges', slug] })
         void client.invalidateQueries({ queryKey: ['scoreboard', slug] })
         void client.invalidateQueries({ queryKey: ['progress', slug] })

@@ -99,8 +99,24 @@ pub struct Https {
     pub ca_pem: Option<String>,
 }
 
-/// Per lab host: when it was asked and who was connected.
-pub type ConnectedCache = Mutex<HashMap<i64, (i64, Vec<String>)>>;
+/// Per lab host: when it was last asked, who was connected, and when it last answered.
+pub type ConnectedCache = Mutex<HashMap<i64, (i64, Vec<String>, i64)>>;
+
+/// One turn at a time per lab host for asking its gateway who is connected, so a crowd of
+/// players whose answer has just expired share one call instead of each making their own.
+pub type ConnectedFlights = Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>;
+
+/// At most one `update` reaches the browsers of an event in this long. Every solve still clears
+/// the cached boards at once, so a player's own refresh is never stale; only the push to the
+/// others is grouped, which keeps a burst of solves from making every open page reload for each.
+const UPDATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// When an event last pushed an `update`, and whether one more is waiting to go out.
+#[derive(Default)]
+pub struct UpdateGate {
+    last: Option<Instant>,
+    waiting: bool,
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -126,6 +142,8 @@ pub struct AppState {
     /// Who was connected to each gateway when it was last asked (host, when, common names), so
     /// many browsers polling cost a lab host one question every few seconds.
     connected: Arc<ConnectedCache>,
+    connected_flights: Arc<ConnectedFlights>,
+    update_gates: Arc<Mutex<HashMap<String, UpdateGate>>>,
     /// The last answer to an anonymous visitor of a public view, by request: when, body, type.
     public_cache: Arc<PublicCache>,
     /// Scoreboards built for read-only views, cleared by `notify`.
@@ -164,6 +182,8 @@ impl AppState {
             labs: Arc::default(),
             permissions: Arc::default(),
             connected: Arc::default(),
+            connected_flights: Arc::default(),
+            update_gates: Arc::default(),
             public_cache: Arc::default(),
             boards: Arc::default(),
             https: None,
@@ -217,6 +237,15 @@ impl AppState {
 
     pub fn connected_cache(&self) -> &ConnectedCache {
         &self.connected
+    }
+
+    /// The turn lock for asking one lab host's gateway who is connected.
+    pub fn connected_flight(&self, hid: i64) -> Arc<tokio::sync::Mutex<()>> {
+        let mut all = self
+            .connected_flights
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        Arc::clone(all.entry(hid).or_default())
     }
 
     pub fn vpn_setup(&self) -> Option<&VpnSetup> {
@@ -410,7 +439,69 @@ impl AppState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
-        let _ = self.events.send(slug.to_owned());
+        self.push_update(slug);
+    }
+
+    /// Tells the browsers of an event that its board changed: at once for the first change,
+    /// and for a burst, one more after the window closes. Each page then reloads once per
+    /// window instead of once per solve.
+    fn push_update(&self, slug: &str) {
+        let now = Instant::now();
+        let wait = {
+            let mut gates = self.update_gates.lock().unwrap_or_else(|e| e.into_inner());
+            let gate = gates.entry(slug.to_owned()).or_default();
+            match gate.last.map(|last| now.saturating_duration_since(last)) {
+                Some(since) if since < UPDATE_WINDOW => {
+                    if gate.waiting {
+                        return;
+                    }
+                    gate.waiting = true;
+                    Some(UPDATE_WINDOW - since)
+                }
+                _ => {
+                    gate.last = Some(now);
+                    None
+                }
+            }
+        };
+        let Some(wait) = wait else {
+            let _ = self.events.send(slug.to_owned());
+            return;
+        };
+        let (events, gates, owned) = (
+            self.events.clone(),
+            Arc::clone(&self.update_gates),
+            slug.to_owned(),
+        );
+        let later = async move {
+            tokio::time::sleep(wait).await;
+            if let Some(gate) = gates
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&owned)
+            {
+                gate.waiting = false;
+                gate.last = Some(Instant::now());
+            }
+            let _ = events.send(owned);
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(later);
+            }
+            Err(_) => {
+                // No runtime to wait in: send now rather than lose the update.
+                if let Some(gate) = self
+                    .update_gates
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(slug)
+                {
+                    gate.waiting = false;
+                }
+                let _ = self.events.send(slug.to_owned());
+            }
+        }
     }
 }
 
@@ -418,5 +509,54 @@ impl AppState {
 fn prune(failures: &mut VecDeque<Instant>, window: Duration) {
     while failures.front().is_some_and(|at| at.elapsed() > window) {
         failures.pop_front();
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    async fn state() -> AppState {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect_lazy("sqlite::memory:")
+            .unwrap();
+        AppState::new(pool, "a long enough password").unwrap()
+    }
+
+    fn count(rx: &mut broadcast::Receiver<String>) -> usize {
+        let mut n = 0;
+        while rx.try_recv().is_ok() {
+            n += 1;
+        }
+        n
+    }
+
+    #[tokio::test]
+    async fn a_burst_of_changes_reaches_the_browsers_as_two_updates() {
+        let state = state().await;
+        let mut rx = state.events.subscribe();
+        for _ in 0..40 {
+            state.notify("ndh");
+        }
+        // The first goes at once, so the player who just solved is not kept waiting.
+        assert_eq!(count(&mut rx), 1);
+        // The other 39 become one more, after the window.
+        tokio::time::sleep(UPDATE_WINDOW + Duration::from_millis(500)).await;
+        assert_eq!(count(&mut rx), 1);
+        // Quiet again: nothing further, and the next change goes out at once.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(count(&mut rx), 0);
+        tokio::time::sleep(UPDATE_WINDOW).await;
+        state.notify("ndh");
+        assert_eq!(count(&mut rx), 1);
+    }
+
+    #[tokio::test]
+    async fn each_event_has_its_own_window() {
+        let state = state().await;
+        let mut rx = state.events.subscribe();
+        state.notify("one");
+        state.notify("two");
+        assert_eq!(count(&mut rx), 2);
     }
 }
