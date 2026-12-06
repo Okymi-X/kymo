@@ -1,7 +1,7 @@
 # Memory
 
 ## Current state
-- 2026-12-06: main is 8 task merges ahead of origin/main, not pushed: T-035 bundles, T-036 docs contract, T-037 lab host resync, T-038 database load, T-039 built-in HTTPS and local DNS. Not run this session: Playwright e2e. Builds are limited (see the user's note): verify with `-j 2` and narrow tests.
+- 2026-12-06: main was pushed with 0.9.0 (T-045); earlier note: main was 8 task merges ahead of origin/main, not pushed: T-035 bundles, T-036 docs contract, T-037 lab host resync, T-038 database load, T-039 built-in HTTPS and local DNS. Not run this session: Playwright e2e. Builds are limited (see the user's note): verify with `-j 2` and narrow tests.
 
 ## Decisions
 - 2026-12-06 T-042: account guard lets only browsers that signed in before try a guarded account, instead of a hard lock, so an attacker cannot lock the owner out. ACME is hand-written over ring, reqwest, rcgen and x509-parser (all already compiled) rather than a new crate, to avoid a heavy new dependency tree. VPN DNS is split DNS and opt-in.

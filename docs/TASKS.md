@@ -793,3 +793,12 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] Existing sections moved under the contract headings one level down; nothing deleted
 - [x] ARCHITECTURE: overview with the current crate layout, interfaces, dependencies, deployment; DESIGN: workflows, states, decisions; PRD: scope, requirements, open questions taken from TASKS; RULES: engineering, security, testing, style, operations
 
+## T-045 Release 0.9.0
+- Status: done
+- Type: chore
+- Branch: chore/T-045-release-0.9.0
+- Depends: T-035, T-036, T-037, T-038, T-039, T-040, T-041, T-042, T-043, T-044
+- Acceptance: version 0.9.0 in Cargo.toml and Cargo.lock; main pushed so release.yml tests, builds and publishes v0.9.0
+- Verification: `cargo update -w --offline` refreshed the lockfile; release run checked with `gh run list` after the push (2026-12-06)
+- [x] Version bump and push
+
