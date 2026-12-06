@@ -733,7 +733,8 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] `dns.rs`: responder, private-only relay, configuration
 - [x] HSTS in `security_headers`, `/ca.crt` route, axum `http2`
 - [x] `deploy/kymo.env.example`, `deploy/kymo.service` (`CAP_NET_BIND_SERVICE`), `compose.yaml`, `docs/OPERATIONS.md`
-- [ ] Not done: VPN profiles do not push the DNS server (the tunnel only routes lab networks, so the resolver would be unreachable through it); DNS over TCP; ACME (Caddy covers it)
+- [x] DNS over TCP (T-041)
+- [ ] Not planned: VPN profiles pushing the DNS server (the tunnel only routes lab networks, so the resolver would be unreachable through it; players get it from the LAN's DHCP), ACME (Caddy covers it)
 
 ## T-040 Tell apart people sharing one public address
 - Status: done
@@ -746,5 +747,17 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] Sign in limit per browser (5/min) and per address (50/min) with `auth::LoginClient`; success clears only the browser's count (it used to clear the whole address)
 - [x] Web sends `x-kymo-device` on every call (`lib/device.ts`, `client.ts` `baseHeaders`, notice stream)
 - [x] `request_log.device` (migration 0058), `GET /admin/monitor/addresses/{ip}`, shared address note under the ban form
-- [ ] Not done: detectors still group anonymous visitors by address (they never ban an address, only raise alerts); per account sign in limit (left out so nobody can lock a known account by guessing at it)
+- [x] Detector alerts on an anonymous address say how many browsers shared it (T-041)
+- [ ] Not planned: per account sign in limit (left out so nobody can lock a known account by guessing at it)
+
+## T-041 Close what T-039 and T-040 left open, clear docs warnings
+- Status: done
+- Type: fix
+- Branch: fix/T-041-leftovers
+- Depends: T-039, T-040
+- Acceptance: the local DNS answers over TCP (truncated answers can be asked again) and relays over TCP; a detector alert on an anonymous address names how many browsers sent the requests; the docs check has no warnings other than the heading warnings the contract allows for established documents
+- Verification: `cargo test -j 2 -p kymo-monitor` -> 25 passed incl. `an_alert_on_an_address_says_when_many_browsers_share_it`; `cargo test -j 2 -p kymo-server --lib dns::` -> 6 passed incl. `answers_over_tcp_and_relays_to_an_upstream_over_tcp`; `--test alerts` -> 6 passed; `cargo clippy -j 2 -p kymo-server -p kymo-monitor --all-targets -- -D warnings` clean; `teamflow.py check` -> 0 errors, 4 warnings (missing headings in ARCHITECTURE, DESIGN, PRD, RULES, kept by choice) (2026-12-06)
+- [x] `dns.rs`: TCP listener on the same address, length-prefixed messages, 128 connections, 10 s idle, TCP relay with id check
+- [x] `detect.rs`: `Sample.device`, distinct browsers per anonymous subject, "shared address" first evidence line
+- [x] MEMORY.md: undated decisions dated from `git blame` of the file before T-036; references resolved to full paths, non-path names written as plain text
 
