@@ -136,7 +136,7 @@ pub async fn scoreboard(
     Query(query): Query<BoardQuery>,
 ) -> Result<Json<ScoreboardOut>, ApiError> {
     let event = visible_event(&state, caller, &slug).await?;
-    let mut board = Board::load(&state.pool, &event).await?;
+    let mut board = Board::clone(&*Board::cached(&state, &event).await?);
     let settings = jeopardy_store::settings(&state.pool, event.id).await?;
     let frozen_at = freeze_for(&state, &event, &settings, caller).await?;
     if let Some(cutoff) = frozen_at {
@@ -256,7 +256,7 @@ pub async fn progress(
     Path(slug): Path<String>,
 ) -> Result<Json<ProgressOut>, ApiError> {
     let play = play_context(&state, &slug, player.id).await?;
-    let board = Board::load(&state.pool, &play.event).await?;
+    let board = Board::cached(&state, &play.event).await?;
     let settings = jeopardy_store::settings(&state.pool, play.event.id).await?;
     let ranked = rank(
         &settings.board_config(),
@@ -335,7 +335,7 @@ pub async fn team_progress(
         Path(query.event.clone()),
     )
     .await?;
-    let board = Board::load(&state.pool, &play.event).await?;
+    let board = Board::cached(&state, &play.event).await?;
     let by_id = titles(&board.catalog);
     let counter = Counter::new(&board, state.now());
     let row = team_store::by_id(&state.pool, team_id).await?;
@@ -407,7 +407,7 @@ pub async fn timeline(
     Query(query): Query<TimelineQuery>,
 ) -> Result<Json<TimelineOut>, ApiError> {
     let event = visible_event(&state, caller, &slug).await?;
-    let mut board = Board::load(&state.pool, &event).await?;
+    let mut board = Board::clone(&*Board::cached(&state, &event).await?);
     let settings = jeopardy_store::settings(&state.pool, event.id).await?;
     if let Some(cutoff) = freeze_for(&state, &event, &settings, caller).await? {
         board.freeze_at(cutoff);
@@ -489,7 +489,7 @@ pub async fn export_csv(
     if event.kind != "jeopardy" {
         return Err(ApiError::NotFound);
     }
-    let board = Board::load(&state.pool, &event).await?;
+    let board = Board::cached(&state, &event).await?;
     crate::monitor_store::record(
         &state,
         &who.0,

@@ -58,6 +58,8 @@ async fn raw(
 
 struct Ctx {
     pool: SqlitePool,
+    /// For raw SQL edits: they stand for admin changes, which tell the server to rebuild boards.
+    state: AppState,
     app: Router,
     admin: String,
     event_id: i64,
@@ -68,7 +70,8 @@ struct Ctx {
 impl Ctx {
     async fn new(mode: &str) -> Ctx {
         let pool = db::connect("sqlite::memory:").await.unwrap();
-        let app = router(AppState::new(pool.clone(), PASSWORD).unwrap());
+        let state = AppState::new(pool.clone(), PASSWORD).unwrap();
+        let app = router(state.clone());
         let (status, body) = call(
             &app,
             "POST",
@@ -98,6 +101,7 @@ impl Ctx {
         .await;
         let ctx = Ctx {
             pool,
+            state,
             app,
             admin,
             event_id,
@@ -235,6 +239,7 @@ impl Ctx {
             q = q.bind(*b);
         }
         q.execute(&self.pool).await.unwrap();
+        self.state.notify(&self.slug);
     }
 
     async fn live(&self) {
@@ -642,4 +647,21 @@ async fn team_progress_lists_each_members_answers_and_flags() {
         (json!(1), json!(2), json!(50))
     );
     assert_eq!(line_of(owner_row, "Disk")["done"], 1);
+}
+
+/// Requests that read the board share one build of it until something changes: `notify` (a
+/// solve, an admin edit) makes the next reader build it again.
+#[tokio::test]
+async fn readers_share_one_board_until_a_change_is_announced() {
+    use kymo_server::jeopardy_store::Board;
+    let c = Ctx::new("solo").await;
+    let event = kymo_server::event_store::by_slug(&c.pool, &c.slug)
+        .await
+        .unwrap();
+    let first = Board::cached(&c.state, &event).await.unwrap();
+    let second = Board::cached(&c.state, &event).await.unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first, &second), "one build shared");
+    c.state.notify(&c.slug);
+    let third = Board::cached(&c.state, &event).await.unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&first, &third), "rebuilt after a change");
 }

@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use kymo_engine::{Bracket, Format};
 use serde::{Deserialize, Serialize};
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{FromRow, SqlitePool};
 
 use crate::error::ApiError;
@@ -176,10 +176,28 @@ pub struct Tournament {
 }
 
 pub async fn connect(url: &str) -> Result<SqlitePool, sqlx::Error> {
+    // WAL lets readers run beside the one writer; with WAL, `synchronous = NORMAL` is safe from
+    // corruption and only risks the last commits on a power cut (not on a crash of the process),
+    // and it saves an fsync on every write. A page cache of 16 MB per connection keeps the hot
+    // tables (challenges, solves, participants) in memory between board loads.
     let options = SqliteConnectOptions::from_str(url)?
         .foreign_keys(true)
-        .create_if_missing(true);
-    let max = if url.contains(":memory:") { 1 } else { 5 };
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal)
+        .busy_timeout(std::time::Duration::from_secs(5))
+        .pragma("cache_size", "-16000")
+        .pragma("temp_store", "memory")
+        .optimize_on_close(true, None);
+    // Readers do not block each other under WAL, so more connections spread concurrent reads;
+    // writes still go one at a time (`begin_write`).
+    let max = if url.contains(":memory:") {
+        1
+    } else {
+        std::thread::available_parallelism()
+            .map_or(4, |n| n.get() as u32 * 2)
+            .clamp(4, 16)
+    };
     let pool = SqlitePoolOptions::new()
         .max_connections(max)
         .connect_with(options)
