@@ -6,7 +6,7 @@ use axum::http::{HeaderMap, StatusCode, header::AUTHORIZATION};
 use kymo_core::Role;
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{ClientIp, Player, Require, needs};
+use crate::auth::{LoginClient, Player, Require, needs};
 use crate::error::ApiError;
 use crate::passwords;
 use crate::state::AppState;
@@ -61,10 +61,10 @@ pub struct PlayerLoginBody {
 
 pub async fn player_login(
     State(state): State<AppState>,
-    ClientIp(client): ClientIp,
+    client: LoginClient,
     Json(body): Json<PlayerLoginBody>,
 ) -> Result<Json<SessionOut>, ApiError> {
-    if state.login_blocked(client) {
+    if state.login_blocked(&client) {
         return Err(ApiError::TooManyRequests);
     }
     let found = users::by_username(&state.pool, &body.username).await?;
@@ -74,7 +74,7 @@ pub async fn player_login(
         .map_or_else(|| state.decoy_hash(), |u| u.password_hash.clone());
     let matches = passwords::verify(hash, body.password).await;
     let user = found.filter(|_| matches);
-    state.record_login(client, user.is_some());
+    state.record_login(&client, user.is_some());
     let Some(user) = user else {
         return Err(ApiError::Unauthorized);
     };

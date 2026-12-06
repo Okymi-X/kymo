@@ -378,6 +378,27 @@ pub async fn create_ban(
     Ok((StatusCode::CREATED, Json(json!(row))))
 }
 
+/// How many accounts and browsers used an address in the last day, so a moderator sees that
+/// an address is shared (a venue, a campus NAT) before banning everyone behind it.
+pub async fn address_use(
+    _who: Require<needs::ModerateBans>,
+    State(state): State<AppState>,
+    Path(ip): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let ip: std::net::IpAddr = ip.parse().map_err(|_| bad("not an IP address"))?;
+    let since = state.now() - 86_400;
+    let used = store::address_use(&state.pool, &ip.to_string(), since).await?;
+    Ok(Json(json!({
+        "ip": ip.to_string(),
+        "since": since,
+        "accounts": used.accounts,
+        "devices": used.devices,
+        "requests": used.requests,
+        // More than one person: banning the address blocks all of them.
+        "shared": used.accounts > 1 || used.devices > 1,
+    })))
+}
+
 pub async fn lift_ban(
     who: Require<needs::ModerateBans>,
     State(state): State<AppState>,

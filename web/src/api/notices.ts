@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { request, session, useSignedIn } from './client'
+import { baseHeaders, request, session, useSignedIn } from './client'
 import { parseSse, type Banner, type Notice, type Severity } from '../lib/notices'
 
 /** The language notices are read in: the page's own, which is English today. */
@@ -98,7 +98,7 @@ export interface StreamHandlers {
 export async function readNoticeStream(lastId: number, handlers: StreamHandlers, signal: AbortSignal): Promise<void> {
   const token = session.token()
   if (!token) throw new Error('signed out')
-  const headers: Record<string, string> = { authorization: `Bearer ${token}`, accept: 'text/event-stream' }
+  const headers: Record<string, string> = { ...baseHeaders(), authorization: `Bearer ${token}`, accept: 'text/event-stream' }
   if (lastId > 0) headers['last-event-id'] = String(lastId)
   const res = await fetch(`/api/v1/me/notices/stream?lang=${noticeLang()}`, { headers, signal })
   if (res.status === 401 && session.token() === token) session.clear()

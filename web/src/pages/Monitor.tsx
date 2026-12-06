@@ -15,6 +15,7 @@ import { KIND_TONE, describeAction, describeTarget } from '../lib/audit'
 import { Pager } from '../components/Pager'
 import { Tabs, type TabItem } from '../components/Tabs'
 import { LabHostsTab } from '../components/monitor/LabHostsTab'
+import { SharedAddressNote } from '../components/monitor/SharedAddressNote'
 import { Button, ErrorText, Field, Input, PageTitle, Select } from '../components/ui'
 import { shortDuration } from '../lib/platform'
 import { timeAgo } from '../lib/time'
@@ -383,7 +384,8 @@ function Bans({ canEdit }: { canEdit: boolean }) {
               Ban
             </Button>
           </form>
-          <div className="mt-2">
+          <div className="mt-2 flex flex-col gap-1">
+            {kind === 'ip' && <SharedAddressNote ip={subject} />}
             <ErrorText error={create.error} />
           </div>
         </Panel>

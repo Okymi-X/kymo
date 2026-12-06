@@ -29,6 +29,8 @@ pub struct OwnedLog {
     pub ua: String,
     /// The caller may use the monitor, so no detector looks at the request.
     pub staff: bool,
+    /// The browser's device id, or empty.
+    pub device: String,
 }
 
 /// Writes many rows in one transaction, so a burst of requests costs one commit.
@@ -36,7 +38,7 @@ pub async fn log_batch(pool: &SqlitePool, rows: &[OwnedLog]) -> Result<(), ApiEr
     let mut tx = crate::db::begin_write(pool).await?;
     for e in rows {
         sqlx::query(
-            "INSERT INTO request_log (at, method, route, path, status, ip, user_id, ms, query, ua, staff) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO request_log (at, method, route, path, status, ip, user_id, ms, query, ua, staff, device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(e.at)
         .bind(&e.method)
@@ -49,11 +51,36 @@ pub async fn log_batch(pool: &SqlitePool, rows: &[OwnedLog]) -> Result<(), ApiEr
         .bind(&e.query)
         .bind(&e.ua)
         .bind(e.staff)
+        .bind(&e.device)
         .execute(&mut *tx)
         .await?;
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// Who used one address over a period: distinct signed in accounts and distinct browsers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct AddressUse {
+    pub accounts: i64,
+    pub devices: i64,
+    pub requests: i64,
+}
+
+pub async fn address_use(pool: &SqlitePool, ip: &str, since: i64) -> Result<AddressUse, ApiError> {
+    let (accounts, devices, requests): (i64, i64, i64) = sqlx::query_as(
+        "SELECT COUNT(DISTINCT user_id), COUNT(DISTINCT NULLIF(device, '')), COUNT(*) \
+         FROM request_log WHERE ip = ? AND at >= ?",
+    )
+    .bind(ip)
+    .bind(since)
+    .fetch_one(pool)
+    .await?;
+    Ok(AddressUse {
+        accounts,
+        devices,
+        requests,
+    })
 }
 
 pub async fn prune_log(pool: &SqlitePool, before: i64) -> Result<u64, ApiError> {

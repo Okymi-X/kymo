@@ -299,6 +299,31 @@ impl FromRequestParts<AppState> for ClientIp {
     }
 }
 
+/// Who is signing in: the address and, when the browser sent one, its device id. Failed sign
+/// ins are counted per device so people sharing an address do not lock each other out.
+pub struct LoginClient {
+    pub ip: IpAddr,
+    pub device: Option<String>,
+}
+
+impl FromRequestParts<AppState> for LoginClient {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let device = kymo_monitor::device_id(
+            parts
+                .headers
+                .get(crate::monitor::DEVICE_HEADER)
+                .and_then(|v| v.to_str().ok()),
+        )
+        .map(str::to_owned);
+        Ok(LoginClient {
+            ip: client_ip(&parts.headers, &parts.extensions, state.trusts_proxy()),
+            device,
+        })
+    }
+}
+
 /// The caller's address. Behind one trusted reverse proxy the proxy appends the real client
 /// as the last `X-Forwarded-For` entry; earlier entries are client supplied and ignored.
 pub fn client_ip(headers: &HeaderMap, extensions: &Extensions, trust_proxy: bool) -> IpAddr {

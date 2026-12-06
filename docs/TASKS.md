@@ -735,3 +735,16 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] `deploy/kymo.env.example`, `deploy/kymo.service` (`CAP_NET_BIND_SERVICE`), `compose.yaml`, `docs/OPERATIONS.md`
 - [ ] Not done: VPN profiles do not push the DNS server (the tunnel only routes lab networks, so the resolver would be unreachable through it); DNS over TCP; ACME (Caddy covers it)
 
+## T-040 Tell apart people sharing one public address
+- Status: done
+- Type: fix
+- Branch: fix/T-040-shared-address
+- Depends: -
+- Acceptance: ten people behind one NAT are not throttled or banned together by address-scoped rules or the sign in limit; one noisy browser is throttled alone; a script rotating device ids still meets an address ceiling and ban; moderators see that an address is shared before banning it; callers without a device id keep the old limits
+- Verification: `cargo test -p kymo-monitor client` -> 4 passed; `cargo test -p kymo-server --test monitor` -> 14 passed incl. `people_sharing_an_address_are_counted_apart_and_not_banned_together`; `--test api throttle` -> 2 passed (shared address cases); `pnpm exec vitest run` -> 265 passed incl. `src/lib/device.test.ts` (2026-12-06)
+- [x] `kymo_monitor::client` (`buckets`, `device_id`, `SHARED_FACTOR`), used by `monitor::gate`
+- [x] Sign in limit per browser (5/min) and per address (50/min) with `auth::LoginClient`; success clears only the browser's count (it used to clear the whole address)
+- [x] Web sends `x-kymo-device` on every call (`lib/device.ts`, `client.ts` `baseHeaders`, notice stream)
+- [x] `request_log.device` (migration 0058), `GET /admin/monitor/addresses/{ip}`, shared address note under the ban form
+- [ ] Not done: detectors still group anonymous visitors by address (they never ban an address, only raise alerts); per account sign in limit (left out so nobody can lock a known account by guessing at it)
+
