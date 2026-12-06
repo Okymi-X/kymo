@@ -734,7 +734,7 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] HSTS in `security_headers`, `/ca.crt` route, axum `http2`
 - [x] `deploy/kymo.env.example`, `deploy/kymo.service` (`CAP_NET_BIND_SERVICE`), `compose.yaml`, `docs/OPERATIONS.md`
 - [x] DNS over TCP (T-041)
-- [ ] Not planned: VPN profiles pushing the DNS server (the tunnel only routes lab networks, so the resolver would be unreachable through it; players get it from the LAN's DHCP), ACME (Caddy covers it)
+- [x] VPN profiles offering the event DNS (split DNS, opt-in) and ACME certificates (T-042)
 
 ## T-040 Tell apart people sharing one public address
 - Status: done
@@ -748,7 +748,7 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] Web sends `x-kymo-device` on every call (`lib/device.ts`, `client.ts` `baseHeaders`, notice stream)
 - [x] `request_log.device` (migration 0058), `GET /admin/monitor/addresses/{ip}`, shared address note under the ban form
 - [x] Detector alerts on an anonymous address say how many browsers shared it (T-041)
-- [ ] Not planned: per account sign in limit (left out so nobody can lock a known account by guessing at it)
+- [x] Per account sign in guard that keeps the owner's browsers in (T-042)
 
 ## T-041 Close what T-039 and T-040 left open, clear docs warnings
 - Status: done
@@ -761,3 +761,14 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] `detect.rs`: `Sample.device`, distinct browsers per anonymous subject, "shared address" first evidence line
 - [x] MEMORY.md: undated decisions dated from `git blame` of the file before T-036; references resolved to full paths, non-path names written as plain text
 
+## T-042 Per account sign in guard, VPN split DNS, built-in ACME
+- Status: done
+- Type: feat
+- Branch: feat/T-042-account-dns-acme
+- Depends: T-039, T-040
+- Acceptance: guesses at one account spread over many addresses are stopped after 20 failures in 15 minutes while browsers that signed in to it before still can, and other accounts are unaffected; with KYMO_VPN_DNS the profiles route the DNS address and ask it about the event domain only, and the gateway opens port 53 to it only; KYMO_TLS=acme orders, serves HTTP-01, stores and renews a certificate without a proxy, and starts with a temporary certificate
+- Verification: `cargo test -j 2 -p kymo-vpn --lib` -> 27 passed incl. `dns_is_offered_for_the_event_domain_only_and_validated`, `the_dns_server_is_open_on_port_53_only_before_the_drop`; `cargo test -j 2 -p kymo-server --lib -- acme:: tls::` -> 8 passed; `--test api -- throttle account` -> 3 passed incl. `an_account_under_a_spread_out_guessing_attack_stays_open_to_its_owner`; `--test vpn` -> 32 passed; `--test players --test permissions --test monitor` -> 14, 10, 17 passed; `cargo clippy -j 2 -p kymo-server -p kymo-vpn --all-targets -- -D warnings` clean (2026-12-06)
+- [x] `state.rs`: `AccountGuard`, `login_blocked(client, account)`, `record_login(client, account, ok)`; organizer password is account ""
+- [x] `kymo_vpn::VpnDns`, `server_conf(.., dns)`, `firewall_script(.., dns)`, `KYMO_VPN_DNS`, `KYMO_VPN_DNS_DOMAIN`
+- [x] `acme.rs`, `Source::Acme`, challenge route on the plain HTTP router, `KYMO_TLS_ACME_EMAIL`, `KYMO_TLS_ACME_DIRECTORY`
+- [ ] Not run: a live order against Let's Encrypt staging (needs a public name and port 80 from the internet); a real OpenVPN 2.6 client resolving through the tunnel

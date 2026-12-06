@@ -173,9 +173,12 @@ async fn run() -> Result<(), String> {
                 ca_pem: tls.ca_pem.clone(),
             });
             let clock = state.clone();
-            kymo_server::tls::spawn_reload(config.clone(), Arc::clone(&tls.resolver), move || {
-                clock.now()
-            });
+            kymo_server::tls::spawn_reload(
+                config.clone(),
+                Arc::clone(&tls.resolver),
+                Arc::clone(&tls.challenges),
+                move || clock.now(),
+            );
             Some(tls)
         }
         None => None,
@@ -190,8 +193,12 @@ async fn run() -> Result<(), String> {
         let plain = tokio::net::TcpListener::bind(redirect)
             .await
             .map_err(|e| format!("bind KYMO_HTTP_REDIRECT_ADDR {redirect}: {e}"))?;
-        let app =
-            kymo_server::tls::redirect_router(port, config.domain.clone(), tls.ca_pem.clone());
+        let app = kymo_server::tls::redirect_router(
+            port,
+            config.domain.clone(),
+            tls.ca_pem.clone(),
+            Arc::clone(&tls.challenges),
+        );
         tracing::info!("plain http on {redirect} redirects to https");
         tokio::spawn(async move {
             if let Err(e) = axum::serve(plain, app).await {
@@ -542,5 +549,24 @@ fn vpn_setup(
             .map_err(|_| "KYMO_VPN_CERT_DAYS is too large")?,
         lock: Arc::default(),
         local,
+        dns: vpn_dns(|k| env::var(k).ok())?,
     })
+}
+
+/// `KYMO_VPN_DNS`: the address players reach the event's DNS server at through the tunnel,
+/// offered for `KYMO_VPN_DNS_DOMAIN` (default `KYMO_DOMAIN`) only. Off when unset.
+fn vpn_dns(get: impl Fn(&str) -> Option<String>) -> Result<Option<kymo_vpn::VpnDns>, String> {
+    let Some(server) = get("KYMO_VPN_DNS").filter(|v| !v.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let server: std::net::Ipv4Addr = server
+        .trim()
+        .parse()
+        .map_err(|_| format!("KYMO_VPN_DNS: {server} is not an IPv4 address"))?;
+    let domain = get("KYMO_VPN_DNS_DOMAIN")
+        .or_else(|| get("KYMO_DOMAIN"))
+        .ok_or("KYMO_VPN_DNS needs KYMO_VPN_DNS_DOMAIN or KYMO_DOMAIN")?;
+    kymo_vpn::VpnDns::new(server, &domain)
+        .map(Some)
+        .map_err(|e| format!("KYMO_VPN_DNS: {e}"))
 }

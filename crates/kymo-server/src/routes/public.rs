@@ -34,11 +34,11 @@ pub async fn login(
     client: LoginClient,
     Json(body): Json<LoginBody>,
 ) -> Result<Json<LoginOut>, ApiError> {
-    if state.login_blocked(&client) {
+    if state.login_blocked(&client, "") {
         return Err(ApiError::TooManyRequests);
     }
     let ok = state.verify_password(body.password).await;
-    state.record_login(&client, ok);
+    state.record_login(&client, "", ok);
     if !ok {
         return Err(ApiError::Unauthorized);
     }

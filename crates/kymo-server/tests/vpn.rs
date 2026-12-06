@@ -93,6 +93,7 @@ impl Lab {
                 tunnel: TunnelPool::new("10.8.0.0/16".parse().unwrap()).unwrap(),
                 labs: LabPool::new("10.77.0.0/16".parse().unwrap(), 27).unwrap(),
                 client_days: 60,
+                dns: None,
                 lock: Arc::default(),
                 local: true,
             });

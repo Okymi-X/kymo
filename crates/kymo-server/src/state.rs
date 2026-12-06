@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -26,6 +26,11 @@ const MAX_FAILURES: usize = 5;
 /// NAT has room for many typos, a script that invents device ids still meets a limit.
 const MAX_SHARED_FAILURES: usize = 50;
 const MAX_TRACKED_CLIENTS: usize = 10_000;
+/// Failed sign ins one account may take, from anywhere, before it is guarded.
+const MAX_ACCOUNT_FAILURES: usize = 20;
+const ACCOUNT_WINDOW: Duration = Duration::from_secs(15 * 60);
+/// Browsers remembered per account as having signed in to it.
+const MAX_KNOWN_DEVICES: usize = 16;
 const MAX_TRACKED_PARTICIPANTS: usize = 100_000;
 
 type RateKey = (i64, i64);
@@ -43,6 +48,20 @@ fn failure_keys(client: &crate::auth::LoginClient) -> (FailureKey, FailureKey) {
         FailureKey::Own(client.ip, client.device.clone()),
         FailureKey::Shared(client.ip),
     )
+}
+
+/// Failed sign ins on one account and the browsers that have signed in to it. While an account
+/// is guarded (too many failures from anywhere), only those browsers may try it: a guesser
+/// spreading attempts over many addresses is stopped, and the owner is not locked out.
+#[derive(Default)]
+struct AccountGuard {
+    failures: VecDeque<Instant>,
+    known: HashSet<String>,
+}
+
+/// The account key: usernames compare without case; the empty name is the organizer password.
+fn account_key(name: &str) -> String {
+    name.trim().to_lowercase()
 }
 
 /// The container platform and the rules around it. Absent when instances are not enabled.
@@ -92,6 +111,7 @@ pub struct AppState {
     admin_hash: Arc<String>,
     clock: Clock,
     failures: Arc<Mutex<HashMap<FailureKey, VecDeque<Instant>>>>,
+    accounts: Arc<Mutex<HashMap<String, AccountGuard>>>,
     /// Flag submission limiter per (event, scoring participant). Lost on restart, which only
     /// ever makes it more lenient for a moment.
     rates: Arc<Mutex<HashMap<RateKey, RateState>>>,
@@ -132,6 +152,7 @@ impl AppState {
             admin_hash: Arc::new(hash.to_string()),
             clock: clock::system(),
             failures: Arc::default(),
+            accounts: Arc::default(),
             code_runs: Arc::default(),
             rates: Arc::default(),
             instances: None,
@@ -277,21 +298,20 @@ impl AppState {
         .unwrap_or(false)
     }
 
-    /// True while this caller has too many recent failed sign ins: their own browser's budget,
-    /// or their whole address's much larger one. One caller cannot lock out the organizer or the
-    /// other people behind the same address.
-    pub fn login_blocked(&self, client: &crate::auth::LoginClient) -> bool {
+    /// True while this caller may not try to sign in to `account` (a username, or empty for the
+    /// organizer password): too many recent failures from their own browser, from their whole
+    /// address, or on the account from anywhere unless this browser signed in to it before.
+    pub fn login_blocked(&self, client: &crate::auth::LoginClient, account: &str) -> bool {
+        self.client_blocked(client) || self.account_guarded(client, account)
+    }
+
+    fn client_blocked(&self, client: &crate::auth::LoginClient) -> bool {
         let mut all = self.failures.lock().unwrap_or_else(|e| e.into_inner());
         let mut recent = |key: &FailureKey| -> usize {
             let Some(failures) = all.get_mut(key) else {
                 return 0;
             };
-            while failures
-                .front()
-                .is_some_and(|at| at.elapsed() > FAILURE_WINDOW)
-            {
-                failures.pop_front();
-            }
+            prune(failures, FAILURE_WINDOW);
             let n = failures.len();
             if n == 0 {
                 all.remove(key);
@@ -302,20 +322,61 @@ impl AppState {
         recent(&own) >= MAX_FAILURES || recent(&shared) >= MAX_SHARED_FAILURES
     }
 
-    /// A success clears only the caller's own count: the address's count stays, so one good
-    /// account cannot be used to reset the budget of guesses from the same address.
-    pub fn record_login(&self, client: &crate::auth::LoginClient, success: bool) {
-        let mut all = self.failures.lock().unwrap_or_else(|e| e.into_inner());
-        let (own, shared) = failure_keys(client);
+    fn account_guarded(&self, client: &crate::auth::LoginClient, account: &str) -> bool {
+        let mut all = self.accounts.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(guard) = all.get_mut(&account_key(account)) else {
+            return false;
+        };
+        prune(&mut guard.failures, ACCOUNT_WINDOW);
+        guard.failures.len() >= MAX_ACCOUNT_FAILURES
+            && !client
+                .device
+                .as_ref()
+                .is_some_and(|d| guard.known.contains(d))
+    }
+
+    /// A success clears only the caller's own count and remembers their browser for the
+    /// account: the address's and the account's counts stay, so one good sign in cannot reset
+    /// the budget of guesses.
+    pub fn record_login(&self, client: &crate::auth::LoginClient, account: &str, success: bool) {
+        {
+            let mut all = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+            let (own, shared) = failure_keys(client);
+            if success {
+                all.remove(&own);
+            } else {
+                if all.len() >= MAX_TRACKED_CLIENTS && !all.contains_key(&own) {
+                    all.clear();
+                }
+                all.entry(own).or_default().push_back(Instant::now());
+                all.entry(shared).or_default().push_back(Instant::now());
+            }
+        }
+        let mut all = self.accounts.lock().unwrap_or_else(|e| e.into_inner());
+        let key = account_key(account);
+        if all.len() >= MAX_TRACKED_CLIENTS && !all.contains_key(&key) {
+            // Keep guards that are in force; forget idle ones.
+            all.retain(|_, g| {
+                prune(&mut g.failures, ACCOUNT_WINDOW);
+                !g.failures.is_empty()
+            });
+            if all.len() >= MAX_TRACKED_CLIENTS {
+                return;
+            }
+        }
+        let guard = all.entry(key).or_default();
         if success {
-            all.remove(&own);
-            return;
+            if let Some(device) = &client.device
+                && (guard.known.len() < MAX_KNOWN_DEVICES || guard.known.contains(device))
+            {
+                guard.known.insert(device.clone());
+            }
+        } else {
+            guard.failures.push_back(Instant::now());
+            if guard.failures.len() > MAX_ACCOUNT_FAILURES * 4 {
+                guard.failures.pop_front();
+            }
         }
-        if all.len() >= MAX_TRACKED_CLIENTS && !all.contains_key(&own) {
-            all.clear();
-        }
-        all.entry(own).or_default().push_back(Instant::now());
-        all.entry(shared).or_default().push_back(Instant::now());
     }
 
     /// Records a counted flag attempt for the participant or says how long to wait.
@@ -350,5 +411,12 @@ impl AppState {
             .unwrap_or_else(|e| e.into_inner())
             .clear();
         let _ = self.events.send(slug.to_owned());
+    }
+}
+
+/// Drops entries older than `window` from the front.
+fn prune(failures: &mut VecDeque<Instant>, window: Duration) {
+    while failures.front().is_some_and(|at| at.elapsed() > window) {
+        failures.pop_front();
     }
 }

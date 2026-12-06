@@ -161,7 +161,7 @@ async fn scenario(env: Env) {
     write(&root.join("pki/crl.pem"), &ca.crl(&[], 1, now, 30).unwrap());
     write(
         &root.join("server.conf"),
-        &server_conf(&tunnel, &labs.pool()),
+        &server_conf(&tunnel, &labs.pool(), None),
     );
     std::fs::create_dir_all(root.join("ccd")).unwrap();
 
@@ -256,7 +256,7 @@ async fn scenario(env: Env) {
         .collect();
     write(
         &root.join("rules.sh"),
-        &firewall_script(&allows, &tunnel.net(), &labs.pool()),
+        &firewall_script(&allows, &tunnel.net(), &labs.pool(), None),
     );
     gateway.apply_rules().await.expect("apply the firewall");
 
@@ -490,7 +490,7 @@ async fn scenario(env: Env) {
     );
     write(
         &root.join("rules.sh"),
-        &firewall_script(&allows[1..], &tunnel.net(), &labs.pool()),
+        &firewall_script(&allows[1..], &tunnel.net(), &labs.pool(), None),
     );
     gateway.apply_rules().await.expect("apply the firewall");
     gateway.kick("alice").await.expect("drop alice's session");

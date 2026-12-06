@@ -1814,6 +1814,7 @@ dependencies = [
  "rand 0.9.5",
  "rcgen",
  "reqwest",
+ "ring",
  "rust-embed",
  "rustls",
  "serde",
@@ -1830,6 +1831,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "x509-parser",
 ]
 
 [[package]]
