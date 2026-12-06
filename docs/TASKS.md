@@ -722,3 +722,16 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] `db::connect`: WAL, synchronous NORMAL, busy timeout 5 s, 16 MB cache, temp store in memory, optimize on close, 2 connections per CPU (4 to 16)
 - [x] `Board::cached` for scoreboard, timeline, progress and the challenge list, cleared by `AppState::notify`, 2 s at most
 
+## T-039 HTTPS served by Kymo, local certificate authority and local DNS
+- Status: done
+- Type: feat
+- Branch: feat/T-039-https-local-dns
+- Depends: -
+- Acceptance: with `KYMO_TLS=files` or `local` the server speaks HTTPS (HTTP/2 and 1.1) on `KYMO_ADDR`, keeps client addresses for throttles, reloads or renews its certificate without a restart, offers the local authority at `/ca.crt`, sends HSTS for operator certificates, redirects plain HTTP when asked; `KYMO_DNS_ADDR` answers the event domain and relays other names for private clients only; nothing changes when these are unset
+- Verification: `cargo test -p kymo-server --lib tls::` -> 4 passed, `--lib dns::` -> 5 passed (incl. real UDP answer and relay), `--test ops https` -> 1 passed (2026-12-06). Live run of the binary with `KYMO_TLS=local`: curl with the CA -> 200 over HTTP/2 for ctf.lan, scores.ctf.lan and 127.0.0.1; without the CA -> verify error 60; plain port -> 308 to https://ctf.lan:18443/...; /ca.crt -> 200 application/x-x509-ca-cert; 6th wrong login -> 429; openssl shows SAN and the critical name constraint; keys 0600. `KYMO_TLS=files` -> HSTS header, /ca.crt 404, mismatched key refused at start. dig against `KYMO_DNS_ADDR` -> 127.0.0.1 for ctf.lan and board.ctf.lan, NOERROR relay for example.org
+- [x] `tls.rs`: configuration, local authority, hot reload, `TlsListener`, redirect router, fingerprint
+- [x] `dns.rs`: responder, private-only relay, configuration
+- [x] HSTS in `security_headers`, `/ca.crt` route, axum `http2`
+- [x] `deploy/kymo.env.example`, `deploy/kymo.service` (`CAP_NET_BIND_SERVICE`), `compose.yaml`, `docs/OPERATIONS.md`
+- [ ] Not done: VPN profiles do not push the DNS server (the tunnel only routes lab networks, so the resolver would be unreachable through it); DNS over TCP; ACME (Caddy covers it)
+

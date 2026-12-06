@@ -3,7 +3,19 @@ services:
     build: .
     ports:
       - "8080:8080"
+      # With built-in HTTPS (below): HTTPS on 8443, the redirect and /health stay on 8080.
+      #- "443:8443"
+      #- "80:8080"
+      #- "53:5353/udp"
     environment:
+      # Built-in HTTPS for a local domain; see deploy/kymo.env.example for every option.
+      #KYMO_TLS: local
+      #KYMO_DOMAIN: ctf.lan
+      #KYMO_TLS_DIR: /data/tls
+      #KYMO_ADDR: 0.0.0.0:8443
+      #KYMO_HTTP_REDIRECT_ADDR: 0.0.0.0:8080
+      #KYMO_DNS_ADDR: 0.0.0.0:5353
+      #KYMO_DNS_ANSWER: 192.168.10.5
       KYMO_ADMIN_PASSWORD: ${KYMO_ADMIN_PASSWORD:?set KYMO_ADMIN_PASSWORD to at least 12 characters}
     volumes:
       - kymo-data:/data

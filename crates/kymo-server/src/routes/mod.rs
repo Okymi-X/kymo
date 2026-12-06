@@ -23,7 +23,7 @@ mod vpn;
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Request};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderName, HeaderValue};
@@ -512,6 +512,13 @@ pub fn router(state: AppState) -> Router {
         // Liveness for load balancers and the image healthcheck, outside the sign in gate and the
         // address bans so a probe is never locked out. The same answer as /api/v1/health.
         .route("/health", get(ops::live))
+        // The local certificate authority, for players to install (404 unless KYMO_TLS=local).
+        .route(
+            "/ca.crt",
+            get(|State(state): State<AppState>| async move {
+                crate::tls::ca_response(state.https().and_then(|h| h.ca_pem.as_deref()))
+            }),
+        )
         .nest(
             "/api/v1",
             api.fallback(not_found)
@@ -526,7 +533,10 @@ pub fn router(state: AppState) -> Router {
                 .layer(middleware::map_response(json_errors)),
         )
         .fallback(crate::assets::serve)
-        .layer(middleware::from_fn(security_headers))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security_headers,
+        ))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
@@ -594,9 +604,10 @@ const CSP_BASE: &str =
 
 /// Everything is denied framing except the embed pages, whose whole purpose is to sit in an
 /// iframe on someone else's site or a stream overlay.
-async fn security_headers(request: Request, next: Next) -> Response {
+async fn security_headers(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let embeddable = request.uri().path().starts_with("/embed/");
     let mut response = next.run(request).await;
+    let hsts = state.https().is_some_and(|h| h.hsts);
     let headers = response.headers_mut();
     let mut set = |name: &'static str, value: String| {
         if let Ok(value) = HeaderValue::from_str(&value) {
@@ -607,6 +618,9 @@ async fn security_headers(request: Request, next: Next) -> Response {
     };
     set("x-content-type-options", "nosniff".into());
     set("referrer-policy", "same-origin".into());
+    if hsts {
+        set("strict-transport-security", "max-age=31536000".into());
+    }
     if embeddable {
         set(
             "content-security-policy",

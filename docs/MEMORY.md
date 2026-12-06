@@ -1,9 +1,10 @@
 # Memory
 
 ## Current state
-- 2026-12-06: main is synced with the force-pushed origin/main and 4 task merges ahead of it, not pushed. Done today: T-035 bundles, T-036 docs contract, T-037 lab host resync, T-038 database load. Remaining open items are the `- [ ]` lines of older tasks.
+- 2026-12-06: main is 5 task merges ahead of origin/main, not pushed: T-035 bundles, T-036 docs contract, T-037 lab host resync, T-038 database load, T-039 built-in HTTPS and local DNS. Next candidates: VPN DNS push design, DNS over TCP.
 
 ## Decisions
+- 2026-12-06 T-039: HTTPS is built into kymo-server (files or a local authority) and a small DNS responder serves the event domain; public domains with ACME stay with Caddy (user decision). The local authority is name-constrained to `KYMO_DOMAIN` and HSTS is off by default in local mode so players can still fetch `/ca.crt` before trusting it.
 - 2026-10-23: Decisions: Rust (Axum + SQLx) backend, React frontend, SQLite default, v1 scope is knockout core only. Inspired by evroon/bracket.
 - Engine: matches use next_win/next_lose pointers; byes are Slot::Bye and auto-resolve; grand reset is void (Bye,Bye) unless the losers champion wins the grand final. set_result/clear_result work on a clone, so errors leave the bracket untouched.
 - Server: env KYMO_ADMIN_PASSWORD (min 12 chars, required), KYMO_DATABASE_URL, KYMO_ADDR. Sessions persist in the token table (7 days). Login has no rate limit yet. sqlx used without compile time macros so no DATABASE_URL is needed to build.
@@ -94,6 +95,7 @@
 - 2026-12-03: `rounds_lock_late` (migration 0056) gates `rounds::lock_if_late`; `rounds::configure` takes `lock_late: Option<bool>` and COALESCEs so an old client that omits it keeps the value.
 
 ## Pitfalls
+- 2026-12-06 T-039: advertising `h2` in ALPN without axum's `http2` feature breaks every HTTP/2 client after the handshake (curl: unexpected eof); a custom `axum::serve` listener needs `.tap_io(|_| {})` for `ConnectInfo<SocketAddr>`, because axum only implements it for `TcpListener` and `TapIo`.
 - 2026-12-06 T-038: read-only board views use `Board::cached`; a test or job that changes challenges, solves or participants with raw SQL must call `AppState::notify(slug)` or the views may show the old board for up to 2 s (`tests/progress_units.rs` `Ctx::sql` does).
 - 2026-12-06 T-037: a lab host that went down and came back used to leave runs live on the platform until their player looked; `labs::check_row` now calls `instances::resync_lab_host` on the down to up change.
 - Never use window.confirm or alert in the web app: they freeze browser automation. Use ConfirmDialog.

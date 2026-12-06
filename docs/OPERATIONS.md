@@ -66,7 +66,7 @@ A complete setup is one binary, one SQLite file and, optionally, a container pla
 
 3. **Run as a service.** `deploy/kymo.service` is a hardened systemd unit (dedicated user, read-only system, writable state directory only). The install commands are in its header.
 
-4. **Put HTTPS in front.** Run Kymo on `127.0.0.1:8080` and use a reverse proxy: `deploy/Caddyfile.example` (automatic certificates) or `deploy/nginx.conf.example`. Set `KYMO_TRUST_PROXY=1` so rate limits and bans use the real client address, and make sure the proxy does not buffer `text/event-stream` responses (live updates). Without `KYMO_TRUST_PROXY` every player would share the proxy's address and one automatic ban could lock everyone out.
+4. **Put HTTPS in front.** Run Kymo on `127.0.0.1:8080` and use a reverse proxy: `deploy/Caddyfile.example` (automatic certificates) or `deploy/nginx.conf.example`. Set `KYMO_TRUST_PROXY=1` so rate limits and bans use the real client address, and make sure the proxy does not buffer `text/event-stream` responses (live updates). Without `KYMO_TRUST_PROXY` every player would share the proxy's address and one automatic ban could lock everyone out. Kymo can also serve HTTPS itself, with your certificate or its own for a local domain: see [HTTPS without a proxy](#https-without-a-proxy-and-a-local-domain).
 
 5. **Instances and the VPN (optional).** Add the service user to the `docker` group and uncomment `SupplementaryGroups=docker` in `deploy/kymo.service`, or use Podman as described above. **Membership of the docker group is equivalent to root** on that machine, so run a dedicated server for the event, and do not expose the Docker socket to Kymo in a container on a shared host.
 
@@ -77,6 +77,25 @@ A complete setup is one binary, one SQLite file and, optionally, a container pla
 8. **Update.** Take a backup, install the new binary, restart. Database migrations run on start. A backup from an older version restores into a newer binary; the reverse is refused.
 
 **Security checklist before the event:** a long organizer password; HTTPS in front; `KYMO_TRUST_PROXY` matching your proxy; the firewall allows only 443 (and the VPN UDP port or the instance port range if you use them); backups copied off the server and treated as secrets; the container platform socket reachable only by the service user; a test event played end to end with a spare account.
+
+## HTTPS without a proxy, and a local domain
+
+Kymo can serve HTTPS itself. For a domain on the internet with automatic certificates, Caddy is still the simplest (step 4 above). Built-in HTTPS is for your own certificate, or for an event on a local network that has no public domain.
+
+**Your own certificate.** `KYMO_TLS=files`, `KYMO_TLS_CERT` (the full chain) and `KYMO_TLS_KEY`. The files are read again every hour, so a renewal (certbot, your company's authority) needs no restart. Browsers are told to stay on HTTPS (`Strict-Transport-Security`; `KYMO_TLS_HSTS=0` turns it off).
+
+**A local domain** (`ctf.lan`, a LAN party, a classroom, no internet):
+
+1. Pick the domain and the server's LAN address: `KYMO_TLS=local`, `KYMO_DOMAIN=ctf.lan`, `KYMO_TLS_IPS=192.168.10.5`, `KYMO_ADDR=0.0.0.0:443`, `KYMO_HTTP_REDIRECT_ADDR=0.0.0.0:80`.
+2. At the first start Kymo makes a certificate authority in `KYMO_TLS_DIR` (default `tls`, keys owner-only) and a certificate for the domain, every name under it and the listed addresses. It renews that certificate 30 days before its end (it lasts 397 days, the most browsers accept) without a restart. The authority itself lasts 10 years and can only vouch for your domain (a name constraint), so a player who installs it does not trust it for any other site.
+3. Players open `http://ctf.lan/ca.crt` (plain HTTP still serves it, everything else redirects) and install it as a trusted authority. The log prints its SHA-256 fingerprint at start: show it on the event screen so players can check what they install. Strict-Transport-Security stays off in this mode, so a player who has not installed it yet can still reach the file; set `KYMO_TLS_HSTS=1` once everyone has.
+4. Back up `KYMO_TLS_DIR` with the database: a new authority means every player installs it again.
+
+**Local DNS.** So players can type `ctf.lan` without editing their hosts file, Kymo can answer DNS on the event network: `KYMO_DNS_ADDR=0.0.0.0:53`, `KYMO_DNS_ANSWER=192.168.10.5` (several with `+`), and optional `KYMO_DNS_HOSTS=lab1.ctf.lan=192.168.10.20,...` for other machines. Give the server's address as the DNS server in the network's DHCP settings. The domain and every name under it get `KYMO_DNS_ANSWER`. Other names are asked of `KYMO_DNS_UPSTREAM` (your router, or a public resolver when there is internet), but only for clients on private, loopback or link-local addresses: anyone else gets REFUSED, so the server cannot be used as an open resolver. Without an upstream, other names are refused. It speaks UDP; a client that needs TCP for a large answer asks the upstream directly.
+
+Ports under 1024 need `CAP_NET_BIND_SERVICE`: `deploy/kymo.service` grants it, and nothing else. In Docker, use high ports inside the container and map them (see `compose.yaml`): HTTPS on 8443, and the redirect on 8080 so the image's healthcheck still answers.
+
+HTTP/2 is used when the browser offers it, so many open tabs with live updates do not run out of the browser's six connections per site.
 
 ## Run with Docker
 

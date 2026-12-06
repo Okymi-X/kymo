@@ -153,37 +153,95 @@ async fn run() -> Result<(), String> {
             Err(e) => tracing::warn!("vpn could not start yet: {e:?}"),
         }
     }
+    if let Some(dns) = kymo_server::dns::config_from(|k| env::var(k).ok())? {
+        // Bound before the web server, so a taken port 53 stops the start with a clear error.
+        let socket = kymo_server::dns::bind(&dns).await?;
+        tokio::spawn(kymo_server::dns::serve(socket, dns));
+    }
+    let tls_config = kymo_server::tls::config_from(|k| env::var(k).ok())?;
+    let tls = match &tls_config {
+        Some(config) => {
+            let tls = kymo_server::tls::load(config, state.now())?;
+            if let Some(ca) = &tls.ca_pem {
+                tracing::info!(
+                    "local certificate authority at /ca.crt, SHA-256 {}; give players this fingerprint to check",
+                    kymo_server::tls::fingerprint(ca).unwrap_or_default()
+                );
+            }
+            state = state.with_https(kymo_server::state::Https {
+                hsts: config.hsts,
+                ca_pem: tls.ca_pem.clone(),
+            });
+            let clock = state.clone();
+            kymo_server::tls::spawn_reload(config.clone(), Arc::clone(&tls.resolver), move || {
+                clock.now()
+            });
+            Some(tls)
+        }
+        None => None,
+    };
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .map_err(|e| format!("bind {addr}: {e}"))?;
+    if let (Some(config), Some(tls)) = (&tls_config, &tls)
+        && let Some(redirect) = &config.redirect_addr
+    {
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let plain = tokio::net::TcpListener::bind(redirect)
+            .await
+            .map_err(|e| format!("bind KYMO_HTTP_REDIRECT_ADDR {redirect}: {e}"))?;
+        let app =
+            kymo_server::tls::redirect_router(port, config.domain.clone(), tls.ca_pem.clone());
+        tracing::info!("plain http on {redirect} redirects to https");
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(plain, app).await {
+                tracing::error!("http redirect: {e}");
+            }
+        });
+    }
     tracing::info!(
-        "kymo {} listening on {addr}; database {}; instances {}; backups {}",
+        "kymo {} listening on {}://{addr}; database {}; instances {}; backups {}",
         env!("CARGO_PKG_VERSION"),
+        if tls.is_some() { "https" } else { "http" },
         restore_db::path_of_url(&db_url)
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| db_url.clone()),
         env::var("KYMO_INSTANCES").unwrap_or_else(|_| "off".into()),
         env::var("KYMO_BACKUP_DIR").unwrap_or_else(|_| "off".into()),
     );
-    axum::serve(
-        listener,
-        router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .with_graceful_shutdown(async {
-        shutdown_signal().await;
-        // Live streams end now; anything still running after the deadline is cut off, so a
-        // stuck request never keeps the database locked against the next start.
-        kymo_server::shutdown::begin();
-        tokio::spawn(async {
-            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-            tracing::warn!("requests still open 10 s after the stop signal; exiting anyway");
-            std::process::exit(0);
-        });
-    })
-    .await
+    let app = router(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+    match tls {
+        Some(tls) => {
+            use axum::serve::ListenerExt as _;
+            // `tap_io` carries the peer address into ConnectInfo for any listener.
+            let secure = kymo_server::tls::TlsListener::new(listener, tls.acceptor)
+                .map_err(|e| e.to_string())?
+                .tap_io(|_| {});
+            axum::serve(secure, app)
+                .with_graceful_shutdown(stop_requested())
+                .await
+        }
+        None => {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(stop_requested())
+                .await
+        }
+    }
     .map_err(|e| e.to_string())?;
     tracing::info!("kymo stopped");
     Ok(())
+}
+
+/// Waits for the stop signal, then ends live streams; anything still running after the deadline
+/// is cut off, so a stuck request never keeps the database locked against the next start.
+async fn stop_requested() {
+    shutdown_signal().await;
+    kymo_server::shutdown::begin();
+    tokio::spawn(async {
+        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        tracing::warn!("requests still open 10 s after the stop signal; exiting anyway");
+        std::process::exit(0);
+    });
 }
 
 /// Ctrl-C, or SIGTERM from systemd and `docker stop`. Installing the handler also matters when

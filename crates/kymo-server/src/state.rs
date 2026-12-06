@@ -52,6 +52,15 @@ pub struct BoardCache {
     pub generation: std::sync::atomic::AtomicU64,
 }
 
+/// What the pages need to know when this server serves HTTPS itself.
+#[derive(Debug, Clone, Default)]
+pub struct Https {
+    /// Send Strict-Transport-Security.
+    pub hsts: bool,
+    /// The local certificate authority, offered at `/ca.crt`.
+    pub ca_pem: Option<String>,
+}
+
 /// Per lab host: when it was asked and who was connected.
 pub type ConnectedCache = Mutex<HashMap<i64, (i64, Vec<String>)>>;
 
@@ -82,6 +91,8 @@ pub struct AppState {
     public_cache: Arc<PublicCache>,
     /// Scoreboards built for read-only views, cleared by `notify`.
     boards: Arc<BoardCache>,
+    /// Set when this server speaks HTTPS itself (`crate::tls`).
+    https: Option<Arc<Https>>,
     /// Coding runs in progress, one per participant and challenge (see `code::RunGuard`).
     code_runs: crate::code::Runs,
     /// Live delivery of notices (see `crate::notify`).
@@ -115,6 +126,7 @@ impl AppState {
             connected: Arc::default(),
             public_cache: Arc::default(),
             boards: Arc::default(),
+            https: None,
             notices: Arc::default(),
         })
     }
@@ -148,6 +160,15 @@ impl AppState {
 
     pub fn public_cache(&self) -> &PublicCache {
         &self.public_cache
+    }
+
+    pub fn with_https(mut self, https: Https) -> Self {
+        self.https = Some(Arc::new(https));
+        self
+    }
+
+    pub fn https(&self) -> Option<&Https> {
+        self.https.as_deref()
     }
 
     pub fn board_cache(&self) -> &BoardCache {
