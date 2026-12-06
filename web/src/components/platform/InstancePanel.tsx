@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Clock, Download, ExternalLink, Loader2, Play, RotateCcw, Square, Users } from 'lucide-react'
+import { AlertTriangle, Clock, Download, ExternalLink, Loader2, Play, RotateCcw, ServerOff, Square, Users } from 'lucide-react'
 import { useRef } from 'react'
 import { platform } from '../../api/platform'
 import type { InstanceView } from '../../api/platformTypes'
 import { countdown } from '../../lib/platform'
+import { describeUnavailable } from '../../lib/unavailable'
 import { Button, ErrorText } from '../ui'
 import { CopyButton, useNow } from './bits'
 
@@ -50,7 +51,9 @@ export function InstancePanel({ slug, challengeId, open, vpn = false, labHost = 
   const q = useQuery({
     queryKey: key,
     queryFn: () => platform.instance(slug, challengeId),
-    refetchInterval: (query) => (query.state.data?.state === 'starting' ? 1500 : 15_000),
+    // Quick while the service comes up, slow otherwise, and every few seconds while the server
+    // cannot be reached, so Start unlocks by itself when it is back.
+    refetchInterval: (query) => (query.state.status === 'error' ? 5_000 : query.state.data?.state === 'starting' ? 1500 : 15_000),
   })
   const profile = useQuery({ queryKey: ['vpn', labHost], queryFn: () => platform.vpnStatus(labHost), enabled: vpn })
   // After Start, Restart or Stop, focus goes to the status line, so keyboard and screen reader
@@ -71,7 +74,30 @@ export function InstancePanel({ slug, challengeId, open, vpn = false, labHost = 
   const now = useNow()
   const view = q.data
   if (q.isPending) return <p className="text-sm text-muted">Checking your instance...</p>
-  if (!view) return <ErrorText error={q.error} />
+  if (!view) {
+    const down = describeUnavailable(q.error)
+    if (!down) return <ErrorText error={q.error} />
+    // The server behind Start cannot be reached. Show Start anyway, greyed out, with the reason:
+    // a page with no button reads as broken, a disabled one reads as "wait".
+    return (
+      <div className="flex flex-col gap-2" aria-live="polite">
+        <p role="status" className="flex items-center gap-2 text-sm font-medium">
+          <ServerOff size={16} aria-hidden="true" className="shrink-0 text-warning" />
+          {down.title}
+        </p>
+        <p className="text-sm text-muted">{down.body}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button className="self-start" disabled title={down.title}>
+            <Play size={15} aria-hidden="true" /> Start instance
+          </Button>
+          <span className="flex items-center gap-1.5 text-xs text-muted">
+            <Loader2 size={12} aria-hidden="true" className="animate-spin" /> Checking again every few seconds
+          </span>
+        </div>
+        {down.detail && <p className="text-xs text-muted">{down.detail}</p>}
+      </div>
+    )
+  }
 
   const nowSecs = Math.floor(now / 1000)
   const left = view.expires_at ? view.expires_at - nowSecs : 0
