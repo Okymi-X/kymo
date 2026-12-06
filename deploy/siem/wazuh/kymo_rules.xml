@@ -199,4 +199,26 @@
     <group>kymo_health,</group>
   </rule>
 
+  <!-- What each lab host says it did for an instance (copied by the platform over its API). -->
+  <rule id="100780" level="0">
+    <if_sid>100700</if_sid>
+    <field name="event.dataset">^kymo.lablog$</field>
+    <description>Kymo: lab host $(host.name), $(event.action) $(kymo.lab_log.instance)</description>
+    <group>kymo_lablog,</group>
+  </rule>
+
+  <rule id="100781" level="7">
+    <if_sid>100780</if_sid>
+    <field name="event.action">failed</field>
+    <description>Kymo: lab host $(host.name) reports $(event.action) on $(kymo.lab_log.instance), $(kymo.lab_log.detail)</description>
+    <group>kymo_lablog,</group>
+  </rule>
+
+  <rule id="100782" level="10" frequency="10" timeframe="120">
+    <if_matched_sid>100781</if_matched_sid>
+    <same_field>host.name</same_field>
+    <description>Kymo: lab host $(host.name) keeps failing, 10 failures in 2 minutes</description>
+    <group>kymo_lablog,kymo_outage,</group>
+  </rule>
+
 </group>

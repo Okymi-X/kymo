@@ -430,6 +430,15 @@ async fn lab_host_samples_submissions_and_a_heartbeat_reach_the_feed_and_never_t
             .await
             .unwrap();
     }
+    for (action, detail) in [("create", "610towerhacking (vm)"), ("inject-failed", "the guest refused the login")] {
+        sqlx::query("INSERT INTO lab_host_log (lab_host_id, at, action, name, detail) VALUES (1, ?, ?, 'kymo-c50-u2-aaaaaa', ?)")
+            .bind(now - 60)
+            .bind(action)
+            .bind(detail)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
     sqlx::query("INSERT INTO submission (event_id, challenge_id, participant_kind, participant_id, user_id, ip, value, verdict, at) VALUES (1, 7, 'user', 3, 3, '203.0.113.9', 'NDH{the_secret_flag_value}', 'incorrect', ?)")
         .bind(now)
         .execute(&w.pool)
@@ -477,6 +486,15 @@ async fn lab_host_samples_submissions_and_a_heartbeat_reach_the_feed_and_never_t
     assert_eq!(submissions[0]["source"]["ip"], "203.0.113.9");
     assert!(!page.to_string().contains("the_secret_flag_value"), "the flag must not leave the platform");
 
+    // What the lab host said it did, copied by the platform: failures are marked.
+    let lablog = of("kymo.lablog");
+    assert_eq!(lablog.len(), 2, "{lablog:?}");
+    let failed_line = lablog.iter().find(|e| e["event"]["action"] == "inject-failed").unwrap();
+    assert_eq!(failed_line["event"]["outcome"], "failure");
+    assert_eq!(failed_line["event"]["severity"], 5);
+    assert_eq!(failed_line["kymo"]["lab_log"]["instance"], "kymo-c50-u2-aaaaaa");
+    assert_eq!(failed_line["host"]["name"], "NDH Africa");
+
     // The heartbeat of the last closed minute counts that minute's traffic.
     let beats = of("kymo.health");
     let beat = beats
@@ -491,8 +509,8 @@ async fn lab_host_samples_submissions_and_a_heartbeat_reach_the_feed_and_never_t
     // Older minutes written after a stop do not carry today's instance counts.
     assert!(beats[0]["kymo"]["platform"]["lab_hosts"].is_null());
 
-    // A cursor from before these streams (four numbers) is still accepted, and the new one has seven.
+    // A cursor from before these streams (four numbers) is still accepted, and the new one has eight.
     let (status, _) = w.call("GET", "/siem/events?after=0.0.0.0", Some(&token), None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(page["next"].as_str().unwrap().split('.').count(), 7);
+    assert_eq!(page["next"].as_str().unwrap().split('.').count(), 8);
 }

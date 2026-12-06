@@ -1133,6 +1133,48 @@ impl Ctx {
 }
 
 #[tokio::test]
+async fn the_platform_copies_the_lab_hosts_own_log_once_each_and_keeps_it() {
+    let lab = lab_host().await;
+    let c = Ctx::new(roomy()).await;
+    let (_, added) = c.add_lab("Lab A", &lab.url, LAB_TOKEN).await;
+    let lab_id = added["lab"]["id"].as_i64().unwrap();
+    let id = c.challenge(json!({})).await;
+    let alice = c.live_player("alice").await;
+    c.set_state("live").await;
+    assert_eq!(c.use_lab(Some(lab_id)).await.0, StatusCode::OK);
+    let (status, started) = c.act(&alice, "POST", id, "").await;
+    assert_eq!(status, StatusCode::CREATED, "{started}");
+
+    let count = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM lab_host_log WHERE lab_host_id = ?")
+            .bind(lab_id)
+            .fetch_one(&c.state.pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(count().await, 0, "nothing is copied until the platform asks");
+    kymo_server::labs::refresh_health(&c.state).await;
+    let first = count().await;
+    assert!(first >= 1, "the host's create line was copied");
+    let create: (String, String) = sqlx::query_as(
+        "SELECT action, name FROM lab_host_log WHERE action = 'create' AND lab_host_id = ?",
+    )
+    .bind(lab_id)
+    .fetch_one(&c.state.pool)
+    .await
+    .unwrap();
+    assert!(create.1.starts_with(&format!("kymo-c{id}-u")), "{}", create.1);
+
+    // Asking again copies only what is new: each line is kept once.
+    kymo_server::labs::refresh_health(&c.state).await;
+    assert_eq!(count().await, first);
+    let (status, _) = c.act(&alice, "DELETE", id, "").await;
+    assert_eq!(status, StatusCode::OK);
+    kymo_server::labs::refresh_health(&c.state).await;
+    assert!(count().await > first, "the stop is copied too");
+}
+
+#[tokio::test]
 async fn an_event_on_a_lab_host_runs_its_instances_there_and_players_get_the_labs_address() {
     let lab = lab_host().await;
     let c = Ctx::new(roomy()).await;

@@ -252,6 +252,7 @@ pub async fn refresh_health(state: &AppState) {
     };
     for row in rows {
         check_row(state, &row).await;
+        pull_log(state, row.id).await;
     }
     // Fold old samples about every ten minutes.
     static LAST_CLEANUP: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
@@ -261,6 +262,53 @@ pub async fn refresh_health(state: &AppState) {
         LAST_CLEANUP.store(now, std::sync::atomic::Ordering::Relaxed);
         if let Err(e) = crate::lab_health::cleanup(&state.pool, now).await {
             tracing::warn!("lab host sample cleanup: {e:?}");
+        }
+        if let Err(e) = sqlx::query("DELETE FROM lab_host_log WHERE at < ?")
+            .bind(now - LAB_LOG_KEEP_SECS)
+            .execute(&state.pool)
+            .await
+        {
+            tracing::warn!("lab host log cleanup: {e}");
+        }
+    }
+}
+
+/// How long the lab hosts' log lines are kept here: 30 days.
+const LAB_LOG_KEEP_SECS: i64 = 30 * 86_400;
+
+/// Copies the lab host's own log (what it created, injected, removed) into the platform, so it
+/// outlives the host's short in memory list and reaches the SIEM. Only asked of a host whose last
+/// check passed, and with a short timeout, so a host that is down never holds the caller up.
+async fn pull_log(state: &AppState, id: i64) {
+    let Ok(row) = lab_store::get(&state.pool, id).await else {
+        return;
+    };
+    if row.last_error.is_some() || row.last_ok_at.is_none() {
+        return;
+    }
+    let Ok(client) = state.labs().client(&row) else {
+        return;
+    };
+    let Ok(Ok(lines)) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), client.log()).await
+    else {
+        return;
+    };
+    // The host lists the newest first; stored oldest first, so ids follow time.
+    for line in lines.iter().rev() {
+        let stored = sqlx::query(
+            "INSERT OR IGNORE INTO lab_host_log (lab_host_id, at, action, name, detail) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(line.at)
+        .bind(&line.action)
+        .bind(&line.name)
+        .bind(&line.detail)
+        .execute(&state.pool)
+        .await;
+        if let Err(e) = stored {
+            tracing::warn!("storing a lab host log line: {e}");
+            return;
         }
     }
 }

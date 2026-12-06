@@ -13,7 +13,9 @@
 //! streams carry what an operator watching from outside needs: the lab host's health samples
 //! (`lab`), every flag submission without the submitted value (`submission`), and a heartbeat
 //! for every minute (`health`) that says the platform was up and how its traffic went. A
-//! heartbeat that stops arriving is how a SIEM notices a dead platform. Each event has a
+//! heartbeat that stops arriving is how a SIEM notices a dead platform. A fourth, `lablog`,
+//! carries what each lab host says it did (create, inject-failed, remove...): the platform copies
+//! the host's own log over the API it already uses, so nothing is read from the host's disk. Each event has a
 //! stable id (`<platform tag>-<table>-<row id>`), so a SIEM that reads one twice can drop it.
 
 use std::path::PathBuf;
@@ -189,12 +191,15 @@ enum Stream {
     Lab,
     Submission,
     Health,
+    LabLog,
 }
 
 /// How many streams there are, so how many numbers a cursor holds.
-pub const STREAMS: usize = 7;
-/// Cursors made before the last three streams existed hold this many numbers.
+pub const STREAMS: usize = 8;
+/// Cursors made before the lab, submission and health streams existed hold this many numbers.
 const LEGACY_STREAMS: usize = 4;
+/// Cursors made before the lab log stream existed hold this many numbers.
+const BEFORE_LAB_LOG_STREAMS: usize = 7;
 /// The oldest heartbeat minutes written when the writer starts or catches up after a stop.
 const HEALTH_BACKFILL_MINUTES: i64 = 60;
 
@@ -207,6 +212,7 @@ impl Stream {
         Stream::Lab,
         Stream::Submission,
         Stream::Health,
+        Stream::LabLog,
     ];
 
     fn name(self) -> &'static str {
@@ -218,6 +224,7 @@ impl Stream {
             Stream::Lab => "lab",
             Stream::Submission => "submission",
             Stream::Health => "health",
+            Stream::LabLog => "lablog",
         }
     }
 
@@ -230,6 +237,7 @@ impl Stream {
             Stream::Lab => 4,
             Stream::Submission => 5,
             Stream::Health => 6,
+            Stream::LabLog => 7,
         }
     }
 
@@ -244,6 +252,7 @@ async fn newest(pool: &SqlitePool, stream: Stream, now: i64) -> Result<i64, ApiE
         Stream::Health => return Ok(now.div_euclid(60) - 1),
         Stream::Lab => "SELECT COALESCE(MAX(rowid), 0) FROM lab_host_sample WHERE step = 0",
         Stream::Submission => "SELECT COALESCE(MAX(id), 0) FROM submission",
+        Stream::LabLog => "SELECT COALESCE(MAX(id), 0) FROM lab_host_log",
         Stream::Audit => "SELECT COALESCE(MAX(id), 0) FROM audit",
         Stream::Ban => "SELECT COALESCE(MAX(id), 0) FROM ban",
         Stream::Alert => "SELECT COALESCE(MAX(id), 0) FROM alert",
@@ -355,6 +364,17 @@ struct SubmissionRow {
     flag_id: Option<i64>,
 }
 
+#[derive(FromRow)]
+struct LabLogRow {
+    id: i64,
+    lab_host_id: i64,
+    host: String,
+    at: i64,
+    action: String,
+    name: String,
+    detail: String,
+}
+
 /// One event ready to send: its stable id and its document.
 #[derive(Debug, Clone)]
 pub struct Doc {
@@ -458,6 +478,20 @@ async fn read(
             .await?;
             let last = rows.last().map(|r| r.id);
             docs.extend(rows.into_iter().map(|r| submission_doc(tag, r)));
+            last
+        }
+        Stream::LabLog => {
+            let rows: Vec<LabLogRow> = sqlx::query_as(
+                "SELECT l.id, l.lab_host_id, COALESCE(h.name, '') AS host, l.at, l.action, l.name, l.detail
+                 FROM lab_host_log l LEFT JOIN lab_host h ON h.id = l.lab_host_id
+                 WHERE l.id > ? ORDER BY l.id LIMIT ?",
+            )
+            .bind(after)
+            .bind(limit)
+            .fetch_all(pool)
+            .await?;
+            let last = rows.last().map(|r| r.id);
+            docs.extend(rows.into_iter().map(|r| lab_log_doc(tag, r)));
             last
         }
         Stream::Health => {
@@ -808,6 +842,37 @@ fn lab_doc(tag: &str, r: LabRow) -> Doc {
     doc
 }
 
+/// One line of a lab host's own log: what it did for an instance, as it reported it.
+fn lab_log_doc(tag: &str, r: LabLogRow) -> Doc {
+    let failed = r.action.contains("failed");
+    let mut doc = head(Head {
+        tag,
+        stream: Stream::LabLog,
+        id: r.id,
+        at: r.at,
+        action: &r.action,
+        kind: "event",
+        category: &["process"],
+        kind_type: &[if failed { "error" } else { "info" }],
+        outcome: Some(if failed { "failure" } else { "success" }),
+        severity: if failed { 5 } else { 2 },
+        message: format!("lab host {}: {} {} {}", r.host, r.action, r.name, r.detail)
+            .trim_end()
+            .to_owned(),
+    });
+    doc.body["host"] = json!({ "name": r.host });
+    doc.body["kymo"] = json!({
+        "lab_log": {
+            "lab_host_id": r.lab_host_id,
+            "lab_host": r.host,
+            "action": r.action,
+            "instance": r.name,
+            "detail": r.detail,
+        }
+    });
+    doc
+}
+
 fn submission_doc(tag: &str, r: SubmissionRow) -> Doc {
     let correct = r.verdict == "correct";
     let title = r.challenge.clone().unwrap_or_else(|| format!("#{}", r.challenge_id));
@@ -945,9 +1010,10 @@ pub fn test_doc(tag: &str, now: i64) -> Doc {
 }
 
 /// Where a reader is in each stream: the last id read from audit, ban, alert, request log, lab
-/// samples, submissions and heartbeats (the last as a minute count). Written as
-/// `audit.ban.alert.request.lab.submission.health`, for example `120.4.2.9930.77.310.29941000`.
-/// A cursor from before the last three existed (four numbers) is still read; they start at zero.
+/// samples, submissions, heartbeats (a minute count) and lab host log lines. Written as
+/// `audit.ban.alert.request.lab.submission.health.lablog`, for example
+/// `120.4.2.9930.77.310.29941000.58`. A cursor from before the newer streams existed (four or
+/// seven numbers) is still read; the missing ones start at zero.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Cursor(pub [i64; STREAMS]);
 
@@ -961,7 +1027,7 @@ impl Cursor {
             .split('.')
             .map(|p| p.parse::<i64>().ok().filter(|n| *n >= 0))
             .collect::<Option<_>>()?;
-        if parts.len() != LEGACY_STREAMS && parts.len() != STREAMS {
+        if ![LEGACY_STREAMS, BEFORE_LAB_LOG_STREAMS, STREAMS].contains(&parts.len()) {
             return None;
         }
         let mut all = [0i64; STREAMS];
@@ -1148,13 +1214,17 @@ mod tests {
 
     #[test]
     fn a_cursor_reads_back_what_it_wrote_and_refuses_anything_else() {
-        let c = Cursor([120, 4, 2, 9930, 77, 310, 29_941_000]);
-        assert_eq!(c.to_string(), "120.4.2.9930.77.310.29941000");
-        assert_eq!(Cursor::parse("120.4.2.9930.77.310.29941000"), Some(c));
-        // A cursor from before the lab, submission and health streams still works.
+        let c = Cursor([120, 4, 2, 9930, 77, 310, 29_941_000, 58]);
+        assert_eq!(c.to_string(), "120.4.2.9930.77.310.29941000.58");
+        assert_eq!(Cursor::parse("120.4.2.9930.77.310.29941000.58"), Some(c));
+        // Cursors from before the newer streams still work.
         assert_eq!(
             Cursor::parse("120.4.2.9930"),
-            Some(Cursor([120, 4, 2, 9930, 0, 0, 0]))
+            Some(Cursor([120, 4, 2, 9930, 0, 0, 0, 0]))
+        );
+        assert_eq!(
+            Cursor::parse("120.4.2.9930.77.310.29941000"),
+            Some(Cursor([120, 4, 2, 9930, 77, 310, 29_941_000, 0]))
         );
         assert_eq!(Cursor::parse(""), Some(Cursor::default()));
         for bad in ["1.2.3", "1.2.3.4.5", "1.2.3.4.5.6", "a.b.c.d", "1.-2.3.4", "1..3.4"] {
