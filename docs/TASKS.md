@@ -803,3 +803,13 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] Version bump and push
 - [x] First release run failed in `tsc -b` (`token` lost in `request` by the T-040 `baseHeaders` change); fixed, `tsc -b` clean, vitest 265 passed
 
+## T-046 Green CI and a lighter e2e job
+- Status: done
+- Type: fix
+- Branch: fix/T-046-ci-e2e
+- Depends: T-045
+- Acceptance: the 5 organizer specs that pick a tournament format pass again; e2e no longer waits for the Rust job nor rebuilds the front end; documentation-only pushes run no CI
+- Verification: CI run on the push (2026-12-06), see `gh run list --workflow ci.yml`
+- [x] Cause: `getByLabel('Format')` also matched the InfoTip button inside the field label (strict mode, 2 elements); now `getByRole('combobox', { name: /^Format/ })`
+- [x] ci.yml: e2e `needs: [web]` only, `web/dist` passed as an artifact, `paths-ignore` for docs and Markdown
+
