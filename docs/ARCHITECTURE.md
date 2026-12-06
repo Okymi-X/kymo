@@ -1,97 +1,65 @@
 # Architecture
 
-## Stack
-- Backend: Rust, Axum, SQLx 0.9 (SQLite default), tokio, tower-http, argon2, serde.
-- Frontend: React 19, TypeScript, Vite, Tailwind v4, TanStack Query, dnd-kit, Motion.
-- Frontend is built to static files and embedded into the server binary (rust-embed).
+## Overview
 
-## Layout
+Kymo is one Rust server binary with the React app embedded, SQLite for storage, and optional lab hosts that run challenge machines elsewhere. Pure logic lives in crates without IO (brackets, Jeopardy scoring, instance policy, rate rules); `kymo-server` owns HTTP, persistence and wiring.
+
+Crates: `kymo-core` (roles and permissions), `kymo-engine` (bracket formats), `kymo-jeopardy` (Jeopardy scoring and flag rate rules), `kymo-duel` (challenge-based tournament matches), `kymo-instances` (instance policy, state machine, runtime trait), `kymo-monitor` (rate rules, client buckets, detectors), `kymo-vpn` (per player OpenVPN: PKI, profiles, gateway firewall), `kymo-lab` (the lab host service), `kymo-verifier` (Responder checks), `kymo-server` (API, persistence, TLS, DNS). The web app is in `web/`.
+
+### Layout
 ```
-crates/kymo-engine   pure bracket logic, no IO, no async, fully unit tested
-crates/kymo-server   HTTP API, persistence, auth, SSE, static serving
-web/                 React app (admin + public view)
+crates/kymo-core       roles and the permission matrix
+crates/kymo-engine     pure bracket logic, no IO, no async, fully unit tested
+crates/kymo-jeopardy   Jeopardy scoring and flag rate rules
+crates/kymo-duel       challenge-based tournament matches
+crates/kymo-instances  instance policy, state machine, runtime trait
+crates/kymo-monitor    rate rules, client buckets, attack detectors
+crates/kymo-vpn        per player OpenVPN: PKI, profiles, gateway firewall
+crates/kymo-lab        the lab host service
+crates/kymo-verifier   Responder checks that release a flag
+crates/kymo-server     HTTP API, persistence, auth, SSE, TLS, DNS, static serving
+web/                   React app (organizer, player and public views)
+deploy/                systemd unit, env example, VPN gateway and lab host images
 docs/
 ```
 
-## Boundaries
+### Boundaries
 - kymo-engine owns formats: bracket generation, winner advancement, loser routing, byes, validation of edits. It operates on plain data (Bracket, Match, Slot).
 - kymo-server loads a tournament, calls the engine, persists the result in one transaction. Handlers never contain bracket rules.
 - Persistence sits behind a repository module so Postgres can be added later without touching handlers.
 - web talks only to `/api/v1`. Types are mirrored by hand in `web/src/api/types.ts` until an OpenAPI step is added.
 
-## Data model
+## Components
+
+### Data model
 tournament(id, name, slug unique, format, status draft|live|done, bracket JSON, created_at)
 team(id, tournament_id, name, seed, score)
 setting(key, value JSON)  one row per settings group, today only `appearance`
 token(id, hash sha256, kind session|api, label, created_at, expires_at)
 The bracket is one JSON document owned by the engine, saved whole after each edit. A process wide write lock serializes read-modify-write cycles.
 
-## API (/api/v1)
-Public: GET /settings, GET /tournaments, GET /tournaments/{slug}, GET /tournaments/{slug}/events (SSE), POST /auth/login.
-Admin (Bearer token, session or API token): PUT|DELETE /admin/settings, GET|POST /admin/tokens, DELETE /admin/tokens/{id}, POST /tournaments, PUT|DELETE /admin/tournaments/{id}, PUT .../teams, POST .../start, POST .../reset, PUT|DELETE .../matches/{match_id}/result.
-### Platform API (phase 1)
-Auth: POST /auth/register {username,password,email?} (201, returns token and user; the seeded monitor rule allows 20 per client address per minute), POST /auth/player-login, GET|PUT /me (display_name, bio, current_password + new_password), POST /auth/logout works for player sessions too. Roles: player, referee, monitor, admin; extractors Player and Require<needs::ManageEvents|ManageUsers|ManageSettings|Monitor|Referee> (auth.rs) decide through kymo_core::Role::can. Legacy admin password and API tokens act as admin.
-Events: public GET /events (drafts and archived hidden), GET /events/{slug} (404 for drafts; `state` stored, `effective_state` from kymo_core at server time). Admin: GET|POST /admin/events, PUT|DELETE /admin/events/{id} (delete only draft or archived, mode locked once someone registered), POST /admin/events/{id}/state (409 on an invalid move), GET /admin/events/{id}/participants.
-Registration: POST|DELETE /events/{slug}/register (Player; solo registers the user, team mode registers the caller's team, owner only).
-Teams (Player): POST /teams, GET /teams/mine, POST /teams/join {invite_code}, GET /teams/{id} (members only, else 404), POST /teams/{id}/leave, POST /teams/{id}/invite-code/rotate, DELETE /teams/{id}/members/{user_id}.
-Admin users: GET /admin/users?q&page&per_page, PUT /admin/users/{id} {role?, banned?}, GET|PUT /admin/registration {open}.
-Tables (migration 0015): event, user, player_team, player_team_member, event_participant, team_invite, token.user_id, tournament.event_id; the old tournament activity log is now `activity`. Tournaments responses gained `event_id`.
-
-## Data flow
-Organizer action -> API handler -> repository loads matches -> engine applies change -> repository saves in a transaction -> SSE event -> public clients refetch.
-
-## Key decisions
-- Rust engine as a library crate so it can later compile to WASM for client side preview.
-- SQLite first for zero config self hosting; SQLx queries kept portable.
-- Matches store pointers to the next match (winner and loser), so propagation is a graph walk, not formula math.
-
-## Round robin
+### Round robin
 `Format::RoundRobin` builds `Stage::League` matches with the circle method (an odd team count rests one team per round and creates no bye match). No advancement pointers. A scored tie is a draw (winner none); knockout stages still reject ties. `Bracket::standings()` ranks by points (3 win, 1 draw), goal difference, goals scored, then team id (ids follow seed order). The champion is the table leader once every match is played. Capped at 32 teams (496 matches). The web app swaps the Bracket tab for a Schedule board grouped by round.
 
-## Groups then knockout
+### Groups then knockout
 `Format::GroupKnockout` deals teams into 2 to 8 groups in a snake over the seeds, each group plays a round robin (`Match.group`), and a single elimination bracket of `groups * advance` qualifiers follows. The knockout is generated at start with empty first round slots (byes for missing seeds). `refresh_knockout` runs after every group result change: once every group match is played it seeds the qualifiers by group placement, then points, goal difference, goals scored and team id, swaps same group first round pairs apart when possible, and writes the slots through `set_slot`, so a played knockout match refuses a group edit that would change its teams. Ties on the last qualifying place are broken by the same ordering, not by a play-off. Options `groups` and `advance` live on the tournament row (migration 0006).
 
-## Activity log
+### Activity log
 `event(id, tournament_id, at, kind, match_id, data)` is append only and public (GET /tournaments/{slug}/activity, newest first, 200 rows). Kinds: started, reset, result, corrected (a change to a match that already had a result), forfeit, cleared. `data` is a snapshot of the match after the change. Entries are written inside the same write lock as the bracket change, and a refused edit writes nothing.
 
-## Scheduling and calendar
+### Scheduling and calendar
 `Match.scheduled_at` (unix seconds) and `Match.venue` are plain data on the match, validated on write (2000 to 2100, 40 characters, no control characters), logged as `scheduled` events and never used by bracket logic. `GET /tournaments/{slug}/calendar.ics` exports every scheduled real match as a 45 minute VEVENT in UTC with RFC 5545 escaping and line folding.
 
-## Security headers and embedding
-A middleware sets nosniff, a same origin referrer policy and a CSP on every response. Everything gets `X-Frame-Options: DENY` and `frame-ancestors 'none'` except paths under `/embed/`, which get `frame-ancestors *`. Chrome treats `*` as network schemes only, so test iframes must be hosted on an http origin, and it blocks public looking hosts from framing localhost.
-
-## Customization
+### Customization
 Appearance (site name, tagline, accent per color scheme, corner radius, typeface, color mode, density) lives in the `setting` table and is served at GET /settings. The server also inlines the saved look into index.html (a `<style id="kymo-theme">`, `data-scheme` on `<html>`, the title and a JSON data block) so the first paint is already right and the app seeds its query cache from the block, which avoids a flash on refresh. The web app applies the same CSS through `applyAppearance`; every value is validated on the server (hex colors, radius 0 to 20, fixed font list) and again before it reaches CSS. New options extend the JSON, no migration. Contrast against the page background is shown while editing.
 
-## Challenge integration (planned, not built)
-Kymo is the tournament layer. It does not host challenges, run containers or check flags. Platforms that do (GZCTF, ForcAD, CTFd, rCTF, HTB) stay the source of truth for play, and Kymo turns their results into bracket results.
-
-What the references show (read 2026-10-23):
-- GZCTF: jeopardy with static or dynamic attachments and containers on Docker or Kubernetes, plus attack and defense and king of the hill modes. A&D ticks report Ok, Mumble, Offline or InternalError per team service. AGPLv3. Its public API and webhooks were not described on the pages read, check before designing an adapter.
-- ForcAD: pure Python attack and defense framework. Rounds of `round_time` seconds, flags valid for `flag_lifetime` rounds, per team tokens, Hackerdom compatible checkers, scoreboard and admin panel. Only `/api/client/attack_data` is documented on the page read. GPLv3.
-
-Design direction:
-1. A `provider` adapter returns, for a given match, a score for each team (and optionally a status such as live, finished). Kymo maps that to `set_result`. The engine never learns about challenge kinds.
-2. Three entry points, in order of effort: manual entry (done), push through API tokens (done, a script can PUT results), pull from a provider scoreboard on a timer.
-3. A round may carry a `source` (provider, game id, challenge kind: flag, web, pwn, kubernetes, attack and defense) shown on the match card and in the dialog.
-4. Qualifier import: a provider scoreboard fills `team.score` so seeding by score works with real data.
-5. Integrate over HTTP only. Do not copy or link GPL or AGPL code into Kymo.
-Open decision: pull versus push as the default, and which provider first. Recommendation: scoreboard import for seeding first, since it needs only read access and the score column already exists.
-
-## Platform architecture (v2 plan)
-Crates: kymo-engine (brackets, pure), kymo-core (event lifecycle state machine, time windows, role permissions, pure), kymo-jeopardy (flag matching, static and dynamic scoring, hint penalties, ranking with tie-breakers, submission rate math, pure), kymo-instances (InstanceRuntime trait, lifecycle state machine, Docker runtime via bollard, in memory fake for tests), kymo-server (HTTP, persistence, auth, monitoring, wiring).
-Data model additions: event(id, kind tournament|jeopardy, mode solo|team, state, registration/start/end times, ended_at, scoreboard_public), user(id, username, email, password hash, role, banned), team and team_member (global, joined to events through event_participant), challenge, challenge_release, hint, attachment, submission (append only), solve, instance, request_log, rate_rule, ban, audit. Existing tournaments are linked to an event row by migration; behavior does not change.
-Auth: players sign in with username and password, session tokens in the token table with a user id; existing admin password and API tokens keep working. Roles are checked by extractors (Player, Referee, Admin, Monitor), never in handlers by hand.
-Rules stay in the pure crates; the server only loads data, calls them and persists in one transaction.
-Phases: 1 core + accounts + events + teams; 2 jeopardy engine + challenge CRUD + submissions + scoreboard; 3 instances; 4 monitoring + bans + audit; 5 ops (health, backup/restore, cleanup); 6 web UI for each phase.
-
-## Instances (phase 3)
+### Instances (phase 3)
 `kymo-instances`: `InstanceSpec` (image, port, cpu_millis, memory_mb, pids, ttl_secs, env, read_only) is stored as the challenge `instance_config` and validated on save and again at start against `ResourceCaps` (image charset, no leading dash, env names). `policy::authorize` decides Start, Restart, Stop from the latest run, a start budget (failed starts are free), a restart cooldown (30 s) and one live instance per participant across challenges. The start budget itself is resolved by the caller, not `Policy`: `instances::max_starts()` uses the challenge's own `max_starts` if an organizer set one, else the event's own `max_starts` (`event.max_starts`, default 5, `PUT /admin/events/{id}/max-starts`, works the same for a tournament or a Jeopardy event). A live run past `expires_at` reads as expired; expired runs cannot be restarted or stopped, a new Start creates a fresh run.
 Server: `instance` table, one row per run. A start inserts a `starting` row under the write lock, releases it, then calls the runtime, so slow image pulls never block other writes. The reaper (`instances::reap`, every 30 s, also POST /admin/instances/reap) ends runs that are past expiry plus 5 s, belong to an ended or archived event, or a retired challenge, and removes labelled containers no live row owns.
 Docker runtime: one bridge network per instance (`kymo-<run id>`), cap_drop ALL, no-new-privileges, memory, swap, CPU and pids limits, optional read only rootfs, random published host port, labels `kymo.managed` and `kymo.instance`. Enable with KYMO_INSTANCES=docker, KYMO_INSTANCE_HOST (shown to players), KYMO_INSTANCE_BIND (default 0.0.0.0).
 API: GET|POST|DELETE /events/{slug}/challenges/{id}/instance, POST .../instance/restart, admin GET /admin/events/{id}/instances, DELETE /admin/instances/{id}, POST /admin/instances/reap. Container handles, image and environment are never returned to players.
 
-## Monitoring (phase 4)
+### Monitoring (phase 4)
 `kymo-monitor` is pure: `Rule` (endpoint `*`, `/path`, `/prefix/*`, optional method; max requests per window; ip or user scope; strikes to ban; ban seconds, 0 = permanent), `Limiter` (sliding window per rule and subject, denials within 10 minutes are strikes, enough strikes returns Ban and resets the counters), ban expiry and subject validation.
 Server: `monitor::layer` wraps the whole /api/v1 router. Order per request: identify the bearer token, skip everything for staff (anyone with the Monitor permission, so a bad rule cannot lock organizers out), reject banned addresses or users, apply matching rules (429 with Retry-After, or an automatic ban with a `ban` row, an audit entry and a cache update), run the handler, then write one `request_log` row (matched route pattern, path without query, status, address, user id, milliseconds; never query strings, bodies or tokens). Rules are matched against the matched route pattern, for example `POST /api/v1/auth/player-login`, so path parameters never fragment a rule. Unmatched paths are logged as `unmatched`. Monitor reads are not logged.
 SIEM (`siem.rs`, `routes/siem.rs`): the monitor's record is readable by a SIEM, which collects; Kymo pushes nothing. `siem::page` reads `audit`, `ban`, `alert` and `request_log` by id after a cursor (`audit.ban.alert.request` ids, for example `120.4.2.9930`) and turns each row into an ECS document with id `<run_tag>-<table>-<row id>`. `GET /siem/events` serves pages to the holder of the SIEM token (only its sha256 in `setting.siem_token_hash`; the gate lets the route through and the handler checks the token, so no session or API token opens it). The file writer (`KYMO_SIEM_FILE`, every 5 s from `main.rs`) appends JSON lines with its own cursors (`setting.siem_file_cursor_*`), moving a cursor only after the write, and rotates to `.1` past `KYMO_SIEM_FILE_MAX_MB`. An alert is shipped once, when it is created; later hits on it are not. Settings for Wazuh and Elastic are in `deploy/siem`.
@@ -99,18 +67,7 @@ Rules and active bans are cached in memory, loaded lazily, and reloaded after ev
 Permissions: Monitor (read log, summary, rules, bans, submission history), ModerateBans (create and change rules, create and lift bans), ViewAudit. A moderator cannot ban themselves, their own address, or any account that holds the Monitor permission. User bans also set `user.banned` and delete the user's sessions.
 Seeded rules (migration 0018): player login 30/min and register 20/min per address with a 15 minute ban after 10 denials, and a catch all of 1200/min per address with no ban.
 
-## Operations (phase 5)
-HTTPS and local DNS (`tls.rs`, `dns.rs`, wired in `main.rs`): `KYMO_TLS=files|local` makes the server terminate TLS itself (rustls with ring, TLS 1.2 and 1.3, ALPN h2 and http/1.1; axum is built with `http2`). `TlsListener` runs each handshake in its own task (10 s limit, 512 at once) and hands finished streams to `axum::serve`, wrapped with `tap_io` so `ConnectInfo<SocketAddr>` (login throttle, bans) keeps the real peer. The certificate sits behind a `ResolvesServerCert` that an hourly task swaps: `files` rereads the operator's PEM files, `local` keeps a P-256 authority (10 years, name-constrained to `KYMO_DOMAIN`) in `KYMO_TLS_DIR` and reissues the leaf (397 days, the domain, `*.domain` and `KYMO_TLS_IPS`) 30 days before its end or when the names change. `AppState::https` carries HSTS (on for files, off for local by default) and the authority's PEM for `GET /ca.crt` (outside `/api/v1`, 404 otherwise). `KYMO_HTTP_REDIRECT_ADDR` is a separate plain listener: `/ca.crt` and `/health` answer, anything else is a 308 to HTTPS on `KYMO_DOMAIN` (or a checked Host header). `KYMO_DNS_ADDR` starts a UDP DNS responder: one plain question per packet, the domain and names under it answered from `KYMO_DNS_ANSWER`, exact names from `KYMO_DNS_HOSTS`, other names relayed to `KYMO_DNS_UPSTREAM` for private, loopback, link-local and CGNAT clients only (answer id checked, 256 relays at once, SERVFAIL beyond), REFUSED for everyone else. ACME stays with Caddy.
-
-Database load: SQLite in WAL mode with `synchronous = NORMAL` (an fsync per checkpoint, not per commit; a power cut may lose the last commits, a process crash loses none), 16 MB page cache per connection, `PRAGMA optimize` on close, and 2 connections per CPU (4 to 16) so reads run side by side; writes go one at a time through `db::begin_write`. Read-only board views (scoreboard, timeline, progress, the player challenge list) share one build per event through `Board::cached`, cleared by `AppState::notify` and never older than 2 s; submissions and other writes use `Board::load`. Migration 0057 adds indexes for the queries `EXPLAIN QUERY PLAN` showed scanning whole tables (DFIR attempts, flags found per challenge, instances of an event, token expiry).
-
-Health: GET /api/v1/health is public and only says ok or down (503); it is not logged. GET /admin/ops/health (Monitor permission) returns database ping and size, 15 minute traffic (requests, 5xx, 429, average ms), instance counts (live, expired but not yet reaped, orphans, runtime reachable), the last result of the reaper, backup and maintenance jobs, each open event with participants, live instances and submissions in the last 10 minutes, and the last 20 5xx requests. Status is `degraded` when the database or runtime is unreachable or the reaper or backup last failed.
-Backups: GET /admin/ops/backup/download streams a `VACUUM INTO` snapshot (consistent while serving; organizer only, never cached, audited; it holds password and session hashes). With KYMO_BACKUP_DIR the maintenance task (every 10 minutes) writes `kymo-<unix time>.db` when the newest is older than KYMO_BACKUP_EVERY_HOURS (24), keeps KYMO_BACKUP_KEEP (7), directory 0700, files 0600. POST /admin/ops/backups writes one now. SQLite writes nothing for an in memory database, so snapshots refuse to report success without a file.
-Restore is offline by design: `kymo-server restore <backup.db> [--force]` opens the backup read only, requires `PRAGMA integrity_check` = ok, the migrations table, the first-migration tables, and a schema no newer than the binary; it refuses while a non empty `-wal` exists unless forced, keeps the current file as `<db>.pre-restore-<unix time>`, and swaps via a staging file. Older backups are migrated forward on the next start.
-Event bundles (`kymo-event` v1): GET /admin/events/{id}/export and POST /admin/events/import (ManageChallenges, up to 256 MB). A bundle has the event settings, categories, challenges with flags, hints, attachments (base64 with sha256), Jeopardy settings, rounds (`rounds`, with `lock_late`) and lab placement (`lab`, plus `requires_tag`, `shareable`, `max_users_per_instance` per challenge); never lab host ids, so an import always starts with `placement: single`, and a round's `scheduled_at` is kept only with `keep_times`. Both parts are optional, so older bundles still import; not players, teams, solves or submissions (the snapshot has those). Import validates everything first, creates a new draft event (slug gets a numeric suffix if taken), and deletes the event again if a later write fails. By default the schedule is cleared and every challenge is a draft; `keep_times` and `keep_state` restore them.
-Cleanup (POST /admin/ops/cleanup and the maintenance task): instance reaper, request log rows older than 7 days, expired sessions.
-
-## Private VPN per player (phase 7)
+### Private VPN per player (phase 7)
 Event setting `network_mode`: `published` (a host port per instance, as before) or `vpn`. Changing it needs no running instance and the VPN to be configured.
 `kymo-vpn`: `addressing` (a lab pool, default 10.77.0.0/16 split into /27 networks, and a tunnel pool, default 10.8.0.0/16, both addressed by an integer index so the database stores only indexes), `pki` (own CA with P-256 keys via rcgen: one certificate per account with keyUsage and extended key usage as OpenVPN's remote-cert-tls demands, a signed revocation list, the tls-crypt static key), `profile` (server config and the `.ovpn`, with host and name validation because both land in config files), `rules` (the firewall script built from typed addresses only), `gateway` (trait plus a fake and a Docker implementation).
 Data: `vpn_client` (one identity per user, `idx` never reused), `vpn_revoked` (serials), `vpn_lab` (one network per scoring participant per event), `instance.lab_ip`. The CA, the gateway certificate, the tls-crypt key and the CRL counters are `setting` rows, so one database backup restores every issued profile.
@@ -120,23 +77,21 @@ Labs: `ensure_lab` makes an internal bridge network (no route out) with the pool
 API: GET /vpn, POST /vpn/profile (a new certificate each time, the previous serial revoked in the same transaction, `Cache-Control: no-store`, seeded rate limit 10 per hour per user), GET /admin/vpn, POST /admin/vpn/sync, DELETE /admin/vpn/clients/{user_id}, PUT /admin/events/{id}/network. Health gains a `vpn` section and a dead gateway makes the server `degraded`.
 Verification, honestly: the pure rules and the PKI by unit tests (certificates parsed with x509-parser) and by OpenSSL itself (`tests/openssl_interop.rs`: chain, client and server purposes, the revocation list, key pairing); the generated server config and a generated profile load in the host's OpenVPN 2.7.8 up to the point where it needs privileges to open the tunnel; the server flows against fakes (`crates/kymo-server/tests/vpn.rs`, 15 tests). The design itself, two players isolated through one gateway with revocation, was shown by hand with plain containers on rootless Podman (reach own lab, blocked from the other, blocked from the other tunnel address, refused after the address file is removed). The Rust driven end to end test (`crates/kymo-vpn/tests/gateway.rs`) is written and compiles, but it has NOT yet passed on this machine: its one real run failed at "the tunnel did not come up" and later runs were blocked in this environment. Run it before trusting a deployment (command in the README).
 
-## Instance readiness and addresses (phase 8)
+### Instance readiness and addresses (phase 8)
 A run is `starting` from the moment its row is reserved. When the container exists the run keeps its handle and port but stays `starting`; only a successful connection check turns it `running`, and only then does the API send an address. The check is `reachable(host_port)` on the runtime for a published port (a TCP connect to the bind address) and `reachable(ip, port)` on the gateway for a private lab, run inside the gateway container with `nc -w 2 IP PORT </dev/null` because the gateway is attached to every lab. `start` waits up to 3 seconds so a quick service is running in the same response; otherwise the page polls.
 `refresh` settles a live run and is called from GET, from `start` and from the reaper: a `starting` run that answers becomes `running`, one that has not answered after 60 seconds is stopped and marked failed (`never_ready`), a run whose container exited or vanished is stopped and marked failed (`exited`), a start that died is `start_failed`. Failed runs do not use the start budget. `instance.failure` holds the reason (migration 0020) and is sent to the page.
 Lab addresses are handed out in turn (`free_lab_ip`): the slot after the most recent one used in that lab, skipping live ones, so a new instance never reuses the address of the one that just ended. Each player's lab is its own /27, so two players never share an address; inside one lab the first slot is simply the first address handed out.
 GET /events/{slug}/instances lists a player's live instances with the challenge title, address and time left.
 
-
-## Instance policy after a solve
+### Instance policy after a solve
 A solved challenge no longer starts new instances (the player or team already has the points). Restarting solved challenges without scoring is a possible later feature, not current behaviour.
 
 With `event.stop_on_solve` (migration 0047, default on) a correct flag also stops the participant's instance: `instances::stop_on_solve` runs in the submit route after `submit::run` returns, so after the submission's transaction and lock, and calls the same `stop` a player uses. It acts only once the challenge is solved (a multi flag challenge after its last flag, a Responder after its held flag, the Verifier going with the instance). On a shared instance it is a leave, so the others keep it. A failed stop is logged and never fails the submission. The answer carries `instance_stopped: true` and the player gets `instance_stopped_on_solve` as a toast that is not stored.
 
-
-## Audit
+### Audit
 The `audit` table carries `ip`. Staff actions are recorded by `monitor_store::audit`; player actions (instance start, restart, stop and their `_failed` forms, `vpn_profile`) by `audit_from` with role `player` and the caller's address. `GET /admin/monitor/audit` takes `action`, `actor`, `q` (address, target, detail, actor name; `%` and `_` are literal), `page`, `per_page`, and returns the recorded actions with counts for the filter.
 
-## Lab hosts (separate machine for challenge containers)
+### Lab hosts (separate machine for challenge containers)
 
 Two layers. The **platform** (kymo-server) owns accounts, events, scores and the decision of what should run. A **lab host** (kymo-lab) owns the challenge execution environment and nothing else. They are separate by default in the sense that an event can choose a lab host; an event with none uses the platform's own runtime.
 
@@ -151,7 +106,7 @@ Two layers. The **platform** (kymo-server) owns accounts, events, scores and the
 - **Virtual machines on a lab network.** A machine is a machine of its own: `kymo_lab::tapnet` makes a tap (`ip tuntap add ... user <service uid>`), plugs it into the lab network's bridge (found by the bridge's own `.1` address, whose prefix gives the network size) and QEMU uses `-netdev tap` with a MAC derived from the machine's name; no slirp, no `hostfwd`, no ports mapped. The guest gets exactly the platform's reserved address from a built-in DHCP server (`tapnet::serve`) that answers only that MAC. It reads frames from an `AF_PACKET` socket on the bridge and writes the broadcast reply itself, because a bridge port's traffic arrives on the bridge and the host firewall (ufw INPUT policy DROP) silently drops DHCP requests to a UDP socket; the raw socket needs only `CAP_NET_RAW`. Taps and DHCP tasks are removed on stop and DHCP is revived for survivors after a restart (`meta.json` keeps the bridge). A manifest needs no `ports` for a machine (`display` `machine` is the default for a vm; `Manifest::check` only demands ports for `service`, and `Started.host_port` is 0). The platform probes readiness through the gateway: a TCP connect to the manifest's first port when there is one, otherwise port 0 means "on the network" (`DockerGateway::reachable` pings and checks the neighbour table for the machine's hardware address, since a guest answers ARP once its address is up whatever it filters). A machine with no ports and no lab network is refused at start, because there would be nothing to publish. `Started.machine` (manifest `display`: `machine` default for vm, `service` default for containers) becomes `instance.machine`, and the player view then has an address and no port. Proven on a rootful engine: a full `nmap -p-` of the machine's address shows only the guest's own ports open, ping answers, and it was ready in 9 seconds.
 - **Limits today.** Containers and virtual machines (a manifest's runtime is docker, podman or vm). File challenges need no lab: they are attachments served by the platform.
 
-## Lab host pool, guard and shared instances
+### Lab host pool, guard and shared instances
 Defaults keep an event as it was: `placement = 'single'` (one host, `event.lab_host_id`) and `instance_mode = 'dedicated'`.
 
 - **Guard on the lab host.** The platform sends an `Admission` (guard percent, headroom, capacity basis, settle time) with each create request; the lab host (`kymo-lab::guard`) decides under its own lock, so twenty simultaneous starts with room for five accept exactly five. Fullness is the highest of slots, memory and disk, rounded up. Memory is read from the kernel (`capacity::MachineSource::Kernel`) or counted from manifests (`Basis::Manifest`); a new instance counts at its manifest memory for the settle time (20 s for containers, 120 s for machines), and a Responder counts its Verifier too. The guard turns on at its percent and off 5 points below; under 1024 MB of free disk nothing starts. A refusal reads "the lab host is full ..." and the platform maps it to the player text. Health reports carry memory, disk, CPU, starting and `guard_active`; an older host without them is estimated from its instance count (`estimated`).
@@ -161,10 +116,10 @@ Defaults keep an event as it was: `placement = 'single'` (one host, `event.lab_h
 - **Health history and alerts.** `lab_health` samples every 30 s, keeps raw points 48 h and 5 minute averages 30 days, and raises `lab_host_warning`, `lab_host_critical`, `lab_host_down`, `lab_host_recovered` and `all_hosts_full` to users with the Monitor permission (state in `lab_alert_state`, renotify after 15 minutes, critical and down as banners). `GET /admin/labs/{id}/health-history` returns points and guard and downtime markers.
 - **Changing the pool.** `PUT /admin/events/{id}/lab-hosts` refuses a change of hosts, placement or mode while the event's instances run (409); a tournament cannot share instances.
 
-## Configurable permissions
+### Configurable permissions
 `kymo_core::PermissionMatrix` maps each role to the permissions it holds. `Role::default_allows` is the matrix Kymo ships with; an organizer changes it at `/admin/permissions` (permission `manage_permissions`, admin by default). Admin and visitor are locked, and `view_public` stays on for every role, so nobody can lock themselves out or hide the public pages. The configuration is one `setting` row (`role_permissions`) holding only the differences from the defaults, so a permission added in a later version follows its default until an organizer decides otherwise; unknown or damaged entries are ignored on load. The matrix is cached in `AppState` and read through `AppState::can(role, permission)`; there is no other way to ask, so no route can bypass it. Extractors: `Require<needs::X>` (staff routes, any token), `Account<needs::X>` (a signed in account whose role holds X, used on the player routes), `Admin`, `SessionAdmin` and `Official`. Every change is audited (`permissions_updated`, `permissions_reset`, one row per role naming what was granted and revoked). `GET /permissions/mine` tells the web app what the caller may do; the server still checks every request.
 
-## Challenge-based tournament matches
+### Challenge-based tournament matches
 A tournament can decide its matches with challenges instead of typed-in scores. The rules below are the contract; `kymo-duel` implements the pure parts and `duel.rs` in the server wires them to the bracket.
 
 - **Pool.** The tournament's event owns the challenges (same `challenge` and `category` tables and the same authoring screens as Jeopardy). A tournament challenge must use static scoring: its `points` are its total value (for a challenge with several flags, the sum of the flags' weights, each flag worth its weight, 1 by default), so there are no Jeopardy-style standalone event scores. Only published challenges can be assigned. Types: `flag`, `instance` (a flag challenge with `requires_instance`) and `dfir` (see below). The same three types exist in Jeopardy events and in tournaments, authored with the same dialog and rules; only the scoring context differs.
@@ -186,14 +141,14 @@ A tournament can decide its matches with challenges instead of typed-in scores. 
 - **Abandoned or incomplete.** Nothing is forfeited automatically. An organizer can finalize with what was earned, forfeit through the usual flow, or clear and reopen.
 - **Audit and portability.** Every judged answer is stored (who, when, verdict, points, address, a shortened value); correct values of other sides are never shown. Finalizing is audited. Event export includes challenges, DFIR items and the tournament challenge settings, never answers, players or secrets in answers.
 
-## Organizer messages
+### Organizer messages
 `POST /admin/broadcasts` (`manage_events`) sends an `announcement` notice to every account that is not banned or to one event's players, with a severity, an optional banner (on every page until read) and an optional lifetime. Each is kept in `broadcast` (migration 0050) and its notices carry the dedupe key `broadcast:<id>`, so `GET /admin/broadcasts` counts reads and `DELETE /admin/broadcasts/{id}` withdraws it from every inbox and banner. Rate limited per organizer and audited. The organizer page is Messages. The older per-event `POST /admin/events/{id}/notices` (event, team or player) is unchanged.
 
 A broadcast row has `recipients = -1` until delivery finishes (the list counts its notices meanwhile); one left at -1 by a crash is removed at startup (`notify::forget_unsent_broadcasts`). Messages to an archived event are refused; too many in a row answer 429 with the wait (`ApiError::TooMany`). Withdrawing goes through `notify::take_back`, which dismisses the notices and pushes a `gone` SSE event so open pages close the toast and banner at once. An admin signed in with the organizer password has no account: its notices and the messages it sends belong to the hidden console account `kymo:organizer` (id 0, migration 0051, `users::console_id`), which is left out of user lists, counts, candidate search and `Everyone`, and cannot be edited.
 
 Notices in the web: toasts sit at the bottom right with their source and age (one at a time on a phone, with an "N more" pill); every toast closes on its own, round notices and warning or urgent organizer messages after 15 s, the rest after 5 to 10 s by severity; toasts are cleared on sign out; while a modal dialog is open they are portalled into it (a modal makes the rest of the page inert); on a page with a sticky `[data-save-bar]` they stack above it; closing one by hand moves focus to the next or to the page; a notice that is also a banner does not toast while the banner is in view; a notice that is also a banner does not toast while the banner is in view; at most three unread notices replay on load, the rest summed up in one toast; at most three banners show, the rest are a link to Notifications. Info uses `--color-info`, not the site accent.
 
-## Event lifecycle rules
+### Event lifecycle rules
 - **Registration is separate from being live.** `registration_policy` (migration 0030, editable at any time before the event is archived): `at_start` (default; closes when the event starts, on schedule or by an organizer), `at_time` (closes at `registration_closes`, even after the start; the time is required) or `manual` (open until an organizer closes it). `registration_closed` is the organizer's own switch (`PUT /admin/events/{id}/registration`) and ends registration under every policy. `kymo_core::can_register_under` is the single rule; `EventOut.registration_open` and `registration_note` carry its answer, and the join button, the admin page and the registration endpoint all use it. A paused, ended or archived event never takes registrations. Schedules are validated on write: opening before start, closing not after the end, start before end, a closing time under `at_time`. Times are unix seconds; the browser converts from the local time zone, so daylight-saving changes need no server rule.
 - **Early start.** Moving a draft or registering event to live records `started_at`; `started_early` is true when that is before `starts_at`, and the admin page says so.
 - **Paused is shown everywhere.** The effective state is `paused` until resumed; tournaments carry `paused` so cards and pages show Paused instead of Live. The control is labelled Resume. A tournament result never changes its event's paused, ended, archived or registering state.
@@ -201,47 +156,44 @@ Notices in the web: toasts sit at the bottom right with their source and age (on
 - **Archived is frozen.** Settings, schedule and the registration switch refuse changes; archived is terminal.
 - **End of event and instances.** New instance starts and flag submissions are refused the moment the effective state is not live. Running instances are stopped by the reaper within about 30 seconds of the event ending, as before.
 
-## Ladder history
+### Ladder history
 `GET /ladder/timeline` returns, per team (best 50), the cumulative ladder points as steps in time. It follows `ladder::build` exactly and ends on the same totals: it is the current results, each dated by when its match was last decided (the newest `result`, `corrected` or `forfeit` activity entry). A correction therefore moves the points to the date of the correction, a cleared result takes them away, a reset tournament contributes nothing, and a tournament title is dated at its last decided match. Results with no activity entry (imported or sample data) use the tournament's creation time. Identity is by team name ignoring case, as in the table; a renamed team starts a new line. The page says so and offers the same data as a table.
 
-## Scoreboard freeze
+### Scoreboard freeze
 `event_jeopardy.freeze_at` (migration 0031). From that moment until the event is no longer live or paused, the public scoreboard and its chart show the state at `freeze_at` (`Board::freeze_at` drops later solves). Anyone with `view_hidden_scoreboard` (staff by default) keeps the live board, play and submissions carry on, and the scoreboard response carries `frozen_at` so the page can say so. The organizer CSV (`GET /admin/events/{id}/scoreboard.csv`, `manage_events`) is always the live ranking, with formula-safe cells.
 
-## Challenge types in every event
+### Challenge types in every event
 Flag, instance and DFIR challenges are available in Jeopardy and tournament events alike.
 - **DFIR in Jeopardy.** A DFIR challenge (`challenge.kind = 'dfir'`, static points, its `dfir_item` questions adding up to those points) is answered question by question at `POST /events/{slug}/challenges/{id}/items/{item}/submit`; the plain flag route refuses it. A correct answer writes `item_solve` (migration 0031, one per question and participant) and every judged answer goes to `submission` with its `item_id`. For ranking, each question counts on the board as a fixed-point pseudo challenge with id `ITEM_BASE + item id` (`jeopardy_store::Board::load`), so scores, ties, the chart and first-blood rules see partial credit without any change to `kymo-jeopardy`. The player list shows the questions (never the answers), `solved` means every question answered, and bundles carry `kind` and `items`.
 - **Instances in tournaments.** The instance routes and file downloads accept a tournament event (`submit::play_context_any`), but `duel::player_gate` only lets a player use a challenge that is assigned to a ready, undecided match on which they play, and refuses a new instance once their side has solved it. The scorer is the event participant (the player or their player team), exactly as in Jeopardy. Instance host and network mode are set per event for both kinds. The Jeopardy board and flag submission stay Jeopardy-only.
 - **Files.** Attachments work for every challenge in both kinds; in a match they download through the same route, gated the same way. Hints stay Jeopardy-only, because their cost is taken from a Jeopardy score.
 
-## Progress in units
+### Progress in units
 Every "done over total" counts units, not challenges: a plain flag, a coding challenge and a Responder are one unit each, a multi flag challenge one per flag, a DFIR challenge one per question. The rule is `kymo_jeopardy::units` (`Shape`, `of_challenge`, `count`, `label`), and it clamps each challenge so done never exceeds its total. `jeopardy_store::Board::load` records each challenge's shape and which board entry (a solve, a `flag_solve`, an `item_solve`) is a unit of which challenge; `progress::Counter` keeps only challenges that are published or retired and released (`progress::counts_now`), so drafts and unreleased challenges count in neither done nor total. The scoreboard (`total`, `unit`, each row's `done`; the matrix `solved` lists challenges with every unit done), the progress routes (`done`, `total`, `unit`, and per started challenge its `done`, `total` and points so far, partial DFIR answers and flag shares included), the team breakdown and the organizer CSV (`done,total` columns) all go through it. The web labels the column Flags, or Answers once a DFIR challenge counts (`web/src/lib/units.ts`). Points and ranking are unchanged.
 
-## Dynamic flags and templates
+### Dynamic flags and templates
 A flag can be `static` or `dynamic` for every delivery type. `kymo-jeopardy::template` fills placeholders in the organizer's template files (for a challenge that starts nothing) and in the files injected into a machine or container. The value is made once per participant and kept in `participant_flag` (migration 0037), so a second download shows the same flag and a submission is checked against it. The editor builds its example templates from `web/src/lib/flagTemplates.ts`, and the readiness check (`web/src/lib/readiness.ts`) blocks going live on a dynamic flag with nowhere to put it.
 
-## Responder and the Verifier
+### Responder and the Verifier
 A Responder challenge (`challenge.responder`) holds one flag on the lab host. The lab host starts a Verifier container (`kymo-verifier`) next to the instance on the same private network; the player fixes the machine and presses Verify. Each check in the organizer's `verifier.json` reports fixed, still weak or broken, and only when every check is fixed does the Verifier page show the flag. A check may carry a `hint` shown while it is failing. Players never see script output; organizers read the run log at `GET /admin/instances/{id}/verify-log` and the flags at `GET /admin/instances/{id}/flags` (both audited). A Responder takes two private addresses, so the event must run on the private VPN with a lab host, and a dynamic flag is the default because a static one could be shared by the first player to pass. Full design: `docs/DYNAMIC_FLAGS_AND_RESPONDER.md`.
 
-## Coding challenges and the judge
+### Coding challenges and the judge
 A coding challenge is stored as `challenge.kind = 'flag'` plus a `challenge_code` row (migration 0038), because the `kind` constraint predates it; the flag route refuses a code challenge so its placeholder flag can never solve it. The organizer sets languages, limits and test cases (`PUT /admin/challenges/{id}/code`, tried with `POST /admin/challenges/{id}/code/test`); a player runs and submits at `POST /events/{slug}/challenges/{id}/code`. The platform has no judge of its own. It sends the program and tests to a lab host (`POST /v1/judge`), which compiles and runs each case through the `JobRunner` trait in `kymo-instances` (`oneshot.rs`; the Docker implementation is `docker.rs`). Hidden test inputs never reach the player, only a verdict per case. Score is all or nothing; the solve is written once, and concurrent runs for one participant are refused (`AppState::code_runs`).
 
 **Sandbox.** Every run is a throwaway container: no network, all capabilities dropped, `no-new-privileges`, uid 65534, read-only root, a 64 MB `noexec` tmpfs, private IPC, limits on memory, CPU, processes, open files and output, and a seccomp profile that is Docker's default minus `ptrace` and `process_vm_*` (`crates/kymo-instances/src/profiles/judge-seccomp.json`). `KYMO_LAB_JUDGE_RUNTIME` can run it under gVisor or Kata so it does not share the host kernel. The live tests are `crates/kymo-lab/tests/judge_docker.rs`.
 
-## Integrity and disqualification
+### Integrity and disqualification
 Two signals, both reviewed by an organizer before anything happens. Copy detection (`kymo-jeopardy::similarity`) fingerprints each accepted code solution and records near matches between different participants in `code_match` (migration 0040) for review, with dismiss and disqualify actions. Flag sharing is caught when a participant submits another participant's dynamic flag (`sharing.rs`). Both sides are sanctioned: `flag_set::owner_and_user` finds the user behind the flag (the one who started the run that made it, or the player, or the team captain, for a challenge that starts nothing), and `submit::note_sharing` records a strike for the receiver and the giver under the event's rule, an audit `flag_shared` entry for each (`target` the user, detail `role=receiver|sender event=<id> other=<the other side>`), and a notice for each through `sharing::tell` that never names the other. A team is disqualified as a whole. The rules route returns only what the organizer wrote. The monitor's audit page offers Lift ban and Lift disqualification on these entries (the existing ban and reinstate routes). A disqualification (migration 0039) takes a participant off one event's board and out of its play without banning the account; `Board::load` filters them out, and the audit log records who did it and why. Routes: `/admin/events/{id}/integrity`, `/code-matches`, `/disqualify`.
 
-## Organizer console and monitor
+### Organizer console and monitor
 Organizers have their own sign-in (`/admin/auth/login`) and console. An event's state card walks a lifecycle stepper (`StateStepper.tsx`), and a launch-readiness list (`readiness.ts`) says what blocks going live. The monitor has zoomable charts, alert rules and an audit view; `auth::sees_drafts` keeps draft events and tournaments from players.
 
-## Shutdown and request limits
-On SIGTERM or Ctrl C, `shutdown::begin()` ends every SSE stream (`shutdown::until_shutdown`), so graceful shutdown finishes in about a second; a 10 s deadline exits anyway. With `KYMO_INSTANCES=docker` and Docker unreachable at start, the platform starts labs only and logs an error. `kymo-server restore` refuses when `KYMO_DATABASE_URL` is unset and the default database does not exist. The database and its `-wal`/`-shm` files, the pre-restore copy and the staging file are made 0600 (`db::owner_only`). In the web, `api/client.ts` gives every request 45 s (5 min for backups, imports, sample data, code runs, instance starts and lab tests) and then says the server did not answer; for a write it says the change may or may not be saved.
-
-## Notifications
+### Notifications
 One producer: `crate::notify::notify(&state, Recipients, NoticeSpec)` (`src/notify/`). Nothing else writes the `notice` table (migration 0048) or builds notice text, and it never fails its caller (errors are logged; `deliver` returns them, for tests). `Recipients` resolves to user ids: `User`, `Users`, `Scorer` (a team fans out to every member through `player_team_member`), `Team`, `Event` (every registered participant), `Permission` (every account whose role holds it under the configured matrix) and `Except`. `NoticeSpec::new(kind, Severity)` carries the event, a same-site link, `data` (the parameters of the text), a dedupe key, `persist` (on by default) and an expiry. Texts live in one table keyed by kind (`notify/texts.rs`), English and French; the API renders them in the language asked with `?lang=` (English by default, there is no per-account locale). A notice with a dedupe key replaces the recipient's unread notice with the same key: the old row goes and a new one carries `count` bumped, so the newest id always says the latest state. Non-persisted notices are only pushed live.
 Delivery: an in-memory broadcast hub on `AppState` feeds `GET /me/notices/stream` (SSE, one `notice` message per notice, `id:` is the row id; live-only notices get negative ids from a counter and are never replayed; `Last-Event-ID` or `?after=` replays stored notices after it; a `resync` message asks a lagging client to refetch). The web client reads the stream with fetch (EventSource cannot send the session header) and polls `GET /me/notices?since=` every 30 s while it is down. Routes: `GET /me/notices?unread=&limit=&before=&since=`, `GET /me/notices/unread-count`, `POST /me/notices/{id}/read`, `POST /me/notices/read-all`, `DELETE /me/notices/{id}`, `GET /me/banners` (banned account, disqualified from an event still on, paused event, unread notices with `data.banner`; it resolves its own token and also accepts a banned account's session, so the gate leaves it open) and `POST /admin/events/{id}/notices` (organizer announcement to the event, a registered team or player; audited as `notice_announce`, limited to five a minute per organizer and event through the flag rate limiter with negative keys). Every query is bound to the caller's own user id; the legacy organizer password session has none and gets an empty inbox. Any 429 a signed in account receives also pushes a live-only `rate_limited` notice (at most once per 30 s). Maintenance deletes notices older than 30 days or expired.
 Wired producers: event state (started, paused, resumed, ended), scoreboard freeze set or moved, challenge published, edited while published, retired (a scheduled release has no hook and says nothing), rules saved, team join, leave, kick and captain change, role change, password change and reset, ban and unban (Users page and Monitor bans), disqualify and reinstate, match result, forfeit, advance and schedule (bracket and finalized duels). Flag sharing, instance, VPN and lab host kinds exist in the text table for their own producers to call.
 
-## Rounds (manches) in a Jeopardy event
+### Rounds (manches) in a Jeopardy event
 
 An option, off by default (`event.rounds_enabled`, migrations 0052 to 0055). An event that does not turn it on behaves as before.
 
@@ -257,6 +209,83 @@ An option, off by default (`event.rounds_enabled`, migrations 0052 to 0055). An 
 - **Turning the option off** lifts every lock (the locks are kept in the table and apply again if it is turned back on).
 - **Scope.** Jeopardy events only; a tournament has its own rounds.
 
-## Removing an account
+### Removing an account
 
 `DELETE /admin/users/{id}` (permission `manage_users`, `account::remove`) removes an account for good: sessions, tokens, notices and the VPN profile go, its machines stop, it leaves every event and its team (the longest standing member takes a team over, the last one out removes it). In an event played alone its solves and submissions go with it. Work done under the account for a team stays, with `user_id` 0. Refused for yourself, the console account and the last administrator.
+
+## Data flow
+Organizer action -> API handler -> repository loads matches -> engine applies change -> repository saves in a transaction -> SSE event -> public clients refetch.
+
+## Interfaces
+
+Everything the web app and scripts use is under `/api/v1` (JSON, bearer tokens). Lab hosts speak an authenticated HTTP API to the server (see Lab hosts). Plain HTTP serves only the redirect, `/ca.crt`, ACME challenges and `/health` when built-in HTTPS is on. The DNS server answers UDP and TCP on `KYMO_DNS_ADDR`. Players reach labs through the OpenVPN gateway.
+
+### API (/api/v1)
+Public: GET /settings, GET /tournaments, GET /tournaments/{slug}, GET /tournaments/{slug}/events (SSE), POST /auth/login.
+Admin (Bearer token, session or API token): PUT|DELETE /admin/settings, GET|POST /admin/tokens, DELETE /admin/tokens/{id}, POST /tournaments, PUT|DELETE /admin/tournaments/{id}, PUT .../teams, POST .../start, POST .../reset, PUT|DELETE .../matches/{match_id}/result.
+#### Platform API (phase 1)
+Auth: POST /auth/register {username,password,email?} (201, returns token and user; the seeded monitor rule allows 20 per client address per minute), POST /auth/player-login, GET|PUT /me (display_name, bio, current_password + new_password), POST /auth/logout works for player sessions too. Roles: player, referee, monitor, admin; extractors Player and Require<needs::ManageEvents|ManageUsers|ManageSettings|Monitor|Referee> (auth.rs) decide through kymo_core::Role::can. Legacy admin password and API tokens act as admin.
+Events: public GET /events (drafts and archived hidden), GET /events/{slug} (404 for drafts; `state` stored, `effective_state` from kymo_core at server time). Admin: GET|POST /admin/events, PUT|DELETE /admin/events/{id} (delete only draft or archived, mode locked once someone registered), POST /admin/events/{id}/state (409 on an invalid move), GET /admin/events/{id}/participants.
+Registration: POST|DELETE /events/{slug}/register (Player; solo registers the user, team mode registers the caller's team, owner only).
+Teams (Player): POST /teams, GET /teams/mine, POST /teams/join {invite_code}, GET /teams/{id} (members only, else 404), POST /teams/{id}/leave, POST /teams/{id}/invite-code/rotate, DELETE /teams/{id}/members/{user_id}.
+Admin users: GET /admin/users?q&page&per_page, PUT /admin/users/{id} {role?, banned?}, GET|PUT /admin/registration {open}.
+Tables (migration 0015): event, user, player_team, player_team_member, event_participant, team_invite, token.user_id, tournament.event_id; the old tournament activity log is now `activity`. Tournaments responses gained `event_id`.
+
+## Dependencies
+
+Runtime dependencies outside the binary: Docker or Podman for local instances and the VPN gateway container (`deploy/vpn-gateway`), optional lab hosts running `kymo-lab`, optional upstream DNS resolver, and an ACME authority (Let's Encrypt) only with `KYMO_TLS=acme`. Main Rust libraries: axum 0.8 (with http2), sqlx 0.9 (SQLite), tokio, tower-http, argon2, rustls 0.23 and tokio-rustls with ring, rcgen and x509-parser (certificates), reqwest with rustls (lab hosts, ACME), rust-embed (web assets).
+
+### Stack
+- Backend: Rust, Axum, SQLx 0.9 (SQLite default), tokio, tower-http, argon2, serde.
+- Frontend: React 19, TypeScript, Vite, Tailwind v4, TanStack Query, dnd-kit, Motion.
+- Frontend is built to static files and embedded into the server binary (rust-embed).
+
+## Deployment
+
+One binary (`deploy/kymo.service`, `CAP_NET_BIND_SERVICE` only) or `compose.yaml`. Settings are environment variables (`deploy/kymo.env.example`). The database file, `KYMO_TLS_DIR` and `KYMO_VPN_DIR` are the state to back up. Step by step instructions are in `docs/OPERATIONS.md`.
+
+### Operations (phase 5)
+HTTPS and local DNS (`tls.rs`, `dns.rs`, wired in `main.rs`): `KYMO_TLS=files|local` makes the server terminate TLS itself (rustls with ring, TLS 1.2 and 1.3, ALPN h2 and http/1.1; axum is built with `http2`). `TlsListener` runs each handshake in its own task (10 s limit, 512 at once) and hands finished streams to `axum::serve`, wrapped with `tap_io` so `ConnectInfo<SocketAddr>` (login throttle, bans) keeps the real peer. The certificate sits behind a `ResolvesServerCert` that an hourly task swaps: `files` rereads the operator's PEM files, `local` keeps a P-256 authority (10 years, name-constrained to `KYMO_DOMAIN`) in `KYMO_TLS_DIR` and reissues the leaf (397 days, the domain, `*.domain` and `KYMO_TLS_IPS`) 30 days before its end or when the names change. `AppState::https` carries HSTS (on for files, off for local by default) and the authority's PEM for `GET /ca.crt` (outside `/api/v1`, 404 otherwise). `KYMO_HTTP_REDIRECT_ADDR` is a separate plain listener: `/ca.crt` and `/health` answer, anything else is a 308 to HTTPS on `KYMO_DOMAIN` (or a checked Host header). `KYMO_DNS_ADDR` starts a UDP DNS responder: one plain question per packet, the domain and names under it answered from `KYMO_DNS_ANSWER`, exact names from `KYMO_DNS_HOSTS`, other names relayed to `KYMO_DNS_UPSTREAM` for private, loopback, link-local and CGNAT clients only (answer id checked, 256 relays at once, SERVFAIL beyond), REFUSED for everyone else. ACME stays with Caddy.
+
+Database load: SQLite in WAL mode with `synchronous = NORMAL` (an fsync per checkpoint, not per commit; a power cut may lose the last commits, a process crash loses none), 16 MB page cache per connection, `PRAGMA optimize` on close, and 2 connections per CPU (4 to 16) so reads run side by side; writes go one at a time through `db::begin_write`. Read-only board views (scoreboard, timeline, progress, the player challenge list) share one build per event through `Board::cached`, cleared by `AppState::notify` and never older than 2 s; submissions and other writes use `Board::load`. Migration 0057 adds indexes for the queries `EXPLAIN QUERY PLAN` showed scanning whole tables (DFIR attempts, flags found per challenge, instances of an event, token expiry).
+
+Health: GET /api/v1/health is public and only says ok or down (503); it is not logged. GET /admin/ops/health (Monitor permission) returns database ping and size, 15 minute traffic (requests, 5xx, 429, average ms), instance counts (live, expired but not yet reaped, orphans, runtime reachable), the last result of the reaper, backup and maintenance jobs, each open event with participants, live instances and submissions in the last 10 minutes, and the last 20 5xx requests. Status is `degraded` when the database or runtime is unreachable or the reaper or backup last failed.
+Backups: GET /admin/ops/backup/download streams a `VACUUM INTO` snapshot (consistent while serving; organizer only, never cached, audited; it holds password and session hashes). With KYMO_BACKUP_DIR the maintenance task (every 10 minutes) writes `kymo-<unix time>.db` when the newest is older than KYMO_BACKUP_EVERY_HOURS (24), keeps KYMO_BACKUP_KEEP (7), directory 0700, files 0600. POST /admin/ops/backups writes one now. SQLite writes nothing for an in memory database, so snapshots refuse to report success without a file.
+Restore is offline by design: `kymo-server restore <backup.db> [--force]` opens the backup read only, requires `PRAGMA integrity_check` = ok, the migrations table, the first-migration tables, and a schema no newer than the binary; it refuses while a non empty `-wal` exists unless forced, keeps the current file as `<db>.pre-restore-<unix time>`, and swaps via a staging file. Older backups are migrated forward on the next start.
+Event bundles (`kymo-event` v1): GET /admin/events/{id}/export and POST /admin/events/import (ManageChallenges, up to 256 MB). A bundle has the event settings, categories, challenges with flags, hints, attachments (base64 with sha256), Jeopardy settings, rounds (`rounds`, with `lock_late`) and lab placement (`lab`, plus `requires_tag`, `shareable`, `max_users_per_instance` per challenge); never lab host ids, so an import always starts with `placement: single`, and a round's `scheduled_at` is kept only with `keep_times`. Both parts are optional, so older bundles still import; not players, teams, solves or submissions (the snapshot has those). Import validates everything first, creates a new draft event (slug gets a numeric suffix if taken), and deletes the event again if a later write fails. By default the schedule is cleared and every challenge is a draft; `keep_times` and `keep_state` restore them.
+Cleanup (POST /admin/ops/cleanup and the maintenance task): instance reaper, request log rows older than 7 days, expired sessions.
+
+### Shutdown and request limits
+On SIGTERM or Ctrl C, `shutdown::begin()` ends every SSE stream (`shutdown::until_shutdown`), so graceful shutdown finishes in about a second; a 10 s deadline exits anyway. With `KYMO_INSTANCES=docker` and Docker unreachable at start, the platform starts labs only and logs an error. `kymo-server restore` refuses when `KYMO_DATABASE_URL` is unset and the default database does not exist. The database and its `-wal`/`-shm` files, the pre-restore copy and the staging file are made 0600 (`db::owner_only`). In the web, `api/client.ts` gives every request 45 s (5 min for backups, imports, sample data, code runs, instance starts and lab tests) and then says the server did not answer; for a write it says the change may or may not be saved.
+
+### Security headers and embedding
+A middleware sets nosniff, a same origin referrer policy and a CSP on every response. Everything gets `X-Frame-Options: DENY` and `frame-ancestors 'none'` except paths under `/embed/`, which get `frame-ancestors *`. Chrome treats `*` as network schemes only, so test iframes must be hosted on an http origin, and it blocks public looking hosts from framing localhost.
+
+## Tradeoffs
+
+### Key decisions
+- Rust engine as a library crate so it can later compile to WASM for client side preview.
+- SQLite first for zero config self hosting; SQLx queries kept portable.
+- Matches store pointers to the next match (winner and loser), so propagation is a graph walk, not formula math.
+
+### Challenge integration (planned, not built)
+Kymo is the tournament layer. It does not host challenges, run containers or check flags. Platforms that do (GZCTF, ForcAD, CTFd, rCTF, HTB) stay the source of truth for play, and Kymo turns their results into bracket results.
+
+What the references show (read 2026-10-23):
+- GZCTF: jeopardy with static or dynamic attachments and containers on Docker or Kubernetes, plus attack and defense and king of the hill modes. A&D ticks report Ok, Mumble, Offline or InternalError per team service. AGPLv3. Its public API and webhooks were not described on the pages read, check before designing an adapter.
+- ForcAD: pure Python attack and defense framework. Rounds of `round_time` seconds, flags valid for `flag_lifetime` rounds, per team tokens, Hackerdom compatible checkers, scoreboard and admin panel. Only `/api/client/attack_data` is documented on the page read. GPLv3.
+
+Design direction:
+1. A `provider` adapter returns, for a given match, a score for each team (and optionally a status such as live, finished). Kymo maps that to `set_result`. The engine never learns about challenge kinds.
+2. Three entry points, in order of effort: manual entry (done), push through API tokens (done, a script can PUT results), pull from a provider scoreboard on a timer.
+3. A round may carry a `source` (provider, game id, challenge kind: flag, web, pwn, kubernetes, attack and defense) shown on the match card and in the dialog.
+4. Qualifier import: a provider scoreboard fills `team.score` so seeding by score works with real data.
+5. Integrate over HTTP only. Do not copy or link GPL or AGPL code into Kymo.
+Open decision: pull versus push as the default, and which provider first. Recommendation: scoreboard import for seeding first, since it needs only read access and the score column already exists.
+
+### Platform architecture (v2 plan)
+Crates: kymo-engine (brackets, pure), kymo-core (event lifecycle state machine, time windows, role permissions, pure), kymo-jeopardy (flag matching, static and dynamic scoring, hint penalties, ranking with tie-breakers, submission rate math, pure), kymo-instances (InstanceRuntime trait, lifecycle state machine, Docker runtime via bollard, in memory fake for tests), kymo-server (HTTP, persistence, auth, monitoring, wiring).
+Data model additions: event(id, kind tournament|jeopardy, mode solo|team, state, registration/start/end times, ended_at, scoreboard_public), user(id, username, email, password hash, role, banned), team and team_member (global, joined to events through event_participant), challenge, challenge_release, hint, attachment, submission (append only), solve, instance, request_log, rate_rule, ban, audit. Existing tournaments are linked to an event row by migration; behavior does not change.
+Auth: players sign in with username and password, session tokens in the token table with a user id; existing admin password and API tokens keep working. Roles are checked by extractors (Player, Referee, Admin, Monitor), never in handlers by hand.
+Rules stay in the pure crates; the server only loads data, calls them and persists in one transaction.
+Phases: 1 core + accounts + events + teams; 2 jeopardy engine + challenge CRUD + submissions + scoreboard; 3 instances; 4 monitoring + bans + audit; 5 ops (health, backup/restore, cleanup); 6 web UI for each phase.
