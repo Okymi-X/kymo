@@ -148,6 +148,8 @@ pub struct Sample {
     pub ip: String,
     pub user_id: Option<i64>,
     pub ua: String,
+    /// The browser's own id (`x-kymo-device`), empty when none was sent.
+    pub device: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,6 +307,8 @@ pub fn evaluate(kind: Kind, cfg: &Config, samples: &[Sample], now: i64) -> Vec<H
         last: i64,
         ip: String,
         evidence: Vec<(i64, &'a Sample)>,
+        /// Distinct browsers seen for an anonymous address.
+        devices: BTreeSet<&'a str>,
     }
     let mut by_subject: BTreeMap<(Option<i64>, String), Acc<'_>> = BTreeMap::new();
     for s in samples.iter().filter(|s| s.at > since && s.at <= now) {
@@ -348,7 +352,11 @@ pub fn evaluate(kind: Kind, cfg: &Config, samples: &[Sample], now: i64) -> Vec<H
             last: s.at,
             ip: s.ip.clone(),
             evidence: Vec::new(),
+            devices: BTreeSet::new(),
         });
+        if !s.device.is_empty() {
+            acc.devices.insert(&s.device);
+        }
         // Distinct kinds count once per key; everything else counts every request.
         let distinct =
             matches!(kind, Kind::Scan) || (kind == Kind::AdminProbe && s.user_id.is_none());
@@ -368,12 +376,23 @@ pub fn evaluate(kind: Kind, cfg: &Config, samples: &[Sample], now: i64) -> Vec<H
         .map(|((user_id, ip), mut acc)| {
             acc.evidence.sort_by_key(|e| std::cmp::Reverse(e.0));
             let mut seen = BTreeSet::new();
-            let evidence = acc
-                .evidence
-                .iter()
-                .map(|(_, s)| describe(s))
-                .filter(|line| seen.insert(line.clone()))
-                .take(MAX_EVIDENCE)
+            // Many browsers behind one anonymous address is a venue or campus, not one person:
+            // the alert says so first, before anyone bans the address.
+            let shared = (user_id.is_none() && acc.devices.len() > 1).then(|| {
+                format!(
+                    "shared address: {} different browsers sent these requests",
+                    acc.devices.len()
+                )
+            });
+            let evidence = shared
+                .into_iter()
+                .chain(
+                    acc.evidence
+                        .iter()
+                        .map(|(_, s)| describe(s))
+                        .filter(|line| seen.insert(line.clone()))
+                        .take(MAX_EVIDENCE),
+                )
                 .collect();
             Hit {
                 kind,
@@ -407,6 +426,7 @@ mod tests {
             ip: "10.0.0.5".into(),
             user_id: user,
             ua: "Mozilla/5.0".into(),
+            device: String::new(),
         }
     }
 
@@ -664,5 +684,34 @@ mod tests {
         assert!(c.validate().is_ok(), "permanent is allowed");
         c.ban_at = None;
         assert!(c.validate().is_ok(), "never banning is allowed");
+    }
+
+    #[test]
+    fn an_alert_on_an_address_says_when_many_browsers_share_it() {
+        let failed = |at: i64, device: &str| Sample {
+            method: "POST".into(),
+            device: device.into(),
+            ..req(
+                at,
+                "/api/v1/auth/player-login",
+                "/api/v1/auth/player-login",
+                401,
+                None,
+            )
+        };
+        let samples: Vec<Sample> = (0..6)
+            .map(|n| failed(NOW - n, &format!("browser-{n:012}")))
+            .collect();
+        let hits = evaluate(Kind::BruteForce, &cfg(5), &samples, NOW);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(
+            hits[0].evidence[0],
+            "shared address: 6 different browsers sent these requests"
+        );
+        let one: Vec<Sample> = (0..6)
+            .map(|n| failed(NOW - n, "browser-000000000001"))
+            .collect();
+        let hits = evaluate(Kind::BruteForce, &cfg(5), &one, NOW);
+        assert!(!hits[0].evidence[0].starts_with("shared address"));
     }
 }

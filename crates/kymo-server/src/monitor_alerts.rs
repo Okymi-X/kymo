@@ -307,9 +307,10 @@ pub async fn recent_samples(pool: &SqlitePool, since: i64) -> Result<Vec<Sample>
         ip: String,
         user_id: Option<i64>,
         ua: String,
+        device: String,
     }
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT at, method, route, path, query, status, ip, user_id, ua FROM request_log WHERE at >= ? AND staff = 0 ORDER BY at DESC LIMIT ?",
+        "SELECT at, method, route, path, query, status, ip, user_id, ua, device FROM request_log WHERE at >= ? AND staff = 0 ORDER BY at DESC LIMIT ?",
     )
     .bind(since)
     .bind(MAX_SAMPLES)
@@ -327,6 +328,7 @@ pub async fn recent_samples(pool: &SqlitePool, since: i64) -> Result<Vec<Sample>
             ip: r.ip,
             user_id: r.user_id,
             ua: r.ua,
+            device: r.device,
         })
         .collect())
 }

@@ -5,15 +5,16 @@
 //! It is not a general resolver. Forwarding is only done for clients on private, loopback or
 //! link-local addresses, so a server reachable from the internet cannot be used to amplify
 //! traffic toward someone else; other clients get REFUSED for names outside the event.
-//! UDP only: answers are small, and an upstream answer too big for UDP comes back truncated, so
-//! the client asks the upstream over TCP itself.
+//! It listens on UDP and TCP on the same address: a client whose UDP answer came back
+//! truncated (too big) asks again over TCP, and that question is relayed over TCP too.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::net::UdpSocket;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
 
 const TYPE_A: u16 = 1;
 const TYPE_AAAA: u16 = 28;
@@ -31,6 +32,12 @@ const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_FORWARDS: usize = 256;
 /// Seconds a client may keep our answers.
 const TTL: u32 = 60;
+/// TCP connections served at once; more wait in the listen queue.
+const MAX_TCP: usize = 128;
+/// A TCP client that sends nothing for this long is closed.
+const TCP_IDLE: Duration = Duration::from_secs(10);
+/// The largest answer relayed over TCP.
+const MAX_TCP_ANSWER: usize = 65_535;
 
 /// DNS settings from the environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -330,17 +337,26 @@ async fn forward(upstream: SocketAddr, query: &[u8]) -> Option<Vec<u8>> {
     (n >= 12 && buf[0..2] == query[0..2] && buf[2] & 0x80 != 0).then_some(buf)
 }
 
-/// Binds the configured address, so a taken port stops the start with a clear error.
-pub async fn bind(config: &Config) -> Result<UdpSocket, String> {
-    UdpSocket::bind(&config.addr)
-        .await
-        .map_err(|e| format!("bind KYMO_DNS_ADDR {}: {e}", config.addr))
+/// The bound UDP socket and TCP listener of one address.
+pub struct Sockets {
+    udp: UdpSocket,
+    tcp: TcpListener,
 }
 
-/// Serves on a bound socket until the process ends.
-pub async fn serve(socket: UdpSocket, config: Config) {
+/// Binds the configured address for UDP and TCP, so a taken port stops the start with a clear
+/// error.
+pub async fn bind(config: &Config) -> Result<Sockets, String> {
+    let fail = |e: std::io::Error| format!("bind KYMO_DNS_ADDR {}: {e}", config.addr);
+    Ok(Sockets {
+        udp: UdpSocket::bind(&config.addr).await.map_err(fail)?,
+        tcp: TcpListener::bind(&config.addr).await.map_err(fail)?,
+    })
+}
+
+/// Serves on the bound sockets until the process ends.
+pub async fn serve(sockets: Sockets, config: Config) {
     tracing::info!(
-        "dns on {} answers {} and names under it{}",
+        "dns on {} (udp and tcp) answers {} and names under it{}",
         config.addr,
         config.zone.domain,
         config.upstream.map_or_else(
@@ -348,7 +364,98 @@ pub async fn serve(socket: UdpSocket, config: Config) {
             |u| format!("; other names asked of {u}")
         )
     );
-    run(Arc::new(socket), Arc::new(config)).await;
+    let config = Arc::new(config);
+    tokio::spawn(run_tcp(sockets.tcp, Arc::clone(&config)));
+    run(Arc::new(sockets.udp), config).await;
+}
+
+/// TCP: each message is preceded by its length in two bytes. One connection may ask several
+/// questions in turn; it is closed when idle, on a malformed message, or after an answer that
+/// could not be made.
+async fn run_tcp(listener: TcpListener, config: Arc<Config>) {
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_TCP));
+    loop {
+        let Ok(slot) = Arc::clone(&slots).acquire_owned().await else {
+            return;
+        };
+        let (stream, peer) = match listener.accept().await {
+            Ok(pair) => pair,
+            Err(e) => {
+                tracing::debug!("dns accept: {e}");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+        };
+        let config = Arc::clone(&config);
+        tokio::spawn(async move {
+            let _slot = slot;
+            serve_tcp(stream, peer, &config).await;
+        });
+    }
+}
+
+async fn serve_tcp(mut stream: TcpStream, peer: SocketAddr, config: &Config) {
+    let may_forward = config.upstream.is_some() && is_private(peer.ip());
+    loop {
+        let Some(query) = read_framed(&mut stream, MAX_QUERY).await else {
+            return;
+        };
+        let answer = match decide(&query, &config.zone, may_forward) {
+            Reply::Send(answer) => Some(answer),
+            Reply::Drop => None,
+            Reply::Forward => match config.upstream {
+                Some(upstream) => forward_tcp(upstream, &query)
+                    .await
+                    .or_else(|| error_answer(&query, RCODE_SERVFAIL)),
+                None => None,
+            },
+        };
+        let Some(answer) = answer else { return };
+        if write_framed(&mut stream, &answer).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// One length-prefixed message, or `None` on end, idle timeout, or a message over `max`.
+async fn read_framed(stream: &mut TcpStream, max: usize) -> Option<Vec<u8>> {
+    let mut len = [0u8; 2];
+    tokio::time::timeout(TCP_IDLE, stream.read_exact(&mut len))
+        .await
+        .ok()?
+        .ok()?;
+    let len = usize::from(u16::from_be_bytes(len));
+    if len == 0 || len > max {
+        return None;
+    }
+    let mut message = vec![0u8; len];
+    tokio::time::timeout(TCP_IDLE, stream.read_exact(&mut message))
+        .await
+        .ok()?
+        .ok()?;
+    Some(message)
+}
+
+async fn write_framed(stream: &mut TcpStream, message: &[u8]) -> std::io::Result<()> {
+    let len = u16::try_from(message.len())
+        .map_err(|_| std::io::Error::other("answer too long for DNS over TCP"))?;
+    let mut framed = Vec::with_capacity(message.len() + 2);
+    framed.extend_from_slice(&len.to_be_bytes());
+    framed.extend_from_slice(message);
+    stream.write_all(&framed).await
+}
+
+/// Asks the upstream over TCP and returns its answer, checked to belong to this query.
+async fn forward_tcp(upstream: SocketAddr, query: &[u8]) -> Option<Vec<u8>> {
+    let exchange = async {
+        let mut stream = TcpStream::connect(upstream).await.ok()?;
+        write_framed(&mut stream, query).await.ok()?;
+        read_framed(&mut stream, MAX_TCP_ANSWER).await
+    };
+    let answer = tokio::time::timeout(UPSTREAM_TIMEOUT, exchange)
+        .await
+        .ok()??;
+    (answer.len() >= 12 && answer[0..2] == query[0..2] && answer[2] & 0x80 != 0).then_some(answer)
 }
 
 async fn run(socket: Arc<UdpSocket>, config: Arc<Config>) {
@@ -564,5 +671,43 @@ mod tests {
                 .unwrap();
             assert_eq!(&buf[n - 4..n], &last, "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn answers_over_tcp_and_relays_to_an_upstream_over_tcp() {
+        // A fake upstream over TCP that answers every question with 192.0.2.2.
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_addr = upstream.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut conn, _)) = upstream.accept().await {
+                if let Some(q) = read_framed(&mut conn, MAX_QUERY).await {
+                    let question = parse_query(&q).unwrap();
+                    let a = build_answer(&q, &question, 0, &["192.0.2.2".parse().unwrap()], true);
+                    let _ = write_framed(&mut conn, &a).await;
+                }
+            }
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = listener.local_addr().unwrap();
+        tokio::spawn(run_tcp(
+            listener,
+            Arc::new(Config {
+                addr: server.to_string(),
+                zone: zone(),
+                upstream: Some(upstream_addr),
+            }),
+        ));
+        let mut client = TcpStream::connect(server).await.unwrap();
+        // Two questions on one connection.
+        for (name, last) in [("ctf.lan", [10, 0, 0, 5]), ("example.org", [192, 0, 2, 2])] {
+            write_framed(&mut client, &query(name, TYPE_A))
+                .await
+                .unwrap();
+            let answer = read_framed(&mut client, MAX_TCP_ANSWER).await.unwrap();
+            assert_eq!(&answer[answer.len() - 4..], &last, "{name}");
+        }
+        // A message longer than any question closes the connection.
+        client.write_all(&[0x10, 0x00]).await.unwrap();
+        assert!(read_framed(&mut client, MAX_TCP_ANSWER).await.is_none());
     }
 }
