@@ -9,7 +9,11 @@
 //!   nothing else.
 //!
 //! Events come from the tables the monitor already writes (`audit`, `ban`, `alert` and,
-//! as chosen, `request_log`), read by id, so no producer knows about the SIEM. Each event has a
+//! as chosen, `request_log`), read by id, so no producer knows about the SIEM. Three more
+//! streams carry what an operator watching from outside needs: the lab host's health samples
+//! (`lab`), every flag submission without the submitted value (`submission`), and a heartbeat
+//! for every minute (`health`) that says the platform was up and how its traffic went. A
+//! heartbeat that stops arriving is how a SIEM notices a dead platform. Each event has a
 //! stable id (`<platform tag>-<table>-<row id>`), so a SIEM that reads one twice can drop it.
 
 use std::path::PathBuf;
@@ -182,10 +186,28 @@ enum Stream {
     Ban,
     Alert,
     Request,
+    Lab,
+    Submission,
+    Health,
 }
 
+/// How many streams there are, so how many numbers a cursor holds.
+pub const STREAMS: usize = 7;
+/// Cursors made before the last three streams existed hold this many numbers.
+const LEGACY_STREAMS: usize = 4;
+/// The oldest heartbeat minutes written when the writer starts or catches up after a stop.
+const HEALTH_BACKFILL_MINUTES: i64 = 60;
+
 impl Stream {
-    const ALL: [Stream; 4] = [Stream::Audit, Stream::Ban, Stream::Alert, Stream::Request];
+    const ALL: [Stream; STREAMS] = [
+        Stream::Audit,
+        Stream::Ban,
+        Stream::Alert,
+        Stream::Request,
+        Stream::Lab,
+        Stream::Submission,
+        Stream::Health,
+    ];
 
     fn name(self) -> &'static str {
         match self {
@@ -193,6 +215,9 @@ impl Stream {
             Stream::Ban => "ban",
             Stream::Alert => "alert",
             Stream::Request => "request",
+            Stream::Lab => "lab",
+            Stream::Submission => "submission",
+            Stream::Health => "health",
         }
     }
 
@@ -202,6 +227,9 @@ impl Stream {
             Stream::Ban => 1,
             Stream::Alert => 2,
             Stream::Request => 3,
+            Stream::Lab => 4,
+            Stream::Submission => 5,
+            Stream::Health => 6,
         }
     }
 
@@ -210,8 +238,12 @@ impl Stream {
     }
 }
 
-async fn newest(pool: &SqlitePool, stream: Stream) -> Result<i64, ApiError> {
+/// The newest row id of a stream (for the heartbeat: the last whole minute since 1970).
+async fn newest(pool: &SqlitePool, stream: Stream, now: i64) -> Result<i64, ApiError> {
     let sql = match stream {
+        Stream::Health => return Ok(now.div_euclid(60) - 1),
+        Stream::Lab => "SELECT COALESCE(MAX(rowid), 0) FROM lab_host_sample WHERE step = 0",
+        Stream::Submission => "SELECT COALESCE(MAX(id), 0) FROM submission",
         Stream::Audit => "SELECT COALESCE(MAX(id), 0) FROM audit",
         Stream::Ban => "SELECT COALESCE(MAX(id), 0) FROM ban",
         Stream::Alert => "SELECT COALESCE(MAX(id), 0) FROM alert",
@@ -288,6 +320,41 @@ struct RequestRow {
     username: Option<String>,
 }
 
+#[derive(FromRow)]
+struct LabRow {
+    rid: i64,
+    lab_host_id: i64,
+    name: String,
+    at: i64,
+    reachable: i64,
+    mem_used_mb: Option<i64>,
+    mem_total_mb: Option<i64>,
+    cpu_pct: Option<i64>,
+    disk_free_mb: Option<i64>,
+    disk_total_mb: Option<i64>,
+    running: Option<i64>,
+    starting: Option<i64>,
+    fullness: Option<i64>,
+    guard_active: i64,
+}
+
+#[derive(FromRow)]
+struct SubmissionRow {
+    id: i64,
+    at: i64,
+    event_slug: Option<String>,
+    challenge_id: i64,
+    challenge: Option<String>,
+    participant_kind: String,
+    participant_id: i64,
+    user_id: i64,
+    username: Option<String>,
+    ip: String,
+    verdict: String,
+    item_id: Option<i64>,
+    flag_id: Option<i64>,
+}
+
 /// One event ready to send: its stable id and its document.
 #[derive(Debug, Clone)]
 pub struct Doc {
@@ -303,6 +370,7 @@ async fn read(
     after: i64,
     limit: i64,
     requests: RequestMode,
+    now: i64,
 ) -> Result<(Vec<Doc>, Option<i64>), ApiError> {
     let mut docs = Vec::new();
     let last = match stream {
@@ -362,6 +430,44 @@ async fn read(
                     .map(|r| request_doc(tag, r)),
             );
             last
+        }
+        Stream::Lab => {
+            let rows: Vec<LabRow> = sqlx::query_as(
+                "SELECT s.rowid AS rid, s.lab_host_id, COALESCE(h.name, '') AS name, s.at, s.reachable, s.mem_used_mb, s.mem_total_mb, s.cpu_pct, s.disk_free_mb, s.disk_total_mb, s.running, s.starting, s.fullness, s.guard_active
+                 FROM lab_host_sample s LEFT JOIN lab_host h ON h.id = s.lab_host_id
+                 WHERE s.step = 0 AND s.rowid > ? ORDER BY s.rowid LIMIT ?",
+            )
+            .bind(after)
+            .bind(limit)
+            .fetch_all(pool)
+            .await?;
+            let last = rows.last().map(|r| r.rid);
+            docs.extend(rows.into_iter().map(|r| lab_doc(tag, r)));
+            last
+        }
+        Stream::Submission => {
+            // The submitted value is never read: a SIEM sees who tried what and the verdict, not the flag.
+            let rows: Vec<SubmissionRow> = sqlx::query_as(
+                "SELECT s.id, s.at, e.slug AS event_slug, s.challenge_id, c.title AS challenge, s.participant_kind, s.participant_id, s.user_id, u.username, s.ip, s.verdict, s.item_id, s.flag_id
+                 FROM submission s LEFT JOIN event e ON e.id = s.event_id LEFT JOIN challenge c ON c.id = s.challenge_id LEFT JOIN user u ON u.id = s.user_id
+                 WHERE s.id > ? ORDER BY s.id LIMIT ?",
+            )
+            .bind(after)
+            .bind(limit)
+            .fetch_all(pool)
+            .await?;
+            let last = rows.last().map(|r| r.id);
+            docs.extend(rows.into_iter().map(|r| submission_doc(tag, r)));
+            last
+        }
+        Stream::Health => {
+            let newest_minute = newest(pool, Stream::Health, now).await?;
+            let start = (after + 1).max(newest_minute - (HEALTH_BACKFILL_MINUTES - 1));
+            let end = newest_minute.min(start + limit - 1);
+            for minute in start..=end {
+                docs.push(health_doc(pool, tag, minute, minute == newest_minute).await?);
+            }
+            (end >= start).then_some(end)
         }
     };
     Ok((docs, last))
@@ -642,6 +748,182 @@ fn request_doc(tag: &str, r: RequestRow) -> Doc {
     doc
 }
 
+fn lab_doc(tag: &str, r: LabRow) -> Doc {
+    let up = r.reachable != 0;
+    let guard = r.guard_active != 0;
+    let full = r.fullness.unwrap_or(0);
+    let mut doc = head(Head {
+        tag,
+        stream: Stream::Lab,
+        id: r.rid,
+        at: r.at,
+        action: if up { "lab_host_sample" } else { "lab_host_unreachable" },
+        kind: "metric",
+        category: &["host"],
+        kind_type: &["info"],
+        outcome: Some(if up { "success" } else { "failure" }),
+        severity: if !up {
+            7
+        } else if guard || full >= 90 {
+            5
+        } else {
+            1
+        },
+        message: if up {
+            format!(
+                "lab host {}: {} running, {} starting, cpu {}%, memory {}/{} MB, {}% full{}",
+                r.name,
+                r.running.unwrap_or(0),
+                r.starting.unwrap_or(0),
+                r.cpu_pct.unwrap_or(0),
+                r.mem_used_mb.unwrap_or(0),
+                r.mem_total_mb.unwrap_or(0),
+                full,
+                if guard { ", guard active" } else { "" }
+            )
+        } else {
+            format!("lab host {} does not answer", r.name)
+        },
+    });
+    doc.body["host"] = json!({ "name": r.name });
+    if let Some(cpu) = r.cpu_pct {
+        doc.body["host"]["cpu"] = json!({ "usage": f64::from(i32::try_from(cpu).unwrap_or(0)) / 100.0 });
+    }
+    doc.body["kymo"] = json!({
+        "lab_host": {
+            "id": r.lab_host_id,
+            "name": r.name,
+            "reachable": up,
+            "cpu_pct": r.cpu_pct,
+            "mem_used_mb": r.mem_used_mb,
+            "mem_total_mb": r.mem_total_mb,
+            "disk_free_mb": r.disk_free_mb,
+            "disk_total_mb": r.disk_total_mb,
+            "running": r.running,
+            "starting": r.starting,
+            "fullness_pct": r.fullness,
+            "guard_active": guard,
+        }
+    });
+    doc
+}
+
+fn submission_doc(tag: &str, r: SubmissionRow) -> Doc {
+    let correct = r.verdict == "correct";
+    let title = r.challenge.clone().unwrap_or_else(|| format!("#{}", r.challenge_id));
+    let who = r.username.clone().unwrap_or_else(|| format!("user #{}", r.user_id));
+    let mut doc = head(Head {
+        tag,
+        stream: Stream::Submission,
+        id: r.id,
+        at: r.at,
+        action: "flag_submission",
+        kind: "event",
+        category: &["process"],
+        kind_type: &["info"],
+        outcome: Some(if correct { "success" } else { "failure" }),
+        severity: if correct { 1 } else { 2 },
+        message: format!("{who}: {} on {title}", r.verdict),
+    });
+    doc.body["source"] = json!({ "ip": r.ip });
+    if let Some(u) = user(Some(r.user_id), r.username.as_deref(), None) {
+        doc.body["user"] = u;
+    }
+    doc.body["kymo"] = json!({
+        "submission": {
+            "event": r.event_slug,
+            "challenge_id": r.challenge_id,
+            "challenge": r.challenge,
+            "participant_kind": r.participant_kind,
+            "participant_id": r.participant_id,
+            "verdict": r.verdict,
+            "item_id": r.item_id,
+            "flag_id": r.flag_id,
+        }
+    });
+    doc
+}
+
+/// One whole minute of the platform: how many requests, how many failed, how slow, who was
+/// active. The latest minute also says how many instances are live and how many lab hosts
+/// answer right now (older minutes, written after a stop, would carry today's numbers, so
+/// they leave those out).
+async fn health_doc(
+    pool: &SqlitePool,
+    tag: &str,
+    minute: i64,
+    latest: bool,
+) -> Result<Doc, ApiError> {
+    let from = minute * 60;
+    let (total, client_errors, server_errors, avg_ms, max_ms, users, ips): (
+        i64,
+        i64,
+        i64,
+        f64,
+        i64,
+        i64,
+        i64,
+    ) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(status >= 400 AND status < 500), 0), COALESCE(SUM(status >= 500), 0),
+                CAST(COALESCE(AVG(ms), 0) AS REAL), COALESCE(MAX(ms), 0), COUNT(DISTINCT user_id), COUNT(DISTINCT ip)
+         FROM request_log WHERE at >= ? AND at < ?",
+    )
+    .bind(from)
+    .bind(from + 60)
+    .fetch_one(pool)
+    .await?;
+    let mut platform = json!({
+        "requests": total,
+        "client_errors": client_errors,
+        "server_errors": server_errors,
+        "avg_ms": avg_ms.round(),
+        "max_ms": max_ms,
+        "active_users": users,
+        "active_ips": ips,
+    });
+    if latest {
+        let (running, starting): (i64, i64) = sqlx::query_as(
+            "SELECT COALESCE(SUM(state = 'running'), 0), COALESCE(SUM(state = 'starting'), 0) FROM instance WHERE state IN ('running', 'starting')",
+        )
+        .fetch_one(pool)
+        .await?;
+        let (hosts, down): (i64, i64) = sqlx::query_as(
+            "SELECT COUNT(*), COALESCE(SUM(last_error IS NOT NULL), 0) FROM lab_host WHERE enabled = 1",
+        )
+        .fetch_one(pool)
+        .await?;
+        platform["instances_running"] = json!(running);
+        platform["instances_starting"] = json!(starting);
+        platform["lab_hosts"] = json!(hosts);
+        platform["lab_hosts_down"] = json!(down);
+    }
+    let severity = if server_errors > 0 {
+        5
+    } else if avg_ms >= 1_000.0 {
+        4
+    } else {
+        1
+    };
+    let mut doc = head(Head {
+        tag,
+        stream: Stream::Health,
+        id: minute,
+        at: from + 59,
+        action: "platform_heartbeat",
+        kind: "metric",
+        category: &["web"],
+        kind_type: &["info"],
+        outcome: Some(if server_errors > 0 { "failure" } else { "success" }),
+        severity,
+        message: format!(
+            "{total} requests, {server_errors} server errors, {client_errors} client errors, {} ms on average",
+            avg_ms.round()
+        ),
+    });
+    doc.body["kymo"] = json!({ "platform": platform });
+    Ok(doc)
+}
+
 /// A harmless event, to prove the SIEM reads what the platform writes.
 pub fn test_doc(tag: &str, now: i64) -> Doc {
     let mut doc = head(Head {
@@ -662,10 +944,12 @@ pub fn test_doc(tag: &str, now: i64) -> Doc {
     doc
 }
 
-/// Where a reader is in each table: the last row id read from audit, ban, alert and request
-/// log. Written as `audit.ban.alert.request`, for example `120.4.2.9930`.
+/// Where a reader is in each stream: the last id read from audit, ban, alert, request log, lab
+/// samples, submissions and heartbeats (the last as a minute count). Written as
+/// `audit.ban.alert.request.lab.submission.health`, for example `120.4.2.9930.77.310.29941000`.
+/// A cursor from before the last three existed (four numbers) is still read; they start at zero.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Cursor(pub [i64; 4]);
+pub struct Cursor(pub [i64; STREAMS]);
 
 impl Cursor {
     pub fn parse(raw: &str) -> Option<Cursor> {
@@ -677,7 +961,12 @@ impl Cursor {
             .split('.')
             .map(|p| p.parse::<i64>().ok().filter(|n| *n >= 0))
             .collect::<Option<_>>()?;
-        <[i64; 4]>::try_from(parts).ok().map(Cursor)
+        if parts.len() != LEGACY_STREAMS && parts.len() != STREAMS {
+            return None;
+        }
+        let mut all = [0i64; STREAMS];
+        all[..parts.len()].copy_from_slice(&parts);
+        Some(Cursor(all))
     }
 
     fn get(self, stream: Stream) -> i64 {
@@ -691,8 +980,8 @@ impl Cursor {
 
 impl std::fmt::Display for Cursor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let [a, b, c, d] = self.0;
-        write!(f, "{a}.{b}.{c}.{d}")
+        let parts: Vec<String> = self.0.iter().map(i64::to_string).collect();
+        write!(f, "{}", parts.join("."))
     }
 }
 
@@ -700,6 +989,7 @@ impl std::fmt::Display for Cursor {
 /// cursor to ask with next time. A filtered out request still moves the cursor.
 pub async fn page(
     pool: &SqlitePool,
+    now: i64,
     from: Cursor,
     limit: i64,
     requests: RequestMode,
@@ -709,10 +999,10 @@ pub async fn page(
     let mut docs = Vec::new();
     for stream in Stream::ALL {
         if stream == Stream::Request && requests == RequestMode::Off {
-            next.set(stream, newest(pool, stream).await?.max(from.get(stream)));
+            next.set(stream, newest(pool, stream, now).await?.max(from.get(stream)));
             continue;
         }
-        let (batch, last) = read(pool, &tag, stream, from.get(stream), limit, requests).await?;
+        let (batch, last) = read(pool, &tag, stream, from.get(stream), limit, requests, now).await?;
         if let Some(last) = last {
             next.set(stream, last);
         }
@@ -727,17 +1017,21 @@ pub async fn page(
 }
 
 /// The cursor that reads only the last `n` rows of each table, for a preview.
-pub async fn tail(pool: &SqlitePool, n: i64) -> Result<Cursor, ApiError> {
+pub async fn tail(pool: &SqlitePool, now: i64, n: i64) -> Result<Cursor, ApiError> {
     let mut c = Cursor::default();
     for stream in Stream::ALL {
-        c.set(stream, (newest(pool, stream).await? - n).max(0));
+        c.set(stream, (newest(pool, stream, now).await? - n).max(0));
     }
     Ok(c)
 }
 
 /// How many events the file writer still has to write, per table. Requests it would leave out
 /// (successes under `errors`, all of them under `off`) are not counted.
-pub async fn backlog(pool: &SqlitePool, requests: RequestMode) -> Result<Value, ApiError> {
+pub async fn backlog(
+    pool: &SqlitePool,
+    now: i64,
+    requests: RequestMode,
+) -> Result<Value, ApiError> {
     let mut out = serde_json::Map::new();
     for s in Stream::ALL {
         let after = cursor(pool, s).await?.unwrap_or(0);
@@ -751,7 +1045,8 @@ pub async fn backlog(pool: &SqlitePool, requests: RequestMode) -> Result<Value, 
                 .fetch_one(pool)
                 .await?
             }
-            _ => (newest(pool, s).await? - after).max(0),
+            (Stream::Health, _) => (newest(pool, s, now).await? - after).clamp(0, HEALTH_BACKFILL_MINUTES),
+            _ => (newest(pool, s, now).await? - after).max(0),
         };
         out.insert(s.name().into(), json!(waiting));
     }
@@ -802,14 +1097,15 @@ pub async fn write_file(state: &AppState, sink: &FileSink) -> Result<u64, ApiErr
     st.last_run_at = Some(state.now());
     let mut written = 0u64;
     let mut failure = None;
+    let now = state.now();
     'streams: for stream in Stream::ALL {
         if stream == Stream::Request && sink.requests == RequestMode::Off {
-            set_cursor(pool, stream, newest(pool, stream).await?).await?;
+            set_cursor(pool, stream, newest(pool, stream, now).await?).await?;
             continue;
         }
         let mut after = cursor(pool, stream).await?.unwrap_or(0);
         for _ in 0..MAX_BATCHES {
-            let (docs, last) = read(pool, &tag, stream, after, BATCH, sink.requests).await?;
+            let (docs, last) = read(pool, &tag, stream, after, BATCH, sink.requests, now).await?;
             let Some(last) = last else { break };
             if !docs.is_empty()
                 && let Err(e) = append(sink, &docs).await
@@ -852,11 +1148,16 @@ mod tests {
 
     #[test]
     fn a_cursor_reads_back_what_it_wrote_and_refuses_anything_else() {
-        let c = Cursor([120, 4, 2, 9930]);
-        assert_eq!(c.to_string(), "120.4.2.9930");
-        assert_eq!(Cursor::parse("120.4.2.9930"), Some(c));
+        let c = Cursor([120, 4, 2, 9930, 77, 310, 29_941_000]);
+        assert_eq!(c.to_string(), "120.4.2.9930.77.310.29941000");
+        assert_eq!(Cursor::parse("120.4.2.9930.77.310.29941000"), Some(c));
+        // A cursor from before the lab, submission and health streams still works.
+        assert_eq!(
+            Cursor::parse("120.4.2.9930"),
+            Some(Cursor([120, 4, 2, 9930, 0, 0, 0]))
+        );
         assert_eq!(Cursor::parse(""), Some(Cursor::default()));
-        for bad in ["1.2.3", "1.2.3.4.5", "a.b.c.d", "1.-2.3.4", "1..3.4"] {
+        for bad in ["1.2.3", "1.2.3.4.5", "1.2.3.4.5.6", "a.b.c.d", "1.-2.3.4", "1..3.4"] {
             assert_eq!(Cursor::parse(bad), None, "{bad}");
         }
     }

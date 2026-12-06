@@ -500,6 +500,25 @@ async fn end_run(
         }
     }
     store::mark_ended(&state.pool, row.id, outcome, state.now()).await?;
+    // A run that timed out, or that the host was not asked about, leaves a trace in the audit
+    // trail (and so in the SIEM): players stopping their own runs are audited where they ask.
+    if outcome == InstanceState::Expired || !confirmed {
+        let action = if outcome == InstanceState::Expired {
+            "instance_expired"
+        } else {
+            "instance_stop_unconfirmed"
+        };
+        let _ = crate::monitor_store::audit(
+            &state.pool,
+            state.now(),
+            None,
+            action,
+            "instance",
+            row.id,
+            &format!("challenge={} host_confirmed={confirmed}", row.challenge_id),
+        )
+        .await;
+    }
     Ok(confirmed)
 }
 

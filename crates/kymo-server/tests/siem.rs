@@ -400,3 +400,99 @@ async fn the_console_shows_the_feed_and_staff_preview_it() {
     let (status, _) = w.call("GET", "/admin/siem/preview", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn lab_host_samples_submissions_and_a_heartbeat_reach_the_feed_and_never_the_flag() {
+    let w = World::new().await;
+    // The pool of an in memory database is one connection, so this holds for the inserts below.
+    sqlx::query("PRAGMA foreign_keys = OFF")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let now = w.state.now();
+    sqlx::query("INSERT INTO lab_host (id, name, api_url, token, public_host, created_at) VALUES (1, 'NDH Africa', 'https://10.0.0.1:7400', 't', '10.0.0.1', 0)")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    // One sample while it answers, one while it does not, and an averaged one that is not sent.
+    for (at, step, reachable, cpu, running) in [
+        (now - 120, 0, 1, Some(42), Some(60)),
+        (now - 90, 0, 0, None, None),
+        (now - 600, 300, 1, Some(10), Some(5)),
+    ] {
+        sqlx::query("INSERT INTO lab_host_sample (lab_host_id, at, step, reachable, mem_used_mb, mem_total_mb, cpu_pct, disk_free_mb, disk_total_mb, running, starting, fullness, guard_active) VALUES (1, ?, ?, ?, 3500, 126000, ?, 900000, 3600000, ?, 2, 20, 0)")
+            .bind(at)
+            .bind(step)
+            .bind(reachable)
+            .bind(cpu)
+            .bind(running)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO submission (event_id, challenge_id, participant_kind, participant_id, user_id, ip, value, verdict, at) VALUES (1, 7, 'user', 3, 3, '203.0.113.9', 'NDH{the_secret_flag_value}', 'incorrect', ?)")
+        .bind(now)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    // A closed minute of traffic: a success and a server error.
+    let minute = now.div_euclid(60) - 1;
+    for (status, ms) in [(200, 10), (500, 3000)] {
+        sqlx::query("INSERT INTO request_log (at, method, route, path, status, ip, user_id, ms, query, ua, staff) VALUES (?, 'GET', '/x', '/x', ?, '203.0.113.5', NULL, ?, '', 'curl/8', 0)")
+            .bind(minute * 60 + 5)
+            .bind(status)
+            .bind(ms)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+
+    let (_, body) = w.admin_call("POST", "/admin/siem/token", None).await;
+    let token = body["token"].as_str().unwrap().to_owned();
+    let (status, page) = w.call("GET", "/siem/events", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let events = page["events"].as_array().unwrap();
+    let of = |dataset: &str| -> Vec<&Value> {
+        events
+            .iter()
+            .filter(|e| e["event"]["dataset"] == dataset)
+            .collect()
+    };
+
+    // The lab host: the raw samples only, and the one it missed is loud.
+    let lab = of("kymo.lab");
+    assert_eq!(lab.len(), 2, "{lab:?}");
+    let up = lab.iter().find(|e| e["event"]["action"] == "lab_host_sample").unwrap();
+    assert_eq!(up["kymo"]["lab_host"]["running"], 60);
+    assert_eq!(up["kymo"]["lab_host"]["cpu_pct"], 42);
+    assert_eq!(up["host"]["name"], "NDH Africa");
+    let down = lab.iter().find(|e| e["event"]["action"] == "lab_host_unreachable").unwrap();
+    assert_eq!(down["event"]["severity"], 7);
+    assert_eq!(down["event"]["outcome"], "failure");
+
+    // Submissions say who tried and the verdict, and never what was typed.
+    let submissions = of("kymo.submission");
+    assert_eq!(submissions.len(), 1);
+    assert_eq!(submissions[0]["kymo"]["submission"]["verdict"], "incorrect");
+    assert_eq!(submissions[0]["source"]["ip"], "203.0.113.9");
+    assert!(!page.to_string().contains("the_secret_flag_value"), "the flag must not leave the platform");
+
+    // The heartbeat of the last closed minute counts that minute's traffic.
+    let beats = of("kymo.health");
+    let beat = beats
+        .iter()
+        .find(|e| e["kymo"]["platform"]["requests"] == 2)
+        .expect("the minute with traffic");
+    assert_eq!(beat["event"]["action"], "platform_heartbeat");
+    assert_eq!(beat["kymo"]["platform"]["server_errors"], 1);
+    assert_eq!(beat["event"]["severity"], 5);
+    let latest = beats.last().unwrap();
+    assert!(latest["kymo"]["platform"]["lab_hosts"].is_number(), "the latest minute reports lab hosts");
+    // Older minutes written after a stop do not carry today's instance counts.
+    assert!(beats[0]["kymo"]["platform"]["lab_hosts"].is_null());
+
+    // A cursor from before these streams (four numbers) is still accepted, and the new one has seven.
+    let (status, _) = w.call("GET", "/siem/events?after=0.0.0.0", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["next"].as_str().unwrap().split('.').count(), 7);
+}

@@ -59,7 +59,7 @@ pub async fn feed(
         Some(raw) => RequestMode::parse(raw)
             .ok_or_else(|| ApiError::BadRequest("requests is off, errors or all".into()))?,
     };
-    let (docs, next) = siem::page(&state.pool, from, limit, requests).await?;
+    let (docs, next) = siem::page(&state.pool, state.now(), from, limit, requests).await?;
     // A full page from any table means there is more right away.
     let more = docs.len() as i64 >= limit;
     Ok(Json(json!({
@@ -84,7 +84,7 @@ pub async fn overview(
         })),
         "status": siem::status(&state.pool).await?,
         "backlog": match &file {
-            Some(f) => siem::backlog(&state.pool, f.requests).await?,
+            Some(f) => siem::backlog(&state.pool, state.now(), f.requests).await?,
             None => Value::Null,
         },
     })))
@@ -95,8 +95,8 @@ pub async fn preview(
     _: Require<needs::Monitor>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>, ApiError> {
-    let from = siem::tail(&state.pool, 10).await?;
-    let (docs, _) = siem::page(&state.pool, from, 10, RequestMode::Errors).await?;
+    let from = siem::tail(&state.pool, state.now(), 10).await?;
+    let (docs, _) = siem::page(&state.pool, state.now(), from, 10, RequestMode::Errors).await?;
     let events: Vec<Value> = docs.into_iter().rev().take(20).map(|d| d.body).collect();
     Ok(Json(json!({ "events": events })))
 }

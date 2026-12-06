@@ -323,12 +323,25 @@ pub async fn mark_failed(
     now: i64,
     reason: &str,
 ) -> Result<(), ApiError> {
-    sqlx::query("UPDATE instance SET state = 'failed', stopped_at = ?, failure = ? WHERE id = ? AND state IN ('starting', 'running')")
+    let done = sqlx::query("UPDATE instance SET state = 'failed', stopped_at = ?, failure = ? WHERE id = ? AND state IN ('starting', 'running')")
         .bind(now)
         .bind(reason)
         .bind(id)
         .execute(pool)
         .await?;
+    if done.rows_affected() > 0 {
+        // Said in the audit trail, so the monitor and the SIEM see why a player's run never came up.
+        let _ = crate::monitor_store::audit(
+            pool,
+            now,
+            None,
+            "instance_failed",
+            "instance",
+            id,
+            &format!("reason={reason}"),
+        )
+        .await;
+    }
     Ok(())
 }
 

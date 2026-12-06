@@ -126,4 +126,77 @@
     <group>kymo_request,</group>
   </rule>
 
+  <!-- The lab host: a health sample every 30 seconds, and the moments it does not answer. -->
+  <rule id="100750" level="0">
+    <if_sid>100700</if_sid>
+    <field name="event.dataset">^kymo.lab$</field>
+    <description>Kymo: lab host $(host.name) sample</description>
+    <group>kymo_lab,</group>
+  </rule>
+
+  <rule id="100751" level="10">
+    <if_sid>100750</if_sid>
+    <field name="event.action">^lab_host_unreachable$</field>
+    <description>Kymo: lab host $(host.name) does not answer</description>
+    <group>kymo_lab,kymo_outage,</group>
+  </rule>
+
+  <rule id="100752" level="13" frequency="4" timeframe="180">
+    <if_matched_sid>100751</if_matched_sid>
+    <same_field>host.name</same_field>
+    <description>Kymo: lab host $(host.name) has been unreachable for over 2 minutes</description>
+    <group>kymo_lab,kymo_outage,</group>
+  </rule>
+
+  <rule id="100753" level="8">
+    <if_sid>100750</if_sid>
+    <field name="kymo.lab_host.guard_active">^true$</field>
+    <description>Kymo: lab host $(host.name) is at its guard, new starts are refused</description>
+    <group>kymo_lab,</group>
+  </rule>
+
+  <!-- Flag submissions (never the submitted value): who tried, and the verdict. -->
+  <rule id="100760" level="0">
+    <if_sid>100700</if_sid>
+    <field name="event.dataset">^kymo.submission$</field>
+    <description>Kymo: $(user.name) submitted for $(kymo.submission.challenge), $(kymo.submission.verdict)</description>
+    <group>kymo_submission,</group>
+  </rule>
+
+  <rule id="100761" level="3">
+    <if_sid>100760</if_sid>
+    <field name="event.outcome">^failure$</field>
+    <description>Kymo: wrong flag from $(user.name) on $(kymo.submission.challenge)</description>
+    <group>kymo_submission,</group>
+  </rule>
+
+  <rule id="100762" level="9" frequency="20" timeframe="60">
+    <if_matched_sid>100761</if_matched_sid>
+    <same_field>user.name</same_field>
+    <description>Kymo: $(user.name) is guessing flags, many wrong submissions in a minute</description>
+    <group>kymo_submission,kymo_cheating,</group>
+  </rule>
+
+  <!-- The platform's heartbeat, one event every minute. A SIEM alerts when it stops arriving. -->
+  <rule id="100770" level="0">
+    <if_sid>100700</if_sid>
+    <field name="event.dataset">^kymo.health$</field>
+    <description>Kymo: heartbeat, $(message)</description>
+    <group>kymo_health,</group>
+  </rule>
+
+  <rule id="100771" level="7">
+    <if_sid>100770</if_sid>
+    <field name="kymo.platform.server_errors">^[1-9]</field>
+    <description>Kymo: server errors in the last minute, $(message)</description>
+    <group>kymo_health,</group>
+  </rule>
+
+  <rule id="100772" level="8">
+    <if_sid>100770</if_sid>
+    <field name="kymo.platform.avg_ms">^[1-9][0-9][0-9][0-9]</field>
+    <description>Kymo: the platform is slow, $(message)</description>
+    <group>kymo_health,</group>
+  </rule>
+
 </group>
