@@ -277,7 +277,52 @@ pub struct Board {
     pub unit_owner: BTreeMap<u64, i64>,
 }
 
+/// How long a shared scoreboard is used before it is built again, even if nothing called
+/// `notify`: a change that forgot to notify still shows within this time.
+const BOARD_TTL: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Boards kept at most, so many events cannot grow the cache without end.
+const BOARD_CACHE_MAX: usize = 256;
+
 impl Board {
+    /// The board for read-only views. Every player polling the scoreboard or the challenge list
+    /// would otherwise rebuild it from every solve of the event; requests now share one build
+    /// until `AppState::notify` (a solve, a challenge or participant change) or `BOARD_TTL`.
+    /// A build that a `notify` overtook is returned but not kept. Writes use `load`.
+    pub async fn cached(
+        state: &crate::state::AppState,
+        event: &EventRow,
+    ) -> Result<std::sync::Arc<Board>, ApiError> {
+        use std::sync::atomic::Ordering;
+        let cache = state.board_cache();
+        let generation = cache.generation.load(Ordering::SeqCst);
+        if let Some((_, _, board)) = cache
+            .entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&event.slug)
+            .filter(|(at, built, _)| *built == generation && at.elapsed() < BOARD_TTL)
+        {
+            return Ok(std::sync::Arc::clone(board));
+        }
+        let board = std::sync::Arc::new(Board::load(&state.pool, event).await?);
+        let mut entries = cache.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.generation.load(Ordering::SeqCst) == generation {
+            if entries.len() >= BOARD_CACHE_MAX {
+                entries.clear();
+            }
+            entries.insert(
+                event.slug.clone(),
+                (
+                    std::time::Instant::now(),
+                    generation,
+                    std::sync::Arc::clone(&board),
+                ),
+            );
+        }
+        Ok(board)
+    }
+
     pub async fn load(pool: &SqlitePool, event: &EventRow) -> Result<Board, ApiError> {
         let mut names = BTreeMap::new();
         let mut participants = Vec::new();

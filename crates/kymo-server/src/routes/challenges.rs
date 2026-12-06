@@ -130,7 +130,7 @@ pub async fn list(
     view_gate(play.effective)?;
     let now = state.now();
     let event_id = play.event.id;
-    let board = Board::load(&state.pool, &play.event).await?;
+    let board = Board::cached(&state, &play.event).await?;
     // While the board is frozen, solve counts and decayed points stay at the freeze too: a tile
     // that kept counting would tell everyone that someone scored. The player's own solves
     // still show, from the live board.
@@ -144,11 +144,11 @@ pub async fn list(
             .await?
         {
             Some(cutoff) => {
-                let mut frozen = board.clone();
+                let mut frozen = Board::clone(&board);
                 frozen.freeze_at(cutoff);
-                frozen
+                std::sync::Arc::new(frozen)
             }
-            None => board.clone(),
+            None => std::sync::Arc::clone(&board),
         };
     let counts = public.counts();
     let hints = store::hints_of_event(&state.pool, event_id).await?;

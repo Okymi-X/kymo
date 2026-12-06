@@ -41,6 +41,17 @@ pub struct InstanceSetup {
 /// Answers kept for anonymous visitors of public views.
 pub type PublicCache = Mutex<HashMap<String, (i64, bytes::Bytes, String)>>;
 
+/// Scoreboard snapshots by event slug, shared by the requests that read them (see
+/// `Board::cached`), with the generation of `notify` they were built at.
+/// When a board was built, the `notify` generation it was built at, and the board.
+pub type BoardEntry = (std::time::Instant, u64, Arc<crate::jeopardy_store::Board>);
+
+#[derive(Default)]
+pub struct BoardCache {
+    pub entries: Mutex<HashMap<String, BoardEntry>>,
+    pub generation: std::sync::atomic::AtomicU64,
+}
+
 /// Per lab host: when it was asked and who was connected.
 pub type ConnectedCache = Mutex<HashMap<i64, (i64, Vec<String>)>>;
 
@@ -69,6 +80,8 @@ pub struct AppState {
     connected: Arc<ConnectedCache>,
     /// The last answer to an anonymous visitor of a public view, by request: when, body, type.
     public_cache: Arc<PublicCache>,
+    /// Scoreboards built for read-only views, cleared by `notify`.
+    boards: Arc<BoardCache>,
     /// Coding runs in progress, one per participant and challenge (see `code::RunGuard`).
     code_runs: crate::code::Runs,
     /// Live delivery of notices (see `crate::notify`).
@@ -101,6 +114,7 @@ impl AppState {
             permissions: Arc::default(),
             connected: Arc::default(),
             public_cache: Arc::default(),
+            boards: Arc::default(),
             notices: Arc::default(),
         })
     }
@@ -134,6 +148,10 @@ impl AppState {
 
     pub fn public_cache(&self) -> &PublicCache {
         &self.public_cache
+    }
+
+    pub fn board_cache(&self) -> &BoardCache {
+        &self.boards
     }
 
     pub fn connected_cache(&self) -> &ConnectedCache {
@@ -272,6 +290,14 @@ impl AppState {
         // The answers kept for anonymous visitors are older than this change. Without this a
         // stage screen is told to refetch and is handed the same stale body again.
         self.public_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.boards
+            .generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.boards
+            .entries
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
