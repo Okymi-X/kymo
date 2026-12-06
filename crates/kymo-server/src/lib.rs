@@ -1,4 +1,5 @@
 pub mod account;
+pub mod acme;
 mod assets;
 pub mod auth;
 pub mod calendar;

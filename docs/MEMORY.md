@@ -1,9 +1,10 @@
 # Memory
 
 ## Current state
-- 2026-12-06: main is 7 task merges ahead of origin/main, not pushed: T-035 bundles, T-036 docs contract, T-037 lab host resync, T-038 database load, T-039 built-in HTTPS and local DNS. Not run this session: Playwright e2e. Builds are limited (see the user's note): verify with `-j 2` and narrow tests.
+- 2026-12-06: main is 8 task merges ahead of origin/main, not pushed: T-035 bundles, T-036 docs contract, T-037 lab host resync, T-038 database load, T-039 built-in HTTPS and local DNS. Not run this session: Playwright e2e. Builds are limited (see the user's note): verify with `-j 2` and narrow tests.
 
 ## Decisions
+- 2026-12-06 T-042: account guard lets only browsers that signed in before try a guarded account, instead of a hard lock, so an attacker cannot lock the owner out. ACME is hand-written over ring, reqwest, rcgen and x509-parser (all already compiled) rather than a new crate, to avoid a heavy new dependency tree. VPN DNS is split DNS and opt-in.
 - 2026-12-06 T-040: a client-chosen device id (`x-kymo-device`) only splits counting buckets; it never protects from a ban by itself. Personal buckets (account or address plus device) only throttle; the shared address bucket at 10x the limit is the only one that bans an address.
 - 2026-12-06 T-039: HTTPS is built into kymo-server (files or a local authority) and a small DNS responder serves the event domain; public domains with ACME stay with Caddy (user decision). The local authority is name-constrained to `KYMO_DOMAIN` and HSTS is off by default in local mode so players can still fetch `/ca.crt` before trusting it.
 - 2026-10-23: Decisions: Rust (Axum + SQLx) backend, React frontend, SQLite default, v1 scope is knockout core only. Inspired by evroon/bracket.

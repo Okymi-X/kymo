@@ -19,7 +19,7 @@ pub use error::{GatewayError, VpnError};
 pub use gateway::{FakeGateway, Gateway, GatewayConfig, GatewayStatus};
 pub use pki::{Ca, CaMaterial, Issued, Revoked, generate_tls_crypt_key};
 pub use profile::{
-    ClientProfile, INNER_PORT, MANAGEMENT_PORT, MOUNT, client_config, client_profile, server_conf,
-    valid_common_name, valid_remote_host,
+    ClientProfile, INNER_PORT, MANAGEMENT_PORT, MOUNT, VpnDns, client_config, client_profile,
+    server_conf, valid_common_name, valid_remote_host,
 };
 pub use rules::{Allow, firewall_script};

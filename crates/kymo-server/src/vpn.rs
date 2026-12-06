@@ -47,6 +47,8 @@ pub struct VpnSetup {
     /// Whether this server runs a gateway of its own. False when every instance lives on a lab
     /// host, each of which has its own.
     pub local: bool,
+    /// The event's DNS server offered through the tunnel (`KYMO_VPN_DNS`), if any.
+    pub dns: Option<kymo_vpn::VpnDns>,
 }
 
 fn setup(state: &AppState) -> Result<&VpnSetup, ApiError> {
@@ -628,7 +630,7 @@ pub async fn sync_host(state: &AppState, hid: i64) -> Result<SyncReport, ApiErro
     write_crl(state, setup, &material.ca, hid).await?;
     write_atomic(
         &dir.join("server.conf"),
-        &server_conf(&setup.tunnel, &setup.labs.pool()),
+        &server_conf(&setup.tunnel, &setup.labs.pool(), setup.dns.as_ref()),
         false,
     )?;
 
@@ -683,7 +685,12 @@ pub async fn sync_host(state: &AppState, hid: i64) -> Result<SyncReport, ApiErro
     }
     write_atomic(
         &dir.join("rules.sh"),
-        &firewall_script(&allows, &setup.tunnel.net(), &setup.labs.pool()),
+        &firewall_script(
+            &allows,
+            &setup.tunnel.net(),
+            &setup.labs.pool(),
+            setup.dns.as_ref(),
+        ),
         false,
     )?;
 

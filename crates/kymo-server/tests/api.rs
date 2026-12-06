@@ -692,33 +692,37 @@ async fn throttle_is_per_client_and_sends_retry_after() {
     };
     let (attacker, organizer) = (at("203.0.113.9", None), at("198.51.100.4", None));
     for _ in 0..5 {
-        state.record_login(&attacker, false);
+        state.record_login(&attacker, "", false);
     }
-    assert!(state.login_blocked(&attacker));
-    assert!(!state.login_blocked(&organizer));
-    state.record_login(&attacker, true);
-    assert!(!state.login_blocked(&attacker));
+    assert!(state.login_blocked(&attacker, ""));
+    assert!(!state.login_blocked(&organizer, ""));
+    state.record_login(&attacker, "", true);
+    assert!(!state.login_blocked(&attacker, ""));
 
     // Ten people behind one public address: one of them mistyping five times is blocked
     // alone, and the others still sign in.
     let venue = "192.0.2.50";
     let typo = at(venue, Some("device-typo-000000001"));
     for _ in 0..5 {
-        state.record_login(&typo, false);
+        state.record_login(&typo, "", false);
     }
-    assert!(state.login_blocked(&typo));
+    assert!(state.login_blocked(&typo, ""));
     for n in 0..9 {
         let neighbour = at(venue, Some(&format!("device-neighbour-{n:04}")));
-        assert!(!state.login_blocked(&neighbour), "neighbour {n}");
+        assert!(!state.login_blocked(&neighbour, ""), "neighbour {n}");
     }
     // A script inventing a device id per guess still meets the address's limit.
     for n in 0..50 {
-        state.record_login(&at(venue, Some(&format!("device-rotating-{n:05}"))), false);
+        state.record_login(
+            &at(venue, Some(&format!("device-rotating-{n:05}"))),
+            "",
+            false,
+        );
     }
-    assert!(state.login_blocked(&at(venue, Some("device-brand-new-0001"))));
+    assert!(state.login_blocked(&at(venue, Some("device-brand-new-0001")), ""));
     // A good sign in clears only its own count, not the address's.
-    state.record_login(&at(venue, Some("device-rotating-00001")), true);
-    assert!(state.login_blocked(&at(venue, Some("device-brand-new-0002"))));
+    state.record_login(&at(venue, Some("device-rotating-00001")), "", true);
+    assert!(state.login_blocked(&at(venue, Some("device-brand-new-0002")), ""));
 
     let app = router(state);
     for _ in 0..5 {
@@ -2723,4 +2727,42 @@ async fn a_result_reported_twice_is_logged_once_and_a_clash_is_refused() {
         .map(|e| e["kind"].as_str().unwrap())
         .collect();
     assert_eq!(kinds, ["corrected", "result", "started"], "{log}");
+}
+
+/// Guesses at one account spread over many addresses and browsers: the account is guarded
+/// after 20 failures, so a new browser may not try it, while a browser that signed in to it
+/// before still can, and other accounts are not affected.
+#[tokio::test]
+async fn an_account_under_a_spread_out_guessing_attack_stays_open_to_its_owner() {
+    let pool = db::connect("sqlite::memory:").await.unwrap();
+    let state = AppState::new(pool, PASSWORD).unwrap();
+    let at = |ip: String, device: &str| kymo_server::auth::LoginClient {
+        ip: ip.parse().unwrap(),
+        device: Some(device.to_owned()),
+    };
+    let owner = at("198.51.100.20".into(), "owner-browser-000001");
+    state.record_login(&owner, "Alice", true);
+    for n in 0..20 {
+        let guesser = at(format!("203.0.113.{n}"), &format!("guesser-browser-{n:05}"));
+        assert!(!state.login_blocked(&guesser, "alice"), "guess {n}");
+        state.record_login(&guesser, "alice", false);
+    }
+    let fresh = at("203.0.113.200".into(), "guesser-browser-99999");
+    assert!(
+        state.login_blocked(&fresh, "ALICE "),
+        "a new browser is held off"
+    );
+    let scripted = kymo_server::auth::LoginClient {
+        ip: "203.0.113.201".parse().unwrap(),
+        device: None,
+    };
+    assert!(state.login_blocked(&scripted, "alice"));
+    assert!(
+        !state.login_blocked(&owner, "alice"),
+        "the owner's browser still signs in"
+    );
+    assert!(
+        !state.login_blocked(&fresh, "bob"),
+        "other accounts are untouched"
+    );
 }

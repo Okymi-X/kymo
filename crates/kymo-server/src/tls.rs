@@ -41,8 +41,13 @@ const MAX_HANDSHAKES: usize = 512;
 /// Where the certificate comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
-    Files { cert: PathBuf, key: PathBuf },
+    Files {
+        cert: PathBuf,
+        key: PathBuf,
+    },
     Local(LocalCa),
+    /// A public name, certified by an ACME authority (`crate::acme`).
+    Acme(crate::acme::AcmeSetup),
 }
 
 /// The local authority's directory and what its server certificate must name.
@@ -85,7 +90,7 @@ pub fn config_from(get: impl Fn(&str) -> Option<String>) -> Result<Option<Config
     let (source, hsts_default) = match mode.as_str() {
         "" | "off" => {
             if redirect_addr.is_some() {
-                return Err("KYMO_HTTP_REDIRECT_ADDR needs KYMO_TLS=files or local".into());
+                return Err("KYMO_HTTP_REDIRECT_ADDR needs KYMO_TLS=files, local or acme".into());
             }
             return Ok(None);
         }
@@ -124,7 +129,43 @@ pub fn config_from(get: impl Fn(&str) -> Option<String>) -> Result<Option<Config
                 false,
             )
         }
-        other => return Err(format!("KYMO_TLS is off, files or local, not {other}")),
+        "acme" => {
+            let domain = domain.clone().ok_or(
+                "KYMO_TLS=acme needs KYMO_DOMAIN, the public name, such as ctf.example.org",
+            )?;
+            if redirect_addr.is_none() {
+                return Err("KYMO_TLS=acme needs KYMO_HTTP_REDIRECT_ADDR (port 80, reachable from the internet) for the HTTP-01 challenge".into());
+            }
+            let email = get("KYMO_TLS_ACME_EMAIL")
+                .map(|e| e.trim().to_owned())
+                .filter(|e| !e.is_empty());
+            if let Some(e) = &email
+                && !valid_email(e)
+            {
+                return Err(format!("KYMO_TLS_ACME_EMAIL: {e} is not an email address"));
+            }
+            let directory = get("KYMO_TLS_ACME_DIRECTORY")
+                .filter(|d| !d.is_empty())
+                .unwrap_or_else(|| crate::acme::LETS_ENCRYPT.into());
+            if !directory.starts_with("https://") {
+                return Err("KYMO_TLS_ACME_DIRECTORY must be an https:// URL".into());
+            }
+            let dir = get("KYMO_TLS_DIR").unwrap_or_else(|| "tls".into());
+            (
+                Source::Acme(crate::acme::AcmeSetup {
+                    dir: dir.into(),
+                    domain,
+                    email,
+                    directory,
+                }),
+                true,
+            )
+        }
+        other => {
+            return Err(format!(
+                "KYMO_TLS is off, files, local or acme, not {other}"
+            ));
+        }
     };
     let hsts = match hsts_flag.as_deref() {
         None | Some("") => hsts_default,
@@ -182,12 +223,23 @@ impl Resolver {
     }
 }
 
-/// What the server runs with: the TLS acceptor, the resolver it reads from, and the local
-/// authority's certificate for `/ca.crt` (none for operator certificates).
+/// A plain address for expiry notices: one `@`, no spaces or control characters.
+fn valid_email(email: &str) -> bool {
+    email.len() <= 254
+        && email.matches('@').count() == 1
+        && !email.starts_with('@')
+        && !email.ends_with('@')
+        && email.chars().all(|c| c.is_ascii_graphic())
+}
+
+/// What the server runs with: the TLS acceptor, the resolver it reads from, the local
+/// authority's certificate for `/ca.crt` (none for other sources), and the pending ACME
+/// challenge answers the plain HTTP side serves.
 pub struct Tls {
     pub acceptor: tokio_rustls::TlsAcceptor,
     pub resolver: Arc<Resolver>,
     pub ca_pem: Option<String>,
+    pub challenges: crate::acme::Challenges,
 }
 
 /// Loads or makes the certificate and builds the acceptor.
@@ -207,21 +259,47 @@ pub fn load(config: &Config, now: i64) -> Result<Tls, String> {
         acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(server)),
         resolver,
         ca_pem,
+        challenges: crate::acme::Challenges::default(),
     })
 }
 
-/// Reads the certificate again (renewing a local one when due) every hour. A failure keeps the
-/// certificate in use and is logged.
+/// Reads the certificate again (renewing a local one when due) every hour. With ACME the
+/// first check is at once, and a certificate is ordered when none is stored or it is due. A
+/// failure keeps the certificate in use and is logged.
 pub fn spawn_reload(
     config: Config,
     resolver: Arc<Resolver>,
+    challenges: crate::acme::Challenges,
     now: impl Fn() -> i64 + Send + 'static,
 ) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(RELOAD_EVERY);
-        tick.tick().await;
+        if !matches!(config.source, Source::Acme(_)) {
+            tick.tick().await;
+        }
         loop {
             tick.tick().await;
+            if let Source::Acme(setup) = &config.source {
+                let due = crate::acme::stored(setup)
+                    .map_or(Ok(true), |s| {
+                        crate::acme::renew_at(&s.chain_pem).map(|at| now() >= at)
+                    })
+                    .unwrap_or(true);
+                if due {
+                    match crate::acme::issue(setup, &challenges).await {
+                        Ok(_) => tracing::info!(
+                            "https certificate for {} issued by the ACME authority",
+                            setup.domain
+                        ),
+                        Err(e) => {
+                            tracing::warn!(
+                                "https certificate not issued, tried again in an hour: {e}"
+                            );
+                            continue;
+                        }
+                    }
+                }
+            }
             match certified(&config.source, now()) {
                 Ok((key, _)) => resolver.set(Arc::new(key)),
                 Err(e) => tracing::warn!("https certificate not reloaded, the old one stays: {e}"),
@@ -244,6 +322,26 @@ fn certified(source: &Source, now: i64) -> Result<(CertifiedKey, Option<String>)
             let chain = format!("{}{}", issued.cert_pem, issued.ca_pem);
             Ok((certified_key(&chain, &issued.key_pem)?, Some(issued.ca_pem)))
         }
+        Source::Acme(setup) => match crate::acme::stored(setup) {
+            Some(issued) => Ok((certified_key(&issued.chain_pem, &issued.key_pem)?, None)),
+            // Until the authority answers, a throwaway certificate lets the server start; the
+            // reload task replaces it as soon as the real one is issued.
+            None => {
+                let placeholder =
+                    rcgen::generate_simple_self_signed(vec![setup.domain.clone()]).map_err(err)?;
+                tracing::warn!(
+                    "no ACME certificate for {} yet; serving a temporary one until it is issued",
+                    setup.domain
+                );
+                Ok((
+                    certified_key(
+                        &placeholder.cert.pem(),
+                        &placeholder.signing_key.serialize_pem(),
+                    )?,
+                    None,
+                ))
+            }
+        },
     }
 }
 
@@ -400,7 +498,7 @@ fn write_public(path: &Path, text: &str) -> Result<(), String> {
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn write_private(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_private(path: &Path, text: &str) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::io::Write as _;
@@ -499,12 +597,13 @@ impl axum::serve::Listener for TlsListener {
     }
 }
 
-/// The plain HTTP side: `/ca.crt` (local mode) and `/health` answer here; everything else is a
-/// permanent redirect to the same path over HTTPS.
+/// The plain HTTP side: `/ca.crt` (local mode), pending ACME challenge answers and `/health`
+/// answer here; everything else is a permanent redirect to the same path over HTTPS.
 pub fn redirect_router(
     https_port: u16,
     domain: Option<String>,
     ca_pem: Option<String>,
+    challenges: crate::acme::Challenges,
 ) -> axum::Router {
     use axum::http::{HeaderMap, StatusCode, Uri, header};
     use axum::response::{IntoResponse, Response};
@@ -516,6 +615,23 @@ pub fn redirect_router(
                 let ca = ca.clone();
                 async move { ca_response(ca.as_deref()) }
             }),
+        )
+        .route(
+            "/.well-known/acme-challenge/{token}",
+            axum::routing::get(
+                move |axum::extract::Path(token): axum::extract::Path<String>| {
+                    let challenges = challenges.clone();
+                    async move {
+                        match crate::acme::challenge_answer(&challenges, &token) {
+                            Some(answer) => {
+                                ([(header::CONTENT_TYPE, "application/octet-stream")], answer)
+                                    .into_response()
+                            }
+                            None => StatusCode::NOT_FOUND.into_response(),
+                        }
+                    }
+                },
+            ),
         )
         .route("/health", axum::routing::get(|| async { "ok" }))
         .fallback(move |headers: HeaderMap, uri: Uri| {
@@ -738,5 +854,37 @@ mod tests {
         assert!(!valid_host("a b"));
         assert_eq!(host_without_port("ctf.lan:80"), "ctf.lan");
         assert_eq!(host_without_port("[fd00::5]:80"), "[fd00::5]");
+    }
+
+    #[test]
+    fn acme_needs_a_public_name_and_the_plain_http_port() {
+        let base = [
+            ("KYMO_TLS", "acme"),
+            ("KYMO_DOMAIN", "CTF.Example.org"),
+            ("KYMO_HTTP_REDIRECT_ADDR", "0.0.0.0:80"),
+        ];
+        let config = config_from(env(&base)).unwrap().unwrap();
+        assert!(config.hsts);
+        match config.source {
+            Source::Acme(setup) => {
+                assert_eq!(setup.domain, "ctf.example.org");
+                assert_eq!(setup.directory, crate::acme::LETS_ENCRYPT);
+                assert_eq!(setup.email, None);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(
+            config_from(env(&base[..2]))
+                .unwrap_err()
+                .contains("KYMO_HTTP_REDIRECT_ADDR")
+        );
+        let with = |k: &'static str, v: &'static str| {
+            let mut all = base.to_vec();
+            all.push((k, v));
+            config_from(env(&all))
+        };
+        assert!(with("KYMO_TLS_ACME_EMAIL", "ops@example.org").is_ok());
+        assert!(with("KYMO_TLS_ACME_EMAIL", "ops@example.org\nx").is_err());
+        assert!(with("KYMO_TLS_ACME_DIRECTORY", "http://acme.test/dir").is_err());
     }
 }
