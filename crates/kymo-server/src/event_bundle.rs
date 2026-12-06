@@ -1,7 +1,8 @@
 //! Portable backup of one Jeopardy event: its settings, categories, challenges with flags,
-//! hints and attachments. Players, teams, solves and submissions are not included; the full
-//! database snapshot covers those. A bundle holds flags, so only people who may manage
-//! challenges can export or import one.
+//! hints and attachments, rounds and how instances are placed on lab hosts. Lab hosts belong to
+//! one server, so a bundle names none and imports with the event's single host. Players, teams,
+//! solves and submissions are not included; the full database snapshot covers those. A bundle
+//! holds flags, so only people who may manage challenges can export or import one.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -37,6 +38,40 @@ pub struct Bundle {
     pub settings: JeopardySettings,
     pub categories: Vec<CategoryPart>,
     pub challenges: Vec<ChallengePart>,
+    /// Older bundles have none: the event imports without rounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rounds: Option<RoundsPart>,
+    /// Older bundles have none: the event imports with the defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lab: Option<LabPart>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct RoundsPart {
+    pub enabled: bool,
+    pub lock_late: bool,
+    pub rounds: Vec<RoundPart>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct RoundPart {
+    pub name: String,
+    pub minutes: i64,
+    pub scheduled_at: Option<i64>,
+    pub keep_top: Option<i64>,
+    pub min_flags: Option<i64>,
+}
+
+/// The placement settings without the hosts. `placement` is kept for the reader: an import
+/// always starts as `single`, since the hosts of a pool exist only on the server they came from.
+#[derive(Serialize, Deserialize)]
+pub struct LabPart {
+    pub placement: String,
+    pub fill_threshold_pct: i64,
+    pub instance_mode: String,
+    pub host_switching: bool,
+    pub expected_instances_per_player: i64,
+    pub stop_on_solve: bool,
 }
 
 fn published() -> String {
@@ -148,6 +183,14 @@ pub struct ChallengePart {
     /// Written only when set; the title must name exactly one challenge of the bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<String>,
+    /// A tag the lab host must have to run it. Written only when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires_tag: Option<String>,
+    /// A shared event may share its instance. Written only when true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shareable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_users_per_instance: Option<i64>,
 }
 
 fn bad(message: impl Into<String>) -> ApiError {
@@ -230,6 +273,9 @@ pub async fn export(pool: &SqlitePool, event: &EventRow, now: i64) -> Result<Bun
             requires: row
                 .requires_challenge_id
                 .and_then(|id| titles.get(&id).cloned()),
+            requires_tag: row.requires_tag.clone(),
+            shareable: row.shareable,
+            max_users_per_instance: row.max_users_per_instance,
         });
     }
     Ok(Bundle {
@@ -261,6 +307,29 @@ pub async fn export(pool: &SqlitePool, event: &EventRow, now: i64) -> Result<Bun
             })
             .collect(),
         challenges,
+        rounds: Some(RoundsPart {
+            enabled: crate::rounds::enabled(pool, event.id).await?,
+            lock_late: crate::rounds::lock_late_enabled(pool, event.id).await?,
+            rounds: crate::rounds::list(pool, event.id)
+                .await?
+                .into_iter()
+                .map(|r| RoundPart {
+                    name: r.name,
+                    minutes: r.minutes,
+                    scheduled_at: r.scheduled_at,
+                    keep_top: r.keep_top,
+                    min_flags: r.min_flags,
+                })
+                .collect(),
+        }),
+        lab: Some(LabPart {
+            placement: event.placement.clone(),
+            fill_threshold_pct: event.fill_threshold_pct,
+            instance_mode: event.instance_mode.clone(),
+            host_switching: event.host_switching,
+            expected_instances_per_player: event.expected_instances_per_player,
+            stop_on_solve: event.stop_on_solve,
+        }),
     })
 }
 
@@ -287,6 +356,9 @@ struct Prepared {
     code: Option<crate::code::CodeConfig>,
     /// The title of the parent challenge, resolved to an id once every challenge is written.
     requires: Option<String>,
+    requires_tag: Option<String>,
+    shareable: bool,
+    max_users_per_instance: Option<i64>,
 }
 
 fn prepare(bundle: &Bundle) -> Result<(EventFields, Vec<Prepared>), ApiError> {
@@ -325,6 +397,13 @@ fn prepare(bundle: &Bundle) -> Result<(EventFields, Vec<Prepared>), ApiError> {
         },
     };
     bundle.settings.validate()?;
+    if let Some(lab) = &bundle.lab
+        && (!event_store::INSTANCE_MODES.contains(&lab.instance_mode.as_str())
+            || !(1..=100).contains(&lab.fill_threshold_pct)
+            || !(1..=20).contains(&lab.expected_instances_per_player))
+    {
+        return Err(bad("the bundle's lab settings are not valid"));
+    }
 
     let mut seen = HashSet::new();
     for c in &bundle.categories {
@@ -443,7 +522,20 @@ fn prepare(bundle: &Bundle) -> Result<(EventFields, Vec<Prepared>), ApiError> {
                 a.template,
             ));
         }
+        let requires_tag = match part.requires_tag.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(t) => Some(crate::lab_store::check_tag(t)?),
+        };
+        if part
+            .max_users_per_instance
+            .is_some_and(|n| !(1..=10_000).contains(&n))
+        {
+            return Err(bad("the users per instance are 1 to 10000"));
+        }
         prepared.push(Prepared {
+            requires_tag,
+            shareable: part.shareable,
+            max_users_per_instance: part.max_users_per_instance,
             flag_set,
             fields,
             category: part.category.clone(),
@@ -553,6 +645,21 @@ async fn fill(
         if !item.items.is_empty() {
             crate::duel_store::replace_items(pool, id, &item.items).await?;
         }
+        if item.requires_tag.is_some() || item.shareable || item.max_users_per_instance.is_some() {
+            if item.shareable
+                && let Some(reason) = store::not_shareable(&store::challenge_by_id(pool, id).await?)
+            {
+                return Err(bad(format!("{}: {reason}", item.fields.title)));
+            }
+            store::set_placement(
+                pool,
+                id,
+                item.requires_tag.as_deref(),
+                item.shareable,
+                item.max_users_per_instance,
+            )
+            .await?;
+        }
         if options.keep_state && item.state != "draft" {
             store::set_challenge_state(pool, id, &item.state).await?;
         }
@@ -560,6 +667,44 @@ async fn fill(
     for (id, parent) in links {
         let parent_id = *by_title.get(&parent).ok_or(ApiError::Internal)?;
         store::set_parent(pool, id, Some(parent_id)).await?;
+    }
+    if let Some(lab) = &bundle.lab {
+        event_store::set_lab_hosts(
+            pool,
+            event_id,
+            &event_store::LabHosts {
+                placement: "single",
+                fill_threshold_pct: lab.fill_threshold_pct,
+                instance_mode: &lab.instance_mode,
+                host_switching: lab.host_switching,
+                expected_instances_per_player: lab.expected_instances_per_player,
+                stop_on_solve: lab.stop_on_solve,
+                hosts: &[],
+            },
+        )
+        .await?;
+    }
+    if let Some(part) = &bundle.rounds {
+        let rounds: Vec<crate::rounds::RoundInput> = part
+            .rounds
+            .iter()
+            .map(|r| crate::rounds::RoundInput {
+                name: r.name.clone(),
+                minutes: r.minutes,
+                // A set start belongs to the old schedule, like the other times.
+                scheduled_at: r.scheduled_at.filter(|_| options.keep_times),
+                keep_top: r.keep_top,
+                min_flags: r.min_flags,
+            })
+            .collect();
+        if part.enabled || !rounds.is_empty() {
+            crate::rounds::configure(pool, event_id, part.enabled, Some(part.lock_late), &rounds)
+                .await
+                .map_err(|e| match e {
+                    ApiError::BadRequest(m) => bad(format!("rounds: {m}")),
+                    other => other,
+                })?;
+        }
     }
     Ok(())
 }

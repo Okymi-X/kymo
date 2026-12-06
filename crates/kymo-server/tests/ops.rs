@@ -844,6 +844,128 @@ async fn a_bundle_round_trips_into_a_new_draft_event_with_everything_intact() {
 }
 
 #[tokio::test]
+async fn a_bundle_carries_rounds_and_lab_placement_but_no_hosts() {
+    let w = World::new(None).await;
+    let s = seeded_event(&w).await;
+    let (status, body) = w
+        .call(
+            "PUT",
+            &format!("/admin/events/{}/rounds", s.event_id),
+            Some(&s.admin),
+            Some(json!({ "enabled": true, "lock_late": true, "rounds": [
+                { "name": "Heat", "minutes": 30, "scheduled_at": T0 + DAY, "keep_top": 4 },
+                { "name": "Final", "minutes": 45, "min_flags": 2 }] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = w
+        .call(
+            "PUT",
+            &format!("/admin/events/{}/lab-hosts", s.event_id),
+            Some(&s.admin),
+            Some(json!({ "placement": "single", "instance_mode": "shared",
+                "fill_threshold_pct": 60, "host_switching": false,
+                "expected_instances_per_player": 3, "stop_on_solve": false })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, list) = w
+        .call(
+            "GET",
+            &format!("/admin/events/{}/challenges", s.event_id),
+            Some(&s.admin),
+            None,
+        )
+        .await;
+    let warm = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["title"] == "Warmup")
+        .unwrap()["id"]
+        .clone();
+    let (status, body) = w
+        .call(
+            "PUT",
+            &format!("/admin/challenges/{warm}/placement"),
+            Some(&s.admin),
+            Some(json!({ "requires_tag": "windows", "shareable": true,
+                "max_users_per_instance": 8 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let export = |id: i64| {
+        let w = &w;
+        let admin = s.admin.clone();
+        async move {
+            w.raw(
+                "GET",
+                &format!("/admin/events/{id}/export"),
+                Some(&admin),
+                vec![],
+            )
+            .await
+        }
+    };
+    let first = export(s.event_id).await;
+    let bundle = first.json();
+    assert_eq!(bundle["rounds"]["lock_late"], true);
+    assert_eq!(bundle["rounds"]["rounds"][1]["min_flags"], 2);
+    assert_eq!(bundle["lab"]["instance_mode"], "shared");
+    let warm_part = bundle["challenges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["title"] == "Warmup")
+        .unwrap();
+    assert_eq!(warm_part["requires_tag"], "windows");
+    assert_eq!(warm_part["shareable"], true);
+
+    let r = w
+        .raw("POST", "/admin/events/import", Some(&s.admin), first.bytes)
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.json());
+    let again = export(r.json()["id"].as_i64().unwrap()).await.json();
+    assert_eq!(again["lab"], bundle["lab"]);
+    assert_eq!(again["rounds"]["enabled"], true);
+    assert_eq!(again["rounds"]["lock_late"], true);
+    assert_eq!(
+        again["rounds"]["rounds"][0]["scheduled_at"],
+        Value::Null,
+        "a round's set start goes with the schedule"
+    );
+    assert_eq!(again["rounds"]["rounds"][0]["keep_top"], 4);
+    assert_eq!(again["rounds"]["rounds"][1]["name"], "Final");
+    let again_warm = again["challenges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["title"] == "Warmup")
+        .unwrap();
+    assert_eq!(again_warm["requires_tag"], "windows");
+    assert_eq!(again_warm["shareable"], true);
+    assert_eq!(again_warm["max_users_per_instance"], 8);
+
+    // A bundle edited by hand to share a challenge with a dynamic flag is refused whole.
+    let mut bad = bundle.clone();
+    for c in bad["challenges"].as_array_mut().unwrap() {
+        if c["title"] == "Warmup" {
+            c["flag_mode"] = json!("dynamic");
+        }
+    }
+    let r = w
+        .raw(
+            "POST",
+            "/admin/events/import",
+            Some(&s.admin),
+            serde_json::to_vec(&bad).unwrap(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.json());
+}
+
+#[tokio::test]
 async fn restoring_options_keep_the_schedule_and_the_published_state() {
     let w = World::new(None).await;
     let s = seeded_event(&w).await;

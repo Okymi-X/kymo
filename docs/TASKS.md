@@ -453,9 +453,10 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] A tournament result identical to the current one is not saved or logged; a result may carry `previous` (the score the official saw) and is refused with 409 when the match changed since; the score dialog sends it. Test: `a_result_reported_twice_is_logged_once_and_a_clash_is_refused`
 - [x] CI e2e: at 305 px the Appearance page scrolled sideways on CI's fallback font (the logo file inputs sized to their own text); they now fit the column, and the player header's brand shrinks before the buttons overflow. Check: `the header fits a phone that also shows a scrollbar` with DejaVu Sans forced
 - [x] Release 0.7.0
-- [ ] Not fixed from the same pass (minor): duplicate display names and Unicode lookalike team names, instance TTL and port not checked against the manifest, `/health` late on a read-only database, no audit line when an instance is found dead, event bundle drops rounds and lab placement, referee may disqualify, README seed-demo text out of date
+- [ ] Not fixed from the same pass (minor): duplicate display names and Unicode lookalike team names, instance TTL and port not checked against the manifest, `/health` late on a read-only database, no audit line when an instance is found dead, referee may disqualify, README seed-demo text out of date
 - [x] Webhook list no longer shows `user:pass@` credentials in the host (2026-12-05). Test: `urls_are_checked_and_only_the_host_is_shown`
 - [x] Audit 2026-12-05: clippy -D warnings clean, fmt clean, 765 Rust and 263 web tests pass, dompurify raised to 3.5 (GHSA-qm7q-q8h9-jg8q), gitleaks and semgrep hits are test fixtures or false positives
+- [x] Event bundles carry rounds (with lock for late registrants) and lab placement: event settings and each challenge's tag, sharing and users per instance; no hosts, an import uses the single host. `not_shareable` moved to `challenge_store` so import refuses what the placement route refuses (2026-12-06). Test: `a_bundle_carries_rounds_and_lab_placement_but_no_hosts`
 
 ## SIEM (branch monitor, 2026-12-02)
 
