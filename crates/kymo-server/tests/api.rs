@@ -686,17 +686,39 @@ async fn framework_errors_use_the_json_envelope_without_internals() {
 async fn throttle_is_per_client_and_sends_retry_after() {
     let pool = db::connect("sqlite::memory:").await.unwrap();
     let state = AppState::new(pool, PASSWORD).unwrap();
-    let (attacker, organizer) = (
-        "203.0.113.9".parse().unwrap(),
-        "198.51.100.4".parse().unwrap(),
-    );
+    let at = |ip: &str, device: Option<&str>| kymo_server::auth::LoginClient {
+        ip: ip.parse().unwrap(),
+        device: device.map(str::to_owned),
+    };
+    let (attacker, organizer) = (at("203.0.113.9", None), at("198.51.100.4", None));
     for _ in 0..5 {
-        state.record_login(attacker, false);
+        state.record_login(&attacker, false);
     }
-    assert!(state.login_blocked(attacker));
-    assert!(!state.login_blocked(organizer));
-    state.record_login(attacker, true);
-    assert!(!state.login_blocked(attacker));
+    assert!(state.login_blocked(&attacker));
+    assert!(!state.login_blocked(&organizer));
+    state.record_login(&attacker, true);
+    assert!(!state.login_blocked(&attacker));
+
+    // Ten people behind one public address: one of them mistyping five times is blocked
+    // alone, and the others still sign in.
+    let venue = "192.0.2.50";
+    let typo = at(venue, Some("device-typo-000000001"));
+    for _ in 0..5 {
+        state.record_login(&typo, false);
+    }
+    assert!(state.login_blocked(&typo));
+    for n in 0..9 {
+        let neighbour = at(venue, Some(&format!("device-neighbour-{n:04}")));
+        assert!(!state.login_blocked(&neighbour), "neighbour {n}");
+    }
+    // A script inventing a device id per guess still meets the address's limit.
+    for n in 0..50 {
+        state.record_login(&at(venue, Some(&format!("device-rotating-{n:05}"))), false);
+    }
+    assert!(state.login_blocked(&at(venue, Some("device-brand-new-0001"))));
+    // A good sign in clears only its own count, not the address's.
+    state.record_login(&at(venue, Some("device-rotating-00001")), true);
+    assert!(state.login_blocked(&at(venue, Some("device-brand-new-0002"))));
 
     let app = router(state);
     for _ in 0..5 {

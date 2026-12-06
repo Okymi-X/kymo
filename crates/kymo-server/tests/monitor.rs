@@ -915,3 +915,107 @@ async fn the_request_log_can_show_only_failures_from_a_status_up() {
     );
     assert!(rows("ip=10.0.0.7&min_status=500").await.is_empty());
 }
+
+/// Ten people behind one public address (a venue NAT): each browser has its own budget, one
+/// noisy browser is throttled alone and never gets the address banned, the moderator sees the
+/// address is shared, and a script inventing device ids still meets the address's ceiling.
+#[tokio::test]
+async fn people_sharing_an_address_are_counted_apart_and_not_banned_together() {
+    let w = World::new(false).await;
+    let admin = w.admin().await;
+    w.call(
+        "POST",
+        "/admin/monitor/rules",
+        Some(&admin),
+        None,
+        Some(rule("GET /api/v1/settings", 1, Some(2), 100)),
+    )
+    .await;
+    let venue = "10.0.0.8";
+    let world = &w;
+    let hit = |device: String| async move {
+        world
+            .send(
+                "GET",
+                "/api/v1/settings",
+                None,
+                Some(venue),
+                &[("x-kymo-device", device.as_str())],
+                None,
+            )
+            .await
+            .status
+    };
+    for n in 0..10 {
+        assert_eq!(
+            hit(format!("browser-{n:012}")).await,
+            StatusCode::OK,
+            "browser {n}"
+        );
+    }
+    // One browser keeps going: throttled, never banned, the others are untouched.
+    for _ in 0..5 {
+        assert_eq!(
+            hit("browser-000000000000".into()).await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
+    let bans = w
+        .call("GET", "/admin/monitor/bans", Some(&admin), None, None)
+        .await;
+    assert_eq!(
+        bans.body["bans"].as_array().unwrap().len(),
+        0,
+        "{}",
+        bans.body
+    );
+
+    // The moderator is told the address is shared before banning it.
+    let mut seen = Value::Null;
+    for _ in 0..50 {
+        seen = w
+            .call(
+                "GET",
+                &format!("/admin/monitor/addresses/{venue}"),
+                Some(&admin),
+                None,
+                None,
+            )
+            .await
+            .body;
+        if seen["devices"] == 10 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(seen["devices"], 10, "{seen}");
+    assert_eq!(seen["shared"], true);
+
+    // A script inventing a new id per request meets the address's ceiling and is banned.
+    let mut last = StatusCode::OK;
+    for n in 0..20 {
+        last = hit(format!("invented-{n:012}")).await;
+        if last == StatusCode::FORBIDDEN {
+            break;
+        }
+    }
+    assert_eq!(
+        last,
+        StatusCode::FORBIDDEN,
+        "the shared ceiling bans the address"
+    );
+    let bans = w
+        .call("GET", "/admin/monitor/bans", Some(&admin), None, None)
+        .await;
+    assert_eq!(bans.body["bans"][0]["subject"], venue);
+    let bad = w
+        .call(
+            "GET",
+            "/admin/monitor/addresses/not-an-ip",
+            Some(&admin),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}

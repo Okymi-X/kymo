@@ -1,9 +1,10 @@
 # Memory
 
 ## Current state
-- 2026-12-06: main is 5 task merges ahead of origin/main, not pushed: T-035 bundles, T-036 docs contract, T-037 lab host resync, T-038 database load, T-039 built-in HTTPS and local DNS. Next candidates: VPN DNS push design, DNS over TCP.
+- 2026-12-06: main is 6 task merges ahead of origin/main, not pushed: T-035 bundles, T-036 docs contract, T-037 lab host resync, T-038 database load, T-039 built-in HTTPS and local DNS. Next candidates: VPN DNS push design, DNS over TCP.
 
 ## Decisions
+- 2026-12-06 T-040: a client-chosen device id (`x-kymo-device`) only splits counting buckets; it never protects from a ban by itself. Personal buckets (account or address plus device) only throttle; the shared address bucket at 10x the limit is the only one that bans an address.
 - 2026-12-06 T-039: HTTPS is built into kymo-server (files or a local authority) and a small DNS responder serves the event domain; public domains with ACME stay with Caddy (user decision). The local authority is name-constrained to `KYMO_DOMAIN` and HSTS is off by default in local mode so players can still fetch `/ca.crt` before trusting it.
 - 2026-10-23: Decisions: Rust (Axum + SQLx) backend, React frontend, SQLite default, v1 scope is knockout core only. Inspired by evroon/bracket.
 - Engine: matches use next_win/next_lose pointers; byes are Slot::Bye and auto-resolve; grand reset is void (Bye,Bye) unless the losers champion wins the grand final. set_result/clear_result work on a clone, so errors leave the bracket untouched.

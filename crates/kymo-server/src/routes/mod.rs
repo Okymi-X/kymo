@@ -327,6 +327,7 @@ pub fn router(state: AppState) -> Router {
             get(monitor::list_bans).post(monitor::create_ban),
         )
         .route("/admin/monitor/bans/{id}", delete(monitor::lift_ban))
+        .route("/admin/monitor/addresses/{ip}", get(monitor::address_use))
         .route("/admin/monitor/audit", get(monitor::audit))
         .route("/admin/monitor/series", get(monitor::series))
         .route("/admin/monitor/hot", get(monitor::hot))

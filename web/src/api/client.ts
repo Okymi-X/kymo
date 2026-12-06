@@ -1,4 +1,5 @@
 import { useMemo, useSyncExternalStore } from 'react'
+import { deviceId } from '../lib/device'
 import type { ApiToken, LadderLine, LadderSeries, PendingReport, ReportInfo, Webhook, Appearance, LogEvent, Format, Seeding, Side, Tournament } from './types'
 
 const BASE = '/api/v1'
@@ -172,10 +173,16 @@ const REQUEST_TIMEOUT_MS = 45_000
 const SLOW_TIMEOUT_MS = 300_000
 const SLOW = /\/(ops\/backups|demo|import|code(\/test)?|instance(\/restart)?|labs\/\d+\/test)$|\/events\/import/
 
-export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = {}
+/** Headers every API call carries: the session, when there is one, and this browser's id. */
+export function baseHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { 'x-kymo-device': deviceId() }
   const token = session.token()
   if (token) headers.authorization = `Bearer ${token}`
+  return headers
+}
+
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers = baseHeaders()
   if (body !== undefined) headers['content-type'] = 'application/json'
   let res: Response
   try {

@@ -1468,3 +1468,14 @@ export interface StopManyResult {
   skipped: number
   failed: { id: number; error: string }[]
 }
+
+/** Who used one address in the last day (GET /admin/monitor/addresses/{ip}). */
+export interface AddressUse {
+  ip: string
+  since: number
+  accounts: number
+  devices: number
+  requests: number
+  /** More than one account or browser: an address ban would block all of them. */
+  shared: boolean
+}

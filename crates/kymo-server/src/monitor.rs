@@ -173,10 +173,15 @@ enum Verdict {
     },
 }
 
+/// The random id the web app keeps per browser, so callers sharing one public address are
+/// told apart (see `kymo_monitor::client`).
+pub const DEVICE_HEADER: &str = "x-kymo-device";
+
 async fn gate(
     state: &AppState,
     ip: std::net::IpAddr,
     user_id: Option<i64>,
+    device: Option<&str>,
     method: &str,
     route: &str,
     now: i64,
@@ -209,36 +214,31 @@ async fn gate(
             .cloned()
             .collect();
         let mut verdict = Verdict::Pass;
-        for rule in rules {
-            let subject = match rule.scope {
-                Scope::Ip => Some(ip_text.clone()),
-                Scope::User => user_id.map(|id| id.to_string()),
-            };
-            let Some(subject) = subject else { continue };
-            // An address we cannot tell apart from every other caller is never banned, so
-            // it is judged by a rule that only throttles. Banning would reset the counters
-            // and let the next request through.
-            let rule = if rule.scope == Scope::Ip && ip.is_unspecified() {
-                Rule {
-                    strikes_to_ban: None,
-                    ..rule
-                }
-            } else {
-                rule
-            };
-            match inner.limiter.check(&rule, &subject, now) {
-                Decision::Allow => {}
-                Decision::Throttle { retry_after_secs } => {
-                    verdict = Verdict::Throttle(retry_after_secs);
-                    break;
-                }
-                Decision::Ban { duration_secs } => {
-                    verdict = Verdict::Ban {
-                        rule,
-                        subject,
-                        duration_secs,
-                    };
-                    break;
+        let client = kymo_monitor::Client {
+            ip: &ip_text,
+            ip_unknown: ip.is_unspecified(),
+            user_id,
+            device,
+        };
+        'rules: for rule in rules {
+            for (rule, subject) in kymo_monitor::buckets(&rule, client) {
+                match inner.limiter.check(&rule, &subject, now) {
+                    Decision::Allow => {}
+                    Decision::Throttle { retry_after_secs } => {
+                        verdict = Verdict::Throttle(retry_after_secs);
+                        break 'rules;
+                    }
+                    Decision::Ban { duration_secs } => {
+                        verdict = Verdict::Ban {
+                            subject: match rule.scope {
+                                Scope::Ip => kymo_monitor::banned_address(&subject).to_owned(),
+                                Scope::User => subject,
+                            },
+                            rule,
+                            duration_secs,
+                        };
+                        break 'rules;
+                    }
                 }
             }
         }
@@ -373,11 +373,20 @@ pub async fn layer(State(state): State<AppState>, request: Request, next: Next) 
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::to_owned);
     let (user_id, staff) = identify(&state, secret).await;
+    let device: Option<String> = kymo_monitor::device_id(
+        request
+            .headers()
+            .get(DEVICE_HEADER)
+            .and_then(|v| v.to_str().ok()),
+    )
+    .map(str::to_owned);
 
     let blocked = if staff {
         None
     } else {
-        gate(&state, ip, user_id, &method, &route, now).await.err()
+        gate(&state, ip, user_id, device.as_deref(), &method, &route, now)
+            .await
+            .err()
     };
     let response = match blocked {
         Some(error) => error.into_response(),
@@ -410,6 +419,7 @@ pub async fn layer(State(state): State<AppState>, request: Request, next: Next) 
                 query,
                 ua,
                 staff,
+                device: device.unwrap_or_default(),
             },
         );
     }

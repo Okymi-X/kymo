@@ -20,11 +20,30 @@ use sqlx::SqlitePool;
 use tokio::sync::broadcast;
 
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
+/// Failed sign ins one browser (or one address that sends no device id) may make a minute.
 const MAX_FAILURES: usize = 5;
+/// Failed sign ins one address may make a minute across all its browsers: a venue behind one
+/// NAT has room for many typos, a script that invents device ids still meets a limit.
+const MAX_SHARED_FAILURES: usize = 50;
 const MAX_TRACKED_CLIENTS: usize = 10_000;
 const MAX_TRACKED_PARTICIPANTS: usize = 100_000;
 
 type RateKey = (i64, i64);
+
+/// A failed sign in counter: one browser on an address (`Some(device)`), a caller with no
+/// device id (`None`), or the whole address (`Shared`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum FailureKey {
+    Own(IpAddr, Option<String>),
+    Shared(IpAddr),
+}
+
+fn failure_keys(client: &crate::auth::LoginClient) -> (FailureKey, FailureKey) {
+    (
+        FailureKey::Own(client.ip, client.device.clone()),
+        FailureKey::Shared(client.ip),
+    )
+}
 
 /// The container platform and the rules around it. Absent when instances are not enabled.
 #[derive(Clone)]
@@ -72,7 +91,7 @@ pub struct AppState {
     pub write_lock: Arc<tokio::sync::Mutex<()>>,
     admin_hash: Arc<String>,
     clock: Clock,
-    failures: Arc<Mutex<HashMap<IpAddr, VecDeque<Instant>>>>,
+    failures: Arc<Mutex<HashMap<FailureKey, VecDeque<Instant>>>>,
     /// Flag submission limiter per (event, scoring participant). Lost on restart, which only
     /// ever makes it more lenient for a moment.
     rates: Arc<Mutex<HashMap<RateKey, RateState>>>,
@@ -258,37 +277,45 @@ impl AppState {
         .unwrap_or(false)
     }
 
-    /// True while this client has too many recent failed sign ins. Each client address has
-    /// its own budget, so one caller cannot lock the organizer out. Behind a reverse proxy
-    /// every client shares the proxy address, which makes the budget global again.
-    pub fn login_blocked(&self, client: IpAddr) -> bool {
+    /// True while this caller has too many recent failed sign ins: their own browser's budget,
+    /// or their whole address's much larger one. One caller cannot lock out the organizer or the
+    /// other people behind the same address.
+    pub fn login_blocked(&self, client: &crate::auth::LoginClient) -> bool {
         let mut all = self.failures.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(failures) = all.get_mut(&client) else {
-            return false;
+        let mut recent = |key: &FailureKey| -> usize {
+            let Some(failures) = all.get_mut(key) else {
+                return 0;
+            };
+            while failures
+                .front()
+                .is_some_and(|at| at.elapsed() > FAILURE_WINDOW)
+            {
+                failures.pop_front();
+            }
+            let n = failures.len();
+            if n == 0 {
+                all.remove(key);
+            }
+            n
         };
-        while failures
-            .front()
-            .is_some_and(|at| at.elapsed() > FAILURE_WINDOW)
-        {
-            failures.pop_front();
-        }
-        if failures.is_empty() {
-            all.remove(&client);
-            return false;
-        }
-        failures.len() >= MAX_FAILURES
+        let (own, shared) = failure_keys(client);
+        recent(&own) >= MAX_FAILURES || recent(&shared) >= MAX_SHARED_FAILURES
     }
 
-    pub fn record_login(&self, client: IpAddr, success: bool) {
+    /// A success clears only the caller's own count: the address's count stays, so one good
+    /// account cannot be used to reset the budget of guesses from the same address.
+    pub fn record_login(&self, client: &crate::auth::LoginClient, success: bool) {
         let mut all = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+        let (own, shared) = failure_keys(client);
         if success {
-            all.remove(&client);
+            all.remove(&own);
             return;
         }
-        if all.len() >= MAX_TRACKED_CLIENTS && !all.contains_key(&client) {
+        if all.len() >= MAX_TRACKED_CLIENTS && !all.contains_key(&own) {
             all.clear();
         }
-        all.entry(client).or_default().push_back(Instant::now());
+        all.entry(own).or_default().push_back(Instant::now());
+        all.entry(shared).or_default().push_back(Instant::now());
     }
 
     /// Records a counted flag attempt for the participant or says how long to wait.

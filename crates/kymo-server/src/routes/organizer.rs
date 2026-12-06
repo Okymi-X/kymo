@@ -7,7 +7,7 @@ use axum::extract::State;
 use kymo_core::{Permission, Role};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::ClientIp;
+use crate::auth::LoginClient;
 use crate::error::ApiError;
 use crate::monitor_store;
 use crate::passwords;
@@ -35,16 +35,16 @@ pub struct OrganizerSession {
 
 pub async fn login(
     State(state): State<AppState>,
-    ClientIp(client): ClientIp,
+    client: LoginClient,
     Json(body): Json<OrganizerLoginBody>,
 ) -> Result<Json<OrganizerSession>, ApiError> {
-    if state.login_blocked(client) {
+    if state.login_blocked(&client) {
         return Err(ApiError::TooManyRequests);
     }
     let username = body.username.trim();
     let (token, role, name, user_id) = if username.is_empty() {
         let ok = state.verify_password(body.password).await;
-        state.record_login(client, ok);
+        state.record_login(&client, ok);
         if !ok {
             return Err(ApiError::Unauthorized);
         }
@@ -58,19 +58,19 @@ pub async fn login(
             .map_or_else(|| state.decoy_hash(), |u| u.password_hash.clone());
         let matches = passwords::verify(hash, body.password).await;
         let user = users::UserOut::try_from(found.filter(|_| matches).ok_or_else(|| {
-            state.record_login(client, false);
+            state.record_login(&client, false);
             ApiError::Unauthorized
         })?)?;
         // A banned account and a player account look the same as a wrong password.
         if user.banned || matches!(user.role, Role::Player | Role::Visitor) {
-            state.record_login(client, false);
+            state.record_login(&client, false);
             return Err(ApiError::Unauthorized);
         }
-        state.record_login(client, true);
+        state.record_login(&client, true);
         let token = tokens::issue_user(&state.pool, user.id).await?;
         (token, user.role, Some(user.username), Some(user.id))
     };
-    let ip = client.to_string();
+    let ip = client.ip.to_string();
     monitor_store::audit_from(
         &state.pool,
         state.now(),

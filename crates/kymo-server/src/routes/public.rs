@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
-use crate::auth::{ClientIp, MaybeCaller};
+use crate::auth::{LoginClient, MaybeCaller};
 use crate::db::{self, Tournament};
 use crate::error::ApiError;
 use crate::events::{self, Event as LogEvent};
@@ -31,14 +31,14 @@ pub struct LoginOut {
 
 pub async fn login(
     State(state): State<AppState>,
-    ClientIp(client): ClientIp,
+    client: LoginClient,
     Json(body): Json<LoginBody>,
 ) -> Result<Json<LoginOut>, ApiError> {
-    if state.login_blocked(client) {
+    if state.login_blocked(&client) {
         return Err(ApiError::TooManyRequests);
     }
     let ok = state.verify_password(body.password).await;
-    state.record_login(client, ok);
+    state.record_login(&client, ok);
     if !ok {
         return Err(ApiError::Unauthorized);
     }

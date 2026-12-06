@@ -1,6 +1,7 @@
-import { ApiError, request, session } from './client'
+import { ApiError, baseHeaders, request } from './client'
 import type { ChallengeSettings, Tournament } from './types'
 import type {
+  AddressUse,
   SiemEvent,
   SiemOverview,
   AdminChallenge,
@@ -99,8 +100,7 @@ export function query(params: Record<string, string | number | boolean | undefin
 
 /** Fetches a file that needs the session (the server wants a bearer token) and saves it. */
 export async function downloadFile(path: string, fallbackName: string, method: 'GET' | 'POST' = 'GET'): Promise<void> {
-  const token = session.token()
-  const res = await fetch(BASE + path, { method, headers: token ? { authorization: `Bearer ${token}` } : {} })
+  const res = await fetch(BASE + path, { method, headers: baseHeaders() })
   if (!res.ok) {
     const data: unknown = await res.json().catch(() => null)
     throw new ApiError(res.status, (data as { error?: string } | null)?.error ?? 'Download failed')
@@ -120,8 +120,7 @@ export async function downloadFile(path: string, fallbackName: string, method: '
 /** A virtual machine's console as an image the page can show: fetched with the session, because an
  *  image tag cannot send it. The caller revokes the address when done. */
 export async function fetchImage(path: string): Promise<string> {
-  const token = session.token()
-  const res = await fetch(BASE + path, { headers: token ? { authorization: `Bearer ${token}` } : {} })
+  const res = await fetch(BASE + path, { headers: baseHeaders() })
   if (!res.ok) {
     const data: unknown = await res.json().catch(() => null)
     throw new ApiError(res.status, (data as { error?: string } | null)?.error ?? 'Could not load the image')
@@ -131,8 +130,7 @@ export async function fetchImage(path: string): Promise<string> {
 
 /** A plain text answer, such as the organizer's preview of a template file. */
 async function fetchText(path: string): Promise<string> {
-  const token = session.token()
-  const res = await fetch(BASE + path, { headers: token ? { authorization: `Bearer ${token}` } : {} })
+  const res = await fetch(BASE + path, { headers: baseHeaders() })
   if (!res.ok) {
     const data: unknown = await res.json().catch(() => null)
     throw new ApiError(res.status, (data as { error?: string } | null)?.error ?? 'Could not load the preview')
@@ -371,6 +369,7 @@ export const platform = {
   createBan: (body: { kind: 'ip' | 'user'; subject?: string; username?: string; reason: string; duration_secs?: number }) =>
     request<Ban>('POST', '/admin/monitor/bans', body),
   liftBan: (id: number) => request<Ban>('DELETE', `/admin/monitor/bans/${id}`),
+  addressUse: (ip: string) => request<AddressUse>('GET', `/admin/monitor/addresses/${encodeURIComponent(ip)}`),
   audit: (params: { page?: number; action?: string; q?: string; per_page?: number }) => request<AuditPage>('GET', `/admin/monitor/audit${query({ per_page: 25, ...params })}`),
 
   // operations
