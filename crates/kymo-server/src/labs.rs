@@ -279,6 +279,13 @@ async fn check_row(state: &AppState, row: &LabHostRow) {
     let health = client.health().await;
     let error = health.as_ref().err().map(|e| e.to_string());
     let _ = lab_store::record_check(&state.pool, row.id, state.now(), error.as_deref()).await;
+    if row.last_error.is_some() && health.is_ok() {
+        let settled = crate::instances::resync_lab_host(state, row.id).await;
+        tracing::info!(
+            "lab host {} answers again; {settled} run(s) settled",
+            row.id
+        );
+    }
     if let Ok(h) = &health {
         let _ = lab_store::record_vpn(&state.pool, row.id, h.vpn.as_ref(), h.vpn_only).await;
         let _ = lab_store::record_health(&state.pool, row.id, h).await;

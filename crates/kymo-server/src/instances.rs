@@ -940,6 +940,33 @@ async fn reap_inner(state: &AppState) -> Result<usize, ApiError> {
     Ok(ended)
 }
 
+/// A lab host answers again after failing its health check. Every live run on it is asked about
+/// at once, so a run whose instance went away with the host (a reboot, a crash) ends now instead
+/// of when its player next looks, and the player can start again. Containers the platform ended
+/// while the host was away are removed by the orphan pass. Returns how many runs ended.
+pub async fn resync_lab_host(state: &AppState, lab_host_id: i64) -> usize {
+    let Ok(setup) = setup(state) else {
+        return 0;
+    };
+    let rows = match store::live_on(&state.pool, Some(lab_host_id)).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::warn!("resync of lab host {lab_host_id}: {e:?}");
+            return 0;
+        }
+    };
+    let mut settled = 0;
+    for row in rows {
+        let id = row.id;
+        match refresh(state, setup, row).await {
+            Ok(r) if r.state != "running" && r.state != "starting" => settled += 1,
+            Ok(_) => {}
+            Err(e) => tracing::warn!("resync of instance {id}: {e:?}"),
+        }
+    }
+    settled
+}
+
 /// Containers a runtime has that no live run owns: left behind by a crash, or started and then
 /// forgotten. Looked for on this machine and on every lab host. The platform decides what should
 /// run; a run's row exists before its container does, so one being created is never an orphan.
@@ -969,10 +996,9 @@ async fn remove_orphans(state: &AppState, setup: &InstanceSetup) -> Result<usize
         };
         let owned = crate::run_tag::owned(
             &tag,
-            store::live(&state.pool)
+            store::live_on(&state.pool, place)
                 .await?
                 .iter()
-                .filter(|r| r.lab_host_id == place)
                 .map(|r| r.id),
         );
         // Only this platform's own instances: another platform sharing the lab host or the
