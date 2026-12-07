@@ -9,6 +9,14 @@ describe('describeUnavailable', () => {
     expect(d?.detail).toContain('Dakar')
   })
 
+  it('keeps the lab host name and the network error out of what the player reads', () => {
+    const d = describeUnavailable(
+      new ApiError(503, 'the lab host Saint Louis - Lab 1 did not answer: the container platform is unavailable: cannot connect to the lab host (No route to host (os error 113))'),
+    )
+    expect(d?.title).toBe('Lab server not responding')
+    expect(`${d?.title} ${d?.body}`).not.toMatch(/Saint Louis|os error|route to host/i)
+  })
+
   it('says instances are not on yet when the platform has none set up', () => {
     expect(describeUnavailable(new ApiError(503, 'instances are not enabled on this server'))?.title).toBe('Instances are not available yet')
   })

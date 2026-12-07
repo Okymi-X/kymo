@@ -6,6 +6,7 @@ import type { InstanceView } from '../../api/platformTypes'
 import { countdown } from '../../lib/platform'
 import { describeUnavailable } from '../../lib/unavailable'
 import { Button, ErrorText } from '../ui'
+import { useToast } from '../notices/toastContext'
 import { CopyButton, useNow } from './bits'
 
 const failureText: Record<string, string> = {
@@ -43,6 +44,9 @@ interface Props {
   labHost?: number | null
 }
 
+/** An error worth printing under the buttons: not one the toast already said in friendlier words. */
+const own = (error: unknown) => (describeUnavailable(error) ? null : error)
+
 /** Start, restart and stop the player's own container for one challenge, and say honestly what state it is in. */
 export function InstancePanel({ slug, challengeId, open, vpn = false, labHost = null }: Props) {
   const client = useQueryClient()
@@ -66,10 +70,17 @@ export function InstancePanel({ slug, challengeId, open, vpn = false, labHost = 
   }
   // A refused call (409: already starting, cooldown) says nothing about the current state:
   // read it again rather than keep what the screen showed before.
-  const reread = () => void client.invalidateQueries({ queryKey: key })
-  const start = useMutation({ mutationFn: () => platform.startInstance(slug, challengeId), onSuccess: set, onError: reread })
-  const restart = useMutation({ mutationFn: () => platform.restartInstance(slug, challengeId), onSuccess: set, onError: reread })
-  const stop = useMutation({ mutationFn: () => platform.stopInstance(slug, challengeId), onSuccess: set, onError: reread })
+  const toast = useToast()
+  // When the server behind the instances cannot be reached, the player gets a short, friendly toast and nothing else: the
+  // lab host's name and the network error are for the organizers, who find them in the lab host's page and the logs.
+  const refused = (error: unknown) => {
+    void client.invalidateQueries({ queryKey: key })
+    const down = describeUnavailable(error)
+    if (down) toast.show({ severity: 'warning', title: down.title, body: down.body })
+  }
+  const start = useMutation({ mutationFn: () => platform.startInstance(slug, challengeId), onSuccess: set, onError: refused })
+  const restart = useMutation({ mutationFn: () => platform.restartInstance(slug, challengeId), onSuccess: set, onError: refused })
+  const stop = useMutation({ mutationFn: () => platform.stopInstance(slug, challengeId), onSuccess: set, onError: refused })
   const busy = start.isPending || restart.isPending || stop.isPending
   const now = useNow()
   const view = q.data
@@ -94,7 +105,6 @@ export function InstancePanel({ slug, challengeId, open, vpn = false, labHost = 
             <Loader2 size={12} aria-hidden="true" className="animate-spin" /> Checking again every few seconds
           </span>
         </div>
-        {down.detail && <p className="text-xs text-muted">{down.detail}</p>}
       </div>
     )
   }
@@ -220,7 +230,7 @@ export function InstancePanel({ slug, challengeId, open, vpn = false, labHost = 
           </Button>
         )}
       </div>
-      <ErrorText error={start.error ?? restart.error ?? stop.error} />
+      <ErrorText error={own(start.error ?? restart.error ?? stop.error)} />
     </section>
   )
 }
