@@ -41,9 +41,11 @@ const ECS_VERSION: &str = "8.11.0";
 /// An alert keeps at most this many evidence items in its event.
 const MAX_EVIDENCE: usize = 20;
 pub const FILE_ENV: &str = "KYMO_SIEM_FILE";
+/// The route a collector polls: its own successful requests are not part of the record.
+const FEED_ROUTE: &str = "/api/v1/siem/events";
 pub const REQUESTS_ENV: &str = "KYMO_SIEM_REQUESTS";
 pub const FILE_MAX_ENV: &str = "KYMO_SIEM_FILE_MAX_MB";
-const DEFAULT_FILE_MAX_MB: u64 = 100;
+const DEFAULT_FILE_MAX_MB: u64 = 1000;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -51,9 +53,11 @@ pub enum RequestMode {
     /// No request: only audit entries, bans and alerts.
     Off,
     /// Requests answered with a 4xx or 5xx status.
-    #[default]
     Errors,
-    /// Every request, which is a lot on a busy event.
+    /// Every request: the default, so an investigation after an event has the whole record. It is
+    /// a lot on a busy event (100 to 150 MB an hour at 100 requests a second), hence the
+    /// 1000 MB default file size.
+    #[default]
     All,
 }
 
@@ -446,7 +450,11 @@ async fn read(
             let last = rows.last().map(|r| r.id);
             docs.extend(
                 rows.into_iter()
-                    .filter(|r| requests == RequestMode::All || r.status >= 400)
+                    // With every request shipped, the collector's own successful polls would be
+                    // shipped back to it on the next poll, one line per poll, forever.
+                    .filter(|r| {
+                        r.status >= 400 || (requests == RequestMode::All && r.route != FEED_ROUTE)
+                    })
                     .map(|r| request_doc(tag, r)),
             );
             last
@@ -1265,6 +1273,6 @@ mod tests {
         assert_eq!(RequestMode::parse("errors"), Some(RequestMode::Errors));
         assert_eq!(RequestMode::parse(" all "), Some(RequestMode::All));
         assert_eq!(RequestMode::parse("some"), None);
-        assert_eq!(RequestMode::default(), RequestMode::Errors);
+        assert_eq!(RequestMode::default(), RequestMode::All);
     }
 }

@@ -167,9 +167,9 @@ async fn a_siem_polls_the_feed_with_its_own_token_and_nothing_else() {
     assert_eq!(status, StatusCode::OK, "{page}");
     let seen = actions(&page["events"]);
     assert!(seen.contains(&"ban_created".to_owned()), "{seen:?}");
-    // Requests: only the failed one by default. The 401s the feed itself answered above are
-    // in the log too, from the test's own address.
-    assert_eq!(requests_from(&page["events"], "203.0.113.7"), [401]);
+    // Requests: every one by default, the answered and the refused. The 401s the feed itself
+    // answered above are in the log too, from the test's own address.
+    assert_eq!(requests_from(&page["events"], "203.0.113.7"), [200, 401]);
     let ban = page["events"]
         .as_array()
         .unwrap()
@@ -185,7 +185,11 @@ async fn a_siem_polls_the_feed_with_its_own_token_and_nothing_else() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e["event"]["action"] == "http_request" && e["source"]["ip"] == "203.0.113.7")
+        .find(|e| {
+            e["event"]["action"] == "http_request"
+                && e["source"]["ip"] == "203.0.113.7"
+                && e["http"]["response"]["status_code"] == 401
+        })
         .unwrap();
     assert_eq!(failed["http"]["response"]["status_code"], 401);
     assert_eq!(failed["event"]["outcome"], "failure");
@@ -215,11 +219,15 @@ async fn a_siem_polls_the_feed_with_its_own_token_and_nothing_else() {
     assert!(again.to_string().contains("203.0.113.8"));
     assert!(!again.to_string().contains("203.0.113.7\""), "{again}");
 
-    // All requests on demand; a malformed cursor is refused.
+    // All requests by default, only the failed ones on demand; a malformed cursor is refused.
     let (_, all) = w
         .call("GET", "/siem/events?requests=all", Some(&token), None)
         .await;
     assert_eq!(requests_from(&all["events"], "203.0.113.7"), [200, 401]);
+    let (_, errors) = w
+        .call("GET", "/siem/events?requests=errors", Some(&token), None)
+        .await;
+    assert_eq!(requests_from(&errors["events"], "203.0.113.7"), [401]);
     let (status, _) = w
         .call("GET", "/siem/events?after=1.2.x.4", Some(&token), None)
         .await;

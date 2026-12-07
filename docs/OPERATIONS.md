@@ -37,8 +37,8 @@ Two ways to collect, use either or both:
 
 1. **A JSON lines file** on the Kymo server, read by a Wazuh agent or Filebeat.
    - `KYMO_SIEM_FILE=/var/log/kymo/siem.json` turns it on (the folder must exist and be writable by Kymo; the file is written with mode 0640).
-   - `KYMO_SIEM_REQUESTS=off|errors|all` (default `errors`) chooses which requests go in. `all` is a lot on a busy event.
-   - `KYMO_SIEM_FILE_MAX_MB` (default 100; with `all` requests on a busy event use 1000 or more, as the file gets 100 to 150 MB an hour at 100 requests a second): past this size the file moves to `siem.json.1` (one old file kept), which both agents follow.
+   - `KYMO_SIEM_REQUESTS=off|errors|all` (default `all`) chooses which requests go in. `all` is a lot on a busy event (100 to 150 MB an hour at 100 requests a second); set `errors` to keep only the 4xx and 5xx ones, or `off` for none.
+   - `KYMO_SIEM_FILE_MAX_MB` (default 1000; lower it if you set `errors` and the disk is small): past this size the file moves to `siem.json.1` (one old file kept), which both agents follow.
    - The writer keeps its place in the database: after a restart, or a full disk, it carries on where it stopped.
 2. **The event feed** `GET /api/v1/siem/events?after=<next>&limit=500&requests=errors`, for a SIEM that polls (Filebeat or Elastic Agent with the httpjson input). Make its token in **Operations > SIEM**: it reads this feed and nothing else, it is shown once, and making a new one revokes the old one. Each page returns `events`, `next` (give it back as `after`) and `more` (true when a full page came back, so ask again at once). Without `after` the feed starts at the oldest event Kymo still keeps (request logs are kept 7 days).
 
