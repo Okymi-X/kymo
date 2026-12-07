@@ -30,22 +30,64 @@ use axum::http::{HeaderName, HeaderValue};
 use axum::middleware;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{MethodRouter, delete, get, post, put};
 use tower_http::trace::TraceLayer;
 
 use crate::error::ApiError;
 use crate::state::AppState;
 
+/// The most a player's ordinary request may carry: a flag, a sign in, a team name, a profile edit.
+/// Nothing a player sends there comes near it, and a body past it is refused before it is read.
+/// Code submissions have their own, larger limit; the organizers' uploads and imports keep theirs.
+pub const PLAYER_BODY_LIMIT: usize = 16 * 1024;
+/// A code submission is at most 64 KB of source; escaped inside JSON it can take twice that.
+const CODE_BODY_LIMIT: usize = 160 * 1024;
+/// How long a flag, a sign in or a hint may take before the player is told the server is busy.
+const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A route whose body is small.
+fn small<S>(route: MethodRouter<S>) -> MethodRouter<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    route.layer(DefaultBodyLimit::max(PLAYER_BODY_LIMIT))
+}
+
+/// A small route that also answers within `ANSWER_WITHIN`, or says the server is busy. The work is
+/// not cancelled when the time is up: it finishes in the background, so a flag that was being
+/// counted is still counted and the player is only told to look before trying again.
+fn answered<S>(route: MethodRouter<S>) -> MethodRouter<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    small(route).layer(middleware::from_fn(within_limit))
+}
+
+async fn within_limit(req: Request, next: Next) -> Response {
+    let work = tokio::spawn(next.run(req));
+    match tokio::time::timeout(ANSWER_WITHIN, work).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(_)) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err(_) => {
+            tracing::warn!("a request took longer than {ANSWER_WITHIN:?}; it keeps running");
+            ApiError::Unavailable(
+                "the server is busy and did not answer in time. What you sent may still be counted: look at the page before sending it again".into(),
+            )
+            .into_response()
+        }
+    }
+}
+
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
-        .route("/auth/login", post(public::login))
-        .route("/auth/logout", post(public::logout))
+        .route("/auth/login", answered(post(public::login)))
+        .route("/auth/logout", small(post(public::logout)))
         .route("/auth/me", get(public::me))
         .route("/registration", get(players::registration_status))
-        .route("/auth/register", post(players::register))
-        .route("/auth/player-login", post(players::player_login))
-        .route("/admin/auth/login", post(organizer::login))
-        .route("/me", get(players::me).put(players::update_me))
+        .route("/auth/register", answered(post(players::register)))
+        .route("/auth/player-login", answered(post(players::player_login)))
+        .route("/admin/auth/login", answered(post(organizer::login)))
+        .route("/me", small(get(players::me).put(players::update_me)))
         .route("/me/notices", get(notices::list))
         .route("/me/notices/unread-count", get(notices::unread_count))
         .route("/me/notices/stream", get(notices::stream))
@@ -63,14 +105,17 @@ pub fn router(state: AppState) -> Router {
         .route("/events/{slug}", get(events::show))
         .route(
             "/events/{slug}/register",
-            post(events::register).delete(events::unregister),
+            small(post(events::register).delete(events::unregister)),
         )
-        .route("/teams", post(teams::create))
+        .route("/teams", small(post(teams::create)))
         .route("/teams/mine", get(teams::mine))
-        .route("/teams/join", post(teams::join))
+        .route("/teams/join", small(post(teams::join)))
         .route("/teams/{id}", get(teams::show))
-        .route("/teams/{id}/leave", post(teams::leave))
-        .route("/teams/{id}/invite-code/rotate", post(teams::rotate_code))
+        .route("/teams/{id}/leave", small(post(teams::leave)))
+        .route(
+            "/teams/{id}/invite-code/rotate",
+            small(post(teams::rotate_code)),
+        )
         .route("/teams/{id}/members/{user_id}", delete(teams::kick))
         .route(
             "/admin/events",
@@ -209,17 +254,20 @@ pub fn router(state: AppState) -> Router {
         .route("/events/{slug}/challenges", get(challenges::list))
         .route(
             "/events/{slug}/challenges/{id}/submit",
-            post(challenges::submit),
+            answered(post(challenges::submit)),
         )
         .route(
             "/events/{slug}/challenges/{id}/items/{item_id}/submit",
-            post(challenges::submit_item),
+            answered(post(challenges::submit_item)),
         )
         .route(
             "/events/{slug}/challenges/{id}/hints/{hint_id}/unlock",
-            post(challenges::unlock_hint),
+            answered(post(challenges::unlock_hint)),
         )
-        .route("/events/{slug}/challenges/{id}/code", post(code::run))
+        .route(
+            "/events/{slug}/challenges/{id}/code",
+            post(code::run).layer(DefaultBodyLimit::max(CODE_BODY_LIMIT)),
+        )
         .route("/admin/challenges/{id}/code", put(code::put_config))
         .route("/admin/challenges/{id}/code/test", post(code::test_run))
         .route(
@@ -228,13 +276,15 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/events/{slug}/challenges/{id}/instance",
-            get(instances::show)
-                .post(instances::start)
-                .delete(instances::stop),
+            small(
+                get(instances::show)
+                    .post(instances::start)
+                    .delete(instances::stop),
+            ),
         )
         .route(
             "/events/{slug}/challenges/{id}/instance/restart",
-            post(instances::restart),
+            small(post(instances::restart)),
         )
         .route("/events/{slug}/instances", get(instances::list))
         .route("/admin/events/{id}/instances", get(instances::admin_list))
@@ -252,7 +302,7 @@ pub fn router(state: AppState) -> Router {
         .route("/vpn", get(vpn::status))
         .route("/vpn/connection", get(vpn::connection))
         .route("/me/instance", get(instances::mine))
-        .route("/vpn/profile", post(vpn::profile))
+        .route("/vpn/profile", small(post(vpn::profile)))
         .route("/admin/labs", get(labs::list).post(labs::create))
         .route("/admin/labs/{id}", put(labs::update).delete(labs::delete))
         .route("/admin/labs/{id}/test", post(labs::test))
@@ -281,7 +331,10 @@ pub fn router(state: AppState) -> Router {
         .route("/admin/monitor/labs", get(labs::monitor_list))
         .route("/admin/labs/{id}/health-history", get(labs::health_history))
         .route("/events/{slug}/lab-hosts", get(instances::lab_view))
-        .route("/events/{slug}/lab-host", post(instances::lab_switch))
+        .route(
+            "/events/{slug}/lab-host",
+            small(post(instances::lab_switch)),
+        )
         .route("/admin/vpn", get(vpn::admin_status))
         .route("/admin/vpn/sync", post(vpn::admin_sync))
         .route("/admin/vpn/clients/{user_id}", delete(vpn::admin_revoke))
