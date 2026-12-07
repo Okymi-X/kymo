@@ -121,7 +121,14 @@ pub async fn start(
         &outcome,
     )
     .await;
-    Ok((StatusCode::CREATED, Json(outcome?)))
+    let shown = outcome?;
+    // The run the player already had is not a new one.
+    let status = if shown["resumed"] == true {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(shown)))
 }
 
 pub async fn restart(
@@ -177,17 +184,30 @@ pub struct AdminListQuery {
     pub to: Option<i64>,
     /// A player, team, challenge or run number.
     pub q: Option<String>,
-    pub limit: Option<i64>,
+    /// Only runs that read as this state.
+    pub state: Option<String>,
+    /// From 1.
+    pub page: Option<i64>,
+    pub per_page: Option<i64>,
 }
 
+/// Runs an admin page holds when it does not say, and the most it may ask for.
+const ADMIN_PAGE: i64 = 50;
+const ADMIN_PAGE_MAX: i64 = 100;
+
 impl AdminListQuery {
-    fn search(&self) -> instance_store::Search {
+    fn search(&self, now: i64) -> instance_store::Search {
+        let per_page = self.per_page.unwrap_or(ADMIN_PAGE).clamp(1, ADMIN_PAGE_MAX);
+        let page = self.page.unwrap_or(1).max(1);
         instance_store::Search {
             live_only: self.live,
             from: self.from,
             to: self.to,
             text: self.q.clone(),
-            limit: self.limit.unwrap_or(500),
+            state: self.state.clone(),
+            now,
+            limit: per_page,
+            offset: (page - 1).saturating_mul(per_page),
         }
     }
 }
@@ -199,32 +219,25 @@ pub async fn admin_list(
     Query(query): Query<AdminListQuery>,
 ) -> Result<Json<Value>, ApiError> {
     event_store::by_id(&state.pool, event_id).await?;
-    let (rows, total) =
-        instance_store::search_for_event(&state.pool, event_id, &query.search()).await?;
     let now = state.now();
+    let search = query.search(now);
+    let found = instance_store::search_for_event(&state.pool, event_id, &search).await?;
+    let (rows, total) = (found.rows, found.total);
     let verify = crate::verify_store::summaries(&state.pool, event_id).await?;
     let mut list: Vec<Value> = Vec::with_capacity(rows.len());
-    for r in &rows {
+    for run in &rows {
+        let r = &run.row;
         let state_name = r
             .record()
             .map(|rec| kymo_instances::effective_state(&rec, now).as_str())
             .unwrap_or("failed");
-        let username: Option<String> = sqlx::query_scalar("SELECT username FROM user WHERE id = ?")
-            .bind(r.user_id)
-            .fetch_optional(&state.pool)
-            .await?;
-        let team: Option<String> = if r.scorer_kind == "team" {
-            sqlx::query_scalar("SELECT name FROM player_team WHERE id = ?")
-                .bind(r.scorer_id)
-                .fetch_optional(&state.pool)
-                .await?
+        let username = &run.username;
+        let team = if r.scorer_kind == "team" {
+            run.team_name.clone()
         } else {
             None
         };
-        let title: Option<String> = sqlx::query_scalar("SELECT title FROM challenge WHERE id = ?")
-            .bind(r.challenge_id)
-            .fetch_optional(&state.pool)
-            .await?;
+        let title = &run.challenge_title;
         // A shared instance belongs to nobody: `username` is who started it, `users` who is on
         // it now (the starter may have left, for example after a solve).
         let users: Vec<String> = if r.scorer_kind == "shared" {
@@ -260,7 +273,13 @@ pub async fn admin_list(
             "verify": verify.get(&r.id).map(crate::verify_store::Summary::to_json),
         }));
     }
-    Ok(Json(json!({ "instances": list, "total": total })))
+    Ok(Json(json!({
+        "instances": list,
+        "total": total,
+        "live_total": found.live,
+        "page": search.offset / search.limit + 1,
+        "per_page": search.limit,
+    })))
 }
 
 /// Which runs to stop at once: the ones picked, or every live run that matches a search.
@@ -297,13 +316,16 @@ pub async fn admin_stop_many(
             from: body.from,
             to: body.to,
             text: body.q.clone(),
+            state: None,
+            now: state.now(),
             limit: 2000,
+            offset: 0,
         };
         instance_store::search_for_event(&state.pool, event_id, &search)
             .await?
-            .0
+            .rows
             .into_iter()
-            .map(|r| r.id)
+            .map(|r| r.row.id)
             .collect()
     } else {
         body.ids.clone()

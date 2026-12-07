@@ -424,16 +424,42 @@ pub struct Search {
     pub to: Option<i64>,
     /// Part of a player or team name, a challenge title, or a run number.
     pub text: Option<String>,
+    /// Only runs that read as this state: starting, running, expired, stopped or failed.
+    pub state: Option<String>,
+    /// The time now (unix seconds): what "expired" is measured against.
+    pub now: i64,
     pub limit: i64,
+    /// Rows to skip, for the next page.
+    pub offset: i64,
 }
 
-/// The runs of an event that match a search, newest first. `total` is how many match before the
-/// limit, so the page can say there are more.
+/// A run with the names the admin list shows, read in the same query as the run itself.
+#[derive(Debug, Clone, FromRow)]
+pub struct AdminRun {
+    #[sqlx(flatten)]
+    pub row: InstanceRow,
+    pub username: Option<String>,
+    pub team_name: Option<String>,
+    pub challenge_title: Option<String>,
+}
+
+/// What a search found: one page of runs, how many match in all, and how many of those the
+/// platform still counts as live (what "stop all active" would stop).
+pub struct Found {
+    pub rows: Vec<AdminRun>,
+    pub total: i64,
+    pub live: i64,
+}
+
+/// The runs of an event that match a search, newest first, one page at a time. `total` is how
+/// many match before the page is cut.
 pub async fn search_for_event(
     pool: &SqlitePool,
     event_id: i64,
     search: &Search,
-) -> Result<(Vec<InstanceRow>, i64), ApiError> {
+) -> Result<Found, ApiError> {
+    // ?7 is the time now and ?8 a state to show: "expired" is a live run past its time, which the
+    // row itself does not say yet.
     const FILTER: &str = "FROM instance i \
         JOIN challenge c ON c.id = i.challenge_id \
         LEFT JOIN user u ON u.id = i.user_id \
@@ -443,7 +469,12 @@ pub async fn search_for_event(
           AND (?3 IS NULL OR i.stopped_at IS NULL OR i.stopped_at >= ?3) \
           AND (?4 IS NULL OR i.started_at <= ?4) \
           AND (?5 IS NULL OR u.username LIKE ?5 ESCAPE '\\' OR t.name LIKE ?5 ESCAPE '\\' \
-               OR c.title LIKE ?5 ESCAPE '\\' OR CAST(i.id AS TEXT) = ?6)";
+               OR c.title LIKE ?5 ESCAPE '\\' OR CAST(i.id AS TEXT) = ?6) \
+          AND (?8 IS NULL \
+               OR (?8 = 'expired' AND ((i.state IN ('starting', 'running') AND i.expires_at <= ?7) \
+                                       OR i.state = 'expired')) \
+               OR (?8 IN ('starting', 'running') AND i.state = ?8 AND i.expires_at > ?7) \
+               OR (?8 NOT IN ('expired', 'starting', 'running') AND i.state = ?8))";
     let text = search
         .text
         .as_deref()
@@ -457,9 +488,16 @@ pub async fn search_for_event(
         format!("%{escaped}%")
     });
     let exact = text.map(|t| t.trim_start_matches('#').to_string());
+    let shown = search
+        .state
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let limit = search.limit.clamp(1, 2000);
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT i.* {FILTER} ORDER BY i.id DESC LIMIT ?7"
+        "SELECT i.*, u.username AS username, t.name AS team_name, c.title AS challenge_title \
+         {FILTER} ORDER BY i.id DESC LIMIT ?9 OFFSET ?10"
     )))
     .bind(event_id)
     .bind(i64::from(search.live_only))
@@ -467,19 +505,37 @@ pub async fn search_for_event(
     .bind(search.to)
     .bind(like.clone())
     .bind(exact.clone())
+    .bind(search.now)
+    .bind(shown.clone())
     .bind(limit)
+    .bind(search.offset.max(0))
     .fetch_all(pool)
     .await?;
-    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) {FILTER}")))
+    let count = format!("SELECT COUNT(*) {FILTER}");
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count.clone()))
         .bind(event_id)
         .bind(i64::from(search.live_only))
         .bind(search.from)
         .bind(search.to)
-        .bind(like)
-        .bind(exact)
+        .bind(like.clone())
+        .bind(exact.clone())
+        .bind(search.now)
+        .bind(shown)
         .fetch_one(pool)
         .await?;
-    Ok((rows, total))
+    // The live ones among the matches, whatever state the list is narrowed to.
+    let live: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count))
+        .bind(event_id)
+        .bind(1_i64)
+        .bind(search.from)
+        .bind(search.to)
+        .bind(like)
+        .bind(exact)
+        .bind(search.now)
+        .bind(None::<String>)
+        .fetch_one(pool)
+        .await?;
+    Ok(Found { rows, total, live })
 }
 
 /// A player's live instances in one event, with the challenge each belongs to.

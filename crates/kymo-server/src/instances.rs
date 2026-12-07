@@ -320,8 +320,9 @@ pub async fn current(
     }
 }
 
-/// How long a started container may take to answer before the start counts as failed.
-pub const READY_TIMEOUT_SECS: i64 = 60;
+/// How long a started container may take to answer before the start counts as failed. Two minutes: a crowd
+/// starting at once makes the lab host slow, and a start that fails only because it was late wastes a try.
+pub const READY_TIMEOUT_SECS: i64 = 120;
 
 /// Whether the service of a started instance accepts connections: through the gateway for a
 /// private lab, straight to the published port otherwise.
@@ -639,7 +640,7 @@ async fn begin(
             "this challenge needs the private VPN network".into(),
         ));
     }
-    let (run_id, previous, lab_ip, verifier_ip) = {
+    let claimed = 'claim: {
         let mut _guard = state.write_lock.lock().await;
         let latest = if shared {
             // Another player started one while this one waited for the lock: join theirs.
@@ -655,6 +656,14 @@ async fn begin(
         } else {
             let latest = store::latest(&state.pool, challenge.id, scorer).await?;
             let record = latest.as_ref().map(InstanceRow::record).transpose()?;
+            // A second click on Start (or a second tab) while the first run is still going is not
+            // an error and not a new start: the player gets the run they already have.
+            if action == Action::Start
+                && let (Some(row), Some(rec)) = (&latest, &record)
+                && effective_state(rec, now).is_live()
+            {
+                break 'claim Err(row.clone());
+            }
             let usage = Usage {
                 starts_used: store::starts_used(&state.pool, challenge.id, scorer).await?,
                 live_elsewhere: store::live_elsewhere(
@@ -701,7 +710,17 @@ async fn begin(
             store::join(&state.pool, run_id, scorer, now).await?;
         }
         let previous = latest.filter(|r| r.state == "running" || r.state == "starting");
-        (run_id, previous, lab_ip, verifier_ip)
+        Ok((run_id, previous, lab_ip, verifier_ip))
+    };
+    let (run_id, previous, lab_ip, verifier_ip) = match claimed {
+        Ok(claim) => claim,
+        Err(row) => {
+            let row = refresh(state, setup, row).await?;
+            let used = store::starts_used(&state.pool, challenge.id, scorer).await?;
+            let mut shown = view(setup, &row, used, max_starts, state.now());
+            shown["resumed"] = json!(true);
+            return Ok(shown);
+        }
     };
 
     if let Some(old) = previous {

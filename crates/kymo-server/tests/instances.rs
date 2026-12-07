@@ -371,12 +371,15 @@ async fn one_instance_at_a_time_and_restart_waits_for_the_cooldown() {
     let alice = c.live_player("alice").await;
     c.set_state("live").await;
 
-    assert_eq!(c.act(&alice, "POST", a, "").await.0, StatusCode::CREATED);
-    assert_eq!(
-        c.act(&alice, "POST", a, "").await.0,
-        StatusCode::CONFLICT,
-        "already running"
-    );
+    let (status, first) = c.act(&alice, "POST", a, "").await;
+    assert_eq!(status, StatusCode::CREATED);
+    // A second click on Start gives back the run in progress: same run, no new start used.
+    let (status, again) = c.act(&alice, "POST", a, "").await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["id"], first["id"]);
+    assert_eq!(again["resumed"], true);
+    assert_eq!(again["starts_used"], first["starts_used"]);
+    assert_eq!(c.fake.running_count(), 1, "no second container");
     let (status, body) = c.act(&alice, "POST", b, "").await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
@@ -795,6 +798,61 @@ async fn admins_search_instances_by_time_and_stop_many_at_once() {
     assert_eq!(rest["left_to_host"], 1, "{rest}");
     let (_, live) = c.admin("GET", &format!("{base}?live=true"), None).await;
     assert_eq!(live["total"], 0, "nothing is live on the platform any more");
+}
+
+#[tokio::test]
+async fn the_admin_list_comes_one_page_at_a_time_with_the_names_in_it() {
+    let c = Ctx::new(roomy()).await;
+    let id = c.challenge(json!({})).await;
+    let alice = c.live_player("alice").await;
+    let bob = c.live_player("bob").await;
+    c.set_state("live").await;
+    let (_, a) = c.act(&alice, "POST", id, "").await;
+    let (_, b) = c.act(&bob, "POST", id, "").await;
+    let (run_a, run_b) = (a["id"].as_i64().unwrap(), b["id"].as_i64().unwrap());
+    let base = format!("/admin/events/{}/instances", c.event_id);
+
+    // Newest first, one run to a page: the second page holds the older run, and the total says so.
+    let (_, first) = c.admin("GET", &format!("{base}?per_page=1"), None).await;
+    assert_eq!(first["instances"].as_array().unwrap().len(), 1);
+    assert_eq!(first["instances"][0]["id"], run_b);
+    assert_eq!(first["total"], 2);
+    assert_eq!(first["live_total"], 2);
+    assert_eq!(
+        (first["page"].clone(), first["per_page"].clone()),
+        (json!(1), json!(1))
+    );
+    let (_, second) = c
+        .admin("GET", &format!("{base}?per_page=1&page=2"), None)
+        .await;
+    assert_eq!(second["instances"][0]["id"], run_a);
+    assert_eq!(second["page"], 2);
+    let (_, past) = c
+        .admin("GET", &format!("{base}?per_page=1&page=3"), None)
+        .await;
+    assert_eq!(past["instances"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        past["total"], 2,
+        "a page past the end still says how many there are"
+    );
+    // Names and the challenge title come with the run, not from a query each.
+    assert_eq!(second["instances"][0]["username"], "alice");
+    assert!(second["instances"][0]["challenge_title"].is_string());
+
+    // A page is never larger than the server's own limit, whatever is asked.
+    let (_, huge) = c
+        .admin("GET", &format!("{base}?per_page=100000"), None)
+        .await;
+    assert_eq!(huge["per_page"], 100);
+
+    // A state narrows the list on the server, and the live count ignores it.
+    let (_, running) = c.admin("GET", &format!("{base}?state=running"), None).await;
+    assert_eq!(running["total"], 2);
+    let (_, stopped) = c.admin("GET", &format!("{base}?state=stopped"), None).await;
+    assert_eq!(stopped["total"], 0);
+    assert_eq!(stopped["live_total"], 2);
+    let (_, expired) = c.admin("GET", &format!("{base}?state=expired"), None).await;
+    assert_eq!(expired["total"], 0);
 }
 
 #[tokio::test]
@@ -2855,7 +2913,7 @@ async fn locking_a_player_with_a_running_instance_answers_and_stops_it() {
             None,
         )
         .await;
-    let row = people
+    let row = people["items"]
         .as_array()
         .unwrap()
         .iter()

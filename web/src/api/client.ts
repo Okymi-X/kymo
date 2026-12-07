@@ -171,7 +171,18 @@ const REQUEST_TIMEOUT_MS = 45_000
 /** Calls that do real work before answering (a backup, an import, sample data, running code,
  *  starting a machine) get longer. */
 const SLOW_TIMEOUT_MS = 300_000
-const SLOW = /\/(ops\/backups|demo|import|code(\/test)?|instance(\/restart)?|labs\/\d+\/test)$|\/events\/import/
+const SLOW = /\/(ops\/backups|demo|import|code(\/test)?|labs\/\d+\/test)$|\/events\/import/
+/** Starting or restarting an instance: the server itself gives up on a lab host after 90 s, so waiting five minutes
+ *  here only leaves the player looking at a spinner. */
+const START_TIMEOUT_MS = 120_000
+const START = /\/instance(\/restart)?$/
+
+function timeoutFor(method: string, path: string): number {
+  if (method === 'GET') return REQUEST_TIMEOUT_MS
+  const bare = path.split('?')[0]
+  if (START.test(bare)) return START_TIMEOUT_MS
+  return SLOW.test(bare) ? SLOW_TIMEOUT_MS : REQUEST_TIMEOUT_MS
+}
 
 /** Headers every API call carries: the session, when there is one, and this browser's id. */
 export function baseHeaders(): Record<string, string> {
@@ -192,7 +203,7 @@ export async function request<T>(method: string, path: string, body?: unknown): 
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(method !== 'GET' && SLOW.test(path.split('?')[0]) ? SLOW_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutFor(method, path)),
     })
   } catch (e) {
     if (e instanceof DOMException && e.name === 'TimeoutError') {
