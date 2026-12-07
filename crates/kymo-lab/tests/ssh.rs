@@ -228,9 +228,9 @@ async fn the_key_is_used_first_and_each_flag_goes_through_standard_input() {
         "the password was not tried"
     );
     assert_eq!(seen.commands.len(), 2);
-    assert!(seen.commands[0].contains("cat > /home/ctf/user.txt"));
-    assert!(seen.commands[0].contains("chown ctf:ctf /home/ctf/user.txt"));
-    assert!(seen.commands[1].contains("chmod 0600 /root/root.txt"));
+    assert!(seen.commands[0].contains("cat > '\\''/home/ctf/user.txt'\\''"));
+    assert!(seen.commands[0].contains("chown '\\''ctf:ctf'\\'' '\\''/home/ctf/user.txt'\\''"));
+    assert!(seen.commands[1].contains("chmod '\\''0600'\\'' '\\''/root/root.txt'\\''"));
     assert_eq!(seen.inputs[0], b"KYMO{user_9f3a}");
     assert_eq!(seen.inputs[1], b"KYMO{root_44be}");
     for command in &seen.commands {
@@ -368,7 +368,7 @@ async fn commands_run_in_order_the_flag_goes_to_stdin_and_the_file_is_deleted_at
     assert_eq!(seen.commands.len(), 5, "{:?}", seen.commands);
     // before, the file, the piped flag, after, then the removal.
     assert_eq!(seen.commands[0], "sh -c 'docker start web'");
-    assert!(seen.commands[1].contains("cat > /srv/flags/user.txt"));
+    assert!(seen.commands[1].contains("cat > '\\''/srv/flags/user.txt'\\''"));
     assert_eq!(
         seen.commands[2],
         r#"sh -c 'docker exec -i web sh -c '\''cat > /root/root.txt'\'''"#
@@ -377,7 +377,10 @@ async fn commands_run_in_order_the_flag_goes_to_stdin_and_the_file_is_deleted_at
         seen.commands[3],
         "sh -c 'docker cp /srv/flags/user.txt web:/home/ctf/user.txt'"
     );
-    assert_eq!(seen.commands[4], "sh -c 'rm -f /srv/flags/user.txt'");
+    assert_eq!(
+        seen.commands[4],
+        "sh -c 'rm -f '\\''/srv/flags/user.txt'\\'''"
+    );
     assert_eq!(seen.inputs[1], b"KYMO{user_9f3a}");
     assert_eq!(seen.inputs[2], b"KYMO{root_44be}");
     assert!(seen.inputs[0].is_empty() && seen.inputs[3].is_empty() && seen.inputs[4].is_empty());
@@ -424,7 +427,7 @@ async fn a_failing_after_command_is_an_error_and_the_file_is_still_deleted() {
     let commands = seen.lock().unwrap().commands.clone();
     assert_eq!(
         commands.last().unwrap(),
-        "sh -c 'rm -f /srv/flags/user.txt'",
+        "sh -c 'rm -f '\\''/srv/flags/user.txt'\\'''",
         "{commands:?}"
     );
 }

@@ -175,8 +175,9 @@ async fn remove_files(
 ) -> Result<(), SshError> {
     let mut first_error = None;
     for file in plan.files.iter().filter(|f| f.remove) {
-        // The path was checked against a strict character set when the manifest loaded.
-        let script = format!("rm -f {}", file.path);
+        // The path was checked against a strict character set when the manifest loaded, and is
+        // quoted as one word as well, so a check that is ever loosened does not open the shell.
+        let script = format!("rm -f {}", shell_quote(&file.path));
         if let Err(e) = run_command(
             session,
             target,
@@ -232,30 +233,27 @@ async fn authenticate(
     Err(failed("no SSH credentials are declared"))
 }
 
-/// The shell script for one file. Every part was checked against a strict character set.
+/// The shell script for one file. Every part was checked against a strict character set when the
+/// manifest loaded, and each is quoted as one word again here, so the script stays one command
+/// whatever a loosened check would let through.
 fn script(file: &FileWrite) -> String {
     let dir = file
         .path
         .rsplit_once('/')
         .map_or("/", |(dir, _)| if dir.is_empty() { "/" } else { dir });
+    let (dir, path) = (shell_quote(dir), shell_quote(&file.path));
     let mut script = format!(
         "umask 077; mkdir -p {dir} && cat > {path} && chmod {mode} {path}",
-        path = file.path,
-        mode = file.mode
+        mode = shell_quote(&file.mode)
     );
     if let Some(owner) = &file.owner {
-        script.push_str(&format!(" && chown {owner} {}", file.path));
+        script.push_str(&format!(" && chown {} {path}", shell_quote(owner)));
     }
     script
 }
 
 fn command(target: &SshTarget, file: &FileWrite) -> String {
-    let inner = script(file);
-    if target.sudo {
-        format!("sudo -n sh -c \"{inner}\"")
-    } else {
-        format!("sh -c \"{inner}\"")
-    }
+    wrap(target, &script(file))
 }
 
 /// A string as one word for a POSIX shell: wrapped in single quotes, with any single quote
@@ -388,7 +386,7 @@ mod tests {
         let text = script(&file(Some("ctf:ctf")));
         assert_eq!(
             text,
-            "umask 077; mkdir -p /home/ctf && cat > /home/ctf/user.txt && chmod 0640 /home/ctf/user.txt && chown ctf:ctf /home/ctf/user.txt"
+            "umask 077; mkdir -p '/home/ctf' && cat > '/home/ctf/user.txt' && chmod '0640' '/home/ctf/user.txt' && chown 'ctf:ctf' '/home/ctf/user.txt'"
         );
         assert!(
             !text.contains("KYMO"),
@@ -401,7 +399,7 @@ mod tests {
     fn a_file_in_the_root_folder_uses_slash() {
         let mut f = file(None);
         f.path = "/flag.txt".into();
-        assert!(script(&f).starts_with("umask 077; mkdir -p / && cat > /flag.txt"));
+        assert!(script(&f).starts_with("umask 077; mkdir -p '/' && cat > '/flag.txt'"));
     }
 
     #[test]
@@ -446,8 +444,33 @@ mod tests {
             password: Some("x".into()),
             sudo: true,
         };
-        assert!(command(&t, &file(None)).starts_with("sudo -n sh -c \"umask 077;"));
+        assert!(command(&t, &file(None)).starts_with("sudo -n sh -c 'umask 077;"));
         t.sudo = false;
-        assert!(command(&t, &file(None)).starts_with("sh -c \"umask 077;"));
+        assert!(command(&t, &file(None)).starts_with("sh -c 'umask 077;"));
+    }
+
+    #[test]
+    fn a_path_or_owner_with_shell_characters_stays_one_word() {
+        let mut f = file(Some("ctf:ctf"));
+        f.path = "/tmp/a'; touch /tmp/pwned; echo '".into();
+        f.owner = Some("x; reboot".into());
+        let text = script(&f);
+        // Every quote in the path is closed, escaped and reopened, so nothing ends the word early.
+        assert!(
+            text.contains("'/tmp/a'\\''; touch /tmp/pwned; echo '\\'''"),
+            "{text}"
+        );
+        assert!(text.contains("chown 'x; reboot'"), "{text}");
+        let target = SshTarget {
+            host: "h".into(),
+            port: 22,
+            user: "u".into(),
+            key: None,
+            password: None,
+            sudo: false,
+        };
+        // And the whole script is one more quoted word for `sh -c`.
+        let run = command(&target, &f);
+        assert!(run.starts_with("sh -c '") && run.ends_with('\''), "{run}");
     }
 }

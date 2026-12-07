@@ -197,7 +197,7 @@ impl Session<'_> {
         for file in plan.files.iter().filter(|f| f.remove) {
             let script = format!(
                 "Remove-Item -LiteralPath '{}' -Force -ErrorAction SilentlyContinue",
-                windows_path(&file.path)
+                ps_literal(&windows_path(&file.path))
             );
             if let Err(e) = self
                 .run(&script, None, secrets, &format!("removing {}", file.path))
@@ -686,6 +686,13 @@ fn windows_path(path: &str) -> String {
     path.replace('/', "\\")
 }
 
+/// Text for the inside of a PowerShell single quoted string: a quote is doubled, so a value can
+/// never end the string. The manifest's characters are checked when it loads; this keeps the
+/// script one statement even if that check is ever loosened.
+fn ps_literal(text: &str) -> String {
+    text.replace('\'', "''")
+}
+
 /// An administrator's command: it stops at the first error and keeps a program's exit code.
 fn command_script(command: &str) -> String {
     format!(
@@ -702,7 +709,7 @@ fn command_script(command: &str) -> String {
 /// Administrators and the system always have full control. Inheritance is removed so nothing
 /// else gets in.
 fn write_script(file: &FileWrite) -> String {
-    let path = windows_path(&file.path);
+    let path = ps_literal(&windows_path(&file.path));
     let digits: Vec<u32> = file
         .mode
         .chars()
@@ -719,7 +726,7 @@ fn write_script(file: &FileWrite) -> String {
         && !owner.eq_ignore_ascii_case("Administrator")
         && !owner.eq_ignore_ascii_case("Administrators")
     {
-        grants.push_str(&format!(" '{owner}:(R)'"));
+        grants.push_str(&format!(" '{}:(R)'", ps_literal(owner)));
     }
     if other_reads {
         grants.push_str(" 'BUILTIN\\Users:(R)'");
@@ -843,6 +850,19 @@ mod tests {
             !text.contains("BUILTIN\\Users"),
             "0640 is not world readable"
         );
+    }
+
+    #[test]
+    fn a_quote_in_a_path_or_owner_cannot_end_the_powershell_string() {
+        let mut f = file(Some("o'x"), "0640");
+        f.path = "C:/a'; Remove-Item C:/x; '/b.txt".into();
+        let text = write_script(&f);
+        assert!(
+            text.contains("$path = 'C:\\a''; Remove-Item C:\\x; ''\\b.txt'"),
+            "{text}"
+        );
+        assert!(text.contains("'o''x:(R)'"), "{text}");
+        assert_eq!(ps_literal("it's"), "it''s");
     }
 
     #[test]

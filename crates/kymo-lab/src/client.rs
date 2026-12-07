@@ -28,7 +28,15 @@ use crate::protocol::{
     ReconcileRequest, Removed,
 };
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
+/// What a lab host gets to answer an ordinary call: listing, status, stopping, health. A host that
+/// takes longer than this is not answering, and a player is not left waiting on it.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// What creating an instance gets: it may pull an image or clone a machine, so it is allowed far
+/// longer than a plain call (a hung host is still caught at once by the preflight).
+const CREATE_TIMEOUT: Duration = Duration::from_secs(90);
+/// Running a code submission (compile, then every test) and making a lab network are slower than a
+/// plain call too, but nowhere near an image pull.
+const SLOW_TIMEOUT: Duration = Duration::from_secs(45);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a start waits to hear the lab host is alive before it asks for anything slow. A start
@@ -182,7 +190,17 @@ impl RemoteRuntime {
         path: &str,
         body: Option<&impl serde::Serialize>,
     ) -> Result<T, RuntimeError> {
-        let response = self.call(method, path, body).await?;
+        self.send_within(method, path, body, REQUEST_TIMEOUT).await
+    }
+
+    async fn send_within<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&impl serde::Serialize>,
+        within: Duration,
+    ) -> Result<T, RuntimeError> {
+        let response = self.call_within(method, path, body, within).await?;
         response.json::<T>().await.map_err(|e| {
             RuntimeError::Failed(format!("the lab host sent something unexpected: {e}"))
         })
@@ -194,10 +212,21 @@ impl RemoteRuntime {
         path: &str,
         body: Option<&impl serde::Serialize>,
     ) -> Result<reqwest::Response, RuntimeError> {
+        self.call_within(method, path, body, REQUEST_TIMEOUT).await
+    }
+
+    async fn call_within(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&impl serde::Serialize>,
+        within: Duration,
+    ) -> Result<reqwest::Response, RuntimeError> {
         let mut request = self
             .http
             .request(method, format!("{}{path}", self.base))
-            .bearer_auth(&self.token);
+            .bearer_auth(&self.token)
+            .timeout(within);
         if let Some(body) = body {
             request = request.json(body);
         }
@@ -260,7 +289,8 @@ impl RemoteRuntime {
         &self,
         request: &crate::judge::JudgeRequest,
     ) -> Result<crate::judge::JudgeReport, RuntimeError> {
-        self.send(Method::POST, "/v1/judge", Some(request)).await
+        self.send_within(Method::POST, "/v1/judge", Some(request), SLOW_TIMEOUT)
+            .await
     }
 
     pub async fn log(&self) -> Result<Vec<LogLine>, RuntimeError> {
@@ -379,7 +409,7 @@ impl InstanceRuntime for RemoteRuntime {
             admission: self.admission,
         };
         let info: InstanceInfo = self
-            .send(Method::POST, "/v1/instances", Some(&body))
+            .send_within(Method::POST, "/v1/instances", Some(&body), CREATE_TIMEOUT)
             .await?;
         let mut started = Started::new(info.id, info.host_port, None);
         started.extra_ports = info.ports;
@@ -449,12 +479,13 @@ impl InstanceRuntime for RemoteRuntime {
     }
 
     async fn ensure_lab(&self, network: &str, subnet: &str) -> Result<(), RuntimeError> {
-        self.call(
+        self.call_within(
             Method::PUT,
             &format!("/v1/vpn/labs/{}", urlencode(network)),
             Some(&crate::protocol::LabNetBody {
                 subnet: subnet.to_owned(),
             }),
+            SLOW_TIMEOUT,
         )
         .await
         .map(|_| ())
