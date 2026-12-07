@@ -1,5 +1,5 @@
 import { InfoTip } from '../../components/InfoTip'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, ExternalLink, Plus, X } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
@@ -13,7 +13,9 @@ import { Pager } from '../../components/Pager'
 import { Tabs, type TabItem } from '../../components/Tabs'
 import { Button, ErrorText, Field, Input, PageTitle, Select, StatusPill, Textarea } from '../../components/ui'
 import { fromLocalInput, scoringLabel, stateLabel, toLocalInput, verdictText, labLabel } from '../../lib/platform'
+import { fetchPageFor, viewRange, viewRows } from '../../lib/paging'
 import { timeAgo } from '../../lib/time'
+import { useDebounced } from '../../lib/useDebounced'
 import { usePageTitle } from '../../lib/usePageTitle'
 import { useTournament } from '../../api/hooks'
 import { useMyPermissions } from '../../api/platformHooks'
@@ -909,7 +911,16 @@ function TournamentTab({ event }: { event: EventInfo }) {
 function Participants({ event }: { event: EventInfo }) {
   const client = useQueryClient()
   const key = ['participants', event.id]
-  const q = useQuery({ queryKey: key, queryFn: () => platform.participants(event.id) })
+  // The server sends 50 at a time and the screen shows 25, so the second fetch happens on the third page.
+  const [filter, setFilter] = useState('')
+  const [page, setPage] = useState(1)
+  const sought = useDebounced(filter.trim())
+  const serverPage = fetchPageFor(page)
+  const q = useQuery({
+    queryKey: [...key, sought, serverPage],
+    queryFn: () => platform.participants(event.id, { q: sought, page: serverPage }),
+    placeholderData: keepPreviousData,
+  })
   const [search, setSearch] = useState('')
   const [removing, setRemoving] = useState<Participant | null>(null)
   const [disqualifying, setDisqualifying] = useState<Participant | null>(null)
@@ -921,8 +932,8 @@ function Participants({ event }: { event: EventInfo }) {
     queryFn: () => platform.candidates(event.id, search),
     enabled: !over && search.trim().length >= 1,
   })
-  const refresh = (rows: Participant[]) => {
-    client.setQueryData(key, rows)
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: key })
     void client.invalidateQueries({ queryKey: ['candidates', event.id] })
     void client.invalidateQueries({ queryKey: ['admin-event', event.id] })
   }
@@ -932,9 +943,9 @@ function Participants({ event }: { event: EventInfo }) {
   })
   const remove = useMutation({
     mutationFn: (p: Participant) => platform.removeParticipant(event.id, p.id),
-    onSuccess: (rows) => {
+    onSuccess: () => {
       setRemoving(null)
-      refresh(rows)
+      refresh()
     },
   })
   const reinstate = useMutation({
@@ -955,7 +966,9 @@ function Participants({ event }: { event: EventInfo }) {
     },
   })
   if (q.isPending) return <Loading />
-  const rows = q.data ?? []
+  const total = q.data?.total ?? 0
+  const rows = viewRows(q.data?.items ?? [], q.data?.page ?? 1, page)
+  const { from: rangeFrom, to: rangeTo, pages } = viewRange(total, page)
   const noun = event.mode === 'team' ? 'team' : 'player'
   return (
     <div className="flex flex-col gap-4">
@@ -985,8 +998,22 @@ function Participants({ event }: { event: EventInfo }) {
           <ErrorText error={add.error} />
         </Panel>
       )}
-      {rows.length === 0 ? (
-        <Empty>Nobody has registered yet.</Empty>
+      <Field label={`Find in the registered ${noun}s`}>
+        <Input
+          type="search"
+          value={filter}
+          onChange={(e) => {
+            setFilter(e.target.value)
+            setPage(1)
+          }}
+          placeholder="Part of a name"
+          className="w-64 max-w-full"
+        />
+      </Field>
+      {total === 0 ? (
+        <Empty>{sought !== '' ? 'Nobody registered matches.' : 'Nobody has registered yet.'}</Empty>
+      ) : rows.length === 0 ? (
+        <Loading />
       ) : (
         <DataTable caption="Participants" head={[event.mode === 'team' ? 'Team' : 'Player', 'Members', 'Registered', '']}>
           {rows.map((p) => (
@@ -1034,6 +1061,7 @@ function Participants({ event }: { event: EventInfo }) {
           ))}
         </DataTable>
       )}
+      <Pager page={Math.min(page, pages)} pages={pages} from={rangeFrom} to={rangeTo} total={total} onChange={setPage} noun={`${noun}s`} />
       <ErrorText error={reinstate.error} />
       {disqualifying && (
         <DisqualifyDialog
@@ -1163,6 +1191,9 @@ function Submissions({ event }: { event: EventInfo }) {
   )
 }
 
+/** The states an instance can read as, for the filter. */
+const STATES = ['starting', 'running', 'expired', 'stopped', 'failed']
+
 function Instances({ event }: { event: EventInfo }) {
   const client = useQueryClient()
   const [search, setSearch] = useState('')
@@ -1178,11 +1209,15 @@ function Instances({ event }: { event: EventInfo }) {
   // The text, the period and "live only" are answered by the server, so a long event is not cut at the newest rows.
   const from = fromLocalInput(fromText)
   const to = fromLocalInput(toText)
+  // The text is sent once the typing stops. The server sends 50 runs at a time and the screen shows 25, so a new fetch
+  // happens when the reader reaches the third page.
+  const sought = useDebounced(search.trim())
+  const serverPage = fetchPageFor(page)
   const q = useQuery({
-    queryKey: ['admin-instances', event.id, search.trim(), liveOnly, from, to],
-    queryFn: () => platform.adminInstances(event.id, { live: liveOnly, from, to, q: search }),
-    refetchInterval: 10_000,
-    placeholderData: (previous) => previous,
+    queryKey: ['admin-instances', event.id, sought, liveOnly, from, to, stateFilter, serverPage],
+    queryFn: () => platform.adminInstances(event.id, { live: liveOnly, from, to, q: sought, state: stateFilter, page: serverPage }),
+    refetchInterval: 15_000,
+    placeholderData: keepPreviousData,
   })
   const stop = useMutation({
     mutationFn: (id: number) => platform.stopAdminInstance(id),
@@ -1203,15 +1238,11 @@ function Instances({ event }: { event: EventInfo }) {
   })
   if (q.isPending) return <Loading />
   if (q.error) return <ErrorText error={q.error} />
-  const all = q.data?.instances ?? []
-  const filtered = search.trim() !== '' || liveOnly || from !== null || to !== null
-  const matching = all.filter((r) => stateFilter === '' || r.state === stateFilter)
-  const states = [...new Set(all.map((r) => r.state))].sort()
-  const size = 25
-  const pages = Math.max(1, Math.ceil(matching.length / size))
-  const at = Math.min(page, pages)
-  const rows = matching.slice((at - 1) * size, at * size)
-  const liveRows = matching.filter((r) => r.live)
+  const total = q.data?.total ?? 0
+  const filtered = search.trim() !== '' || liveOnly || from !== null || to !== null || stateFilter !== ''
+  const { from: rangeFrom, to: rangeTo, pages } = viewRange(total, page)
+  const rows = viewRows(q.data?.instances ?? [], q.data?.page ?? 1, page)
+  const liveTotal = q.data?.live_total ?? 0
   const livePage = rows.filter((r) => r.live)
   const allOnPagePicked = livePage.length > 0 && livePage.every((r) => picked.has(r.id))
   const toggle = (id: number) =>
@@ -1252,9 +1283,9 @@ function Instances({ event }: { event: EventInfo }) {
         <Field label="State">
           <Select value={stateFilter} onChange={(e) => change(() => setStateFilter(e.target.value))}>
             <option value="">All states</option>
-            {states.map((s) => (
+            {STATES.map((s) => (
               <option key={s} value={s}>
-                {s} ({all.filter((r) => r.state === s).length})
+                {s}
               </option>
             ))}
           </Select>
@@ -1271,15 +1302,14 @@ function Instances({ event }: { event: EventInfo }) {
         )}
       </div>
       <p className="text-sm text-muted">
-        {q.data && q.data.total > all.length ? `Showing the newest ${all.length} of ${q.data.total} matching runs. ` : `${matching.length} ${matching.length === 1 ? 'run' : 'runs'}. `}
-        {liveRows.length} active. A period finds runs that were going at some point between the two times.
+        {total} {total === 1 ? 'run' : 'runs'}, {liveTotal} active. A period finds runs that were going at some point between the two times.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="danger" disabled={picked.size === 0 || stopMany.isPending} onClick={() => setConfirm('picked')}>
           Stop selected ({picked.size})
         </Button>
-        <Button variant="danger" disabled={liveRows.length === 0 || stopMany.isPending} onClick={() => setConfirm('all')}>
-          Stop all active ({liveRows.length})
+        <Button variant="danger" disabled={liveTotal === 0 || stopMany.isPending} onClick={() => setConfirm('all')}>
+          Stop all active ({liveTotal})
         </Button>
         {picked.size > 0 && (
           <Button variant="ghost" onClick={() => setPicked(new Set())}>
@@ -1292,8 +1322,8 @@ function Instances({ event }: { event: EventInfo }) {
           {outcome}
         </p>
       )}
-      {all.length === 0 && <Empty>{filtered ? 'No instances match these filters.' : 'No instances have been started.'}</Empty>}
-      {all.length > 0 && rows.length === 0 && <Empty>No instances match these filters.</Empty>}
+      {total === 0 && <Empty>{filtered ? 'No instances match these filters.' : 'No instances have been started.'}</Empty>}
+      {total > 0 && rows.length === 0 && <Loading />}
       {rows.length > 0 && (
         <DataTable caption="Instances" head={['', 'Run', 'Challenge', 'Owner', 'State', 'Verify', 'Port', 'Started', 'Expires', '']}>
           {rows.map((r) => (
@@ -1345,7 +1375,7 @@ function Instances({ event }: { event: EventInfo }) {
           </Button>
         </div>
       )}
-      <Pager page={at} pages={pages} from={(at - 1) * size + 1} to={Math.min(at * size, matching.length)} total={matching.length} onChange={setPage} noun="instances" />
+      <Pager page={Math.min(page, pages)} pages={pages} from={rangeFrom} to={rangeTo} total={total} onChange={setPage} noun="instances" />
       <ErrorText error={stop.error} />
       {details !== null && <InstanceDetails run={details} onClose={() => setDetails(null)} />}
       {confirm !== null && (
@@ -1353,7 +1383,7 @@ function Instances({ event }: { event: EventInfo }) {
           title={confirm === 'all' ? 'Stop all active instances?' : 'Stop the selected instances?'}
           message={
             confirm === 'all'
-              ? `${liveRows.length} active ${liveRows.length === 1 ? 'instance' : 'instances'}${filtered ? ' matching the current filters' : ' of this event'} will be stopped. Players lose their machines and can start new ones if they have starts left.`
+              ? `${liveTotal} active ${liveTotal === 1 ? 'instance' : 'instances'}${filtered ? ' matching the current filters' : ' of this event'} will be stopped. Players lose their machines and can start new ones if they have starts left.`
               : `${picked.size} ${picked.size === 1 ? 'instance' : 'instances'} will be stopped. Players lose their machines and can start new ones if they have starts left.`
           }
           confirmLabel="Stop"

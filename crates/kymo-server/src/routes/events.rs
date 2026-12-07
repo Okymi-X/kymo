@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use kymo_core::{EventKind, EventState, Mode, RegistrationPolicy};
 use serde::{Deserialize, Deserializer};
@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::auth::{Account, MaybeCaller, Player, Require, needs};
 use crate::error::ApiError;
-use crate::event_store::{self, EventFields, EventOut, EventRow, MAX_NAME, Participant};
+use crate::event_store::{self, EventFields, EventOut, EventRow, MAX_NAME};
 use crate::state::AppState;
 use crate::team_store;
 use crate::text::{clean_name, slugify};
@@ -573,13 +573,37 @@ pub async fn remove_participant(
     Ok(Json(event_store::participants(&state.pool, id).await?))
 }
 
+#[derive(Deserialize)]
+pub struct ParticipantsQuery {
+    /// Part of a name.
+    q: Option<String>,
+    /// From 1.
+    page: Option<i64>,
+    per_page: Option<i64>,
+}
+
+/// One page of the participants (50 by default, 100 at most) with the total, so a long event is
+/// never sent whole.
 pub async fn participants(
     _: Require<needs::ManageEvents>,
     State(state): State<AppState>,
     Path(id): Path<i64>,
-) -> Result<Json<Vec<Participant>>, ApiError> {
+    Query(query): Query<ParticipantsQuery>,
+) -> Result<Json<Value>, ApiError> {
     event_store::by_id(&state.pool, id).await?;
-    Ok(Json(event_store::participants(&state.pool, id).await?))
+    let per_page = query.per_page.unwrap_or(50).clamp(1, 100);
+    let page = query.page.unwrap_or(1).max(1);
+    let (items, total) = event_store::participants_page(
+        &state.pool,
+        id,
+        query.q.as_deref(),
+        per_page,
+        (page - 1).saturating_mul(per_page),
+    )
+    .await?;
+    Ok(Json(
+        json!({ "items": items, "total": total, "page": page, "per_page": per_page }),
+    ))
 }
 
 /// Who registers: the player for a solo event, the player's team (owner only) for a team event.

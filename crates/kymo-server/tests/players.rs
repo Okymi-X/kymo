@@ -668,7 +668,7 @@ async fn solo_registration_and_mode_lock() {
         None,
     )
     .await;
-    assert_eq!(list[0]["user_id"], user_id);
+    assert_eq!(list["items"][0]["user_id"], user_id);
 
     let (status, _) = call(
         &w.app,
@@ -878,8 +878,8 @@ async fn team_registration_roster_limits_invites_and_privacy() {
         None,
     )
     .await;
-    assert_eq!(list[0]["team_id"], team_id);
-    assert_eq!(list[0]["members"], 2);
+    assert_eq!(list["items"][0]["team_id"], team_id);
+    assert_eq!(list["items"][0]["members"], 2);
 }
 
 #[tokio::test]

@@ -21,9 +21,15 @@ use crate::state::AppState;
 use crate::submit::play_context;
 use crate::team_store;
 
+/// Rows a scoreboard page holds, and the most a caller may ask for. The first page is the top 100.
+const BOARD_PAGE: i64 = 100;
+
 #[derive(Deserialize)]
 pub struct BoardQuery {
     matrix: Option<bool>,
+    /// From 1. A page past the end is empty.
+    page: Option<i64>,
+    per_page: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -57,7 +63,14 @@ pub struct ScoreboardOut {
     total: u32,
     /// What the units are called: `flags`, or `answers` once a DFIR challenge counts.
     unit: Label,
+    /// This page of the ranking, best first.
     rows: Vec<BoardRow>,
+    /// Everyone on the board, so the page can say "101 to 200 of 640".
+    participants: u32,
+    page: u32,
+    per_page: u32,
+    /// The caller's own row wherever it falls, so a player on page 6 still sees their rank.
+    mine: Option<BoardRow>,
     challenges: Option<Vec<MatrixChallenge>>,
     /// Set while the public board is frozen: the moment it shows.
     frozen_at: Option<i64>,
@@ -153,28 +166,42 @@ pub async fn scoreboard(
     let now = state.now();
     let counter = Counter::new(&board, now);
     let done = counter.by_participant();
-    let rows = ranked
-        .into_iter()
-        .map(|row| {
-            let name = board
-                .names
-                .get(&row.participant)
-                .cloned()
-                .unwrap_or_default();
-            let id = i64::try_from(row.participant).unwrap_or_default();
-            BoardRow {
-                rank: row.rank,
-                participant_id: id,
-                kind,
-                avatar_seed: name.clone(),
-                name,
-                points: row.points,
-                done: done.get(&row.participant).map_or(0, |u| u.done),
-                last_solve_at: row.last_solve_at,
-                solved: matrix.then(|| counter.completed(row.participant)),
-            }
-        })
-        .collect();
+    let per_page = query.per_page.unwrap_or(BOARD_PAGE).clamp(1, BOARD_PAGE);
+    let page = query.page.unwrap_or(1).max(1);
+    let start = usize::try_from((page - 1).saturating_mul(per_page)).unwrap_or(usize::MAX);
+    let per = usize::try_from(per_page).unwrap_or(1);
+    let make = |row: &kymo_jeopardy::Row| {
+        let name = board
+            .names
+            .get(&row.participant)
+            .cloned()
+            .unwrap_or_default();
+        let id = i64::try_from(row.participant).unwrap_or_default();
+        BoardRow {
+            rank: row.rank,
+            participant_id: id,
+            kind,
+            avatar_seed: name.clone(),
+            name,
+            points: row.points,
+            done: done.get(&row.participant).map_or(0, |u| u.done),
+            last_solve_at: row.last_solve_at,
+            solved: matrix.then(|| counter.completed(row.participant)),
+        }
+    };
+    let participants = u32::try_from(ranked.len()).unwrap_or(u32::MAX);
+    let rows: Vec<BoardRow> = ranked.iter().skip(start).take(per).map(&make).collect();
+    // The caller's own place, so a player far down the board still sees it.
+    let mine = match caller.and_then(|c| c.user_id) {
+        Some(user_id) => jeopardy_store::scorer_of(&state.pool, &event, user_id)
+            .await
+            .ok()
+            .and_then(|scorer| {
+                let me = u64::try_from(scorer.id()).unwrap_or_default();
+                ranked.iter().find(|r| r.participant == me).map(make)
+            }),
+        None => None,
+    };
     let challenges = matrix.then(|| {
         board
             .catalog
@@ -194,6 +221,10 @@ pub async fn scoreboard(
         total: counter.total(),
         unit: counter.label(),
         rows,
+        participants,
+        page: u32::try_from(page).unwrap_or(u32::MAX),
+        per_page: u32::try_from(per_page).unwrap_or(BOARD_PAGE as u32),
+        mine,
         challenges,
         frozen_at,
     }))

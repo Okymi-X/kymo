@@ -1,4 +1,5 @@
 import { ApiError, baseHeaders, request } from './client'
+import { FETCH_SIZE } from '../lib/paging'
 import type { ChallengeSettings, Tournament } from './types'
 import type {
   AddressUse,
@@ -21,7 +22,7 @@ import type {
   PublicEvent,
   MyInstance,
   VpnConnection,
-  AdminInstance,
+  AdminInstances,
   StopManyResult,
   VerifyLogEntry,
   AuditPage,
@@ -91,6 +92,9 @@ const BASE = '/api/v1'
 const enc = encodeURIComponent
 
 /** Builds `?a=1&b=2` from the defined values only. */
+/** Rows on one scoreboard page: the first page is the top 100. */
+export const BOARD_PAGE = 100
+
 export function query(params: Record<string, string | number | boolean | undefined | null>): string {
   const q = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') q.set(k, String(v))
@@ -193,7 +197,7 @@ export const platform = {
   stopInstance: (slug: string, id: number) => request<InstanceView>('DELETE', `${ch(slug, id)}/instance`),
   instances: (slug: string) => request<{ instances: InstanceListItem[] }>('GET', `${ev(slug)}/instances`),
   scoreTimeline: (slug: string, top: number) => request<ScoreTimeline>('GET', `${ev(slug)}/scoreboard/timeline?top=${top}`),
-  scoreboard: (slug: string) => request<Scoreboard>('GET', `${ev(slug)}/scoreboard?matrix=true`),
+  scoreboard: (slug: string, page = 1) => request<Scoreboard>('GET', `${ev(slug)}/scoreboard${query({ matrix: true, page, per_page: BOARD_PAGE })}`),
   progress: (slug: string) => request<Progress>('GET', `${ev(slug)}/progress`),
 
   // VPN
@@ -263,7 +267,9 @@ export const platform = {
   updateEvent: (id: number, body: Partial<EventBody>) => request<EventInfo>('PUT', `/admin/events/${id}`, body),
   setEventState: (id: number, state: string) => request<EventInfo>('POST', `/admin/events/${id}/state`, { state }),
   deleteEvent: (id: number) => request<void>('DELETE', `/admin/events/${id}`),
-  participants: (id: number) => request<Participant[]>('GET', `/admin/events/${id}/participants`),
+  /** One server page (50) of an event's participants, optionally narrowed by name. */
+  participants: (id: number, params: { q?: string; page?: number } = {}) =>
+    request<Page<Participant>>('GET', `/admin/events/${id}/participants${query({ q: params.q?.trim() || undefined, page: params.page, per_page: FETCH_SIZE })}`),
   setScoreboardPublic: (id: number, value: boolean) => request<unknown>('POST', `/admin/events/${id}/scoreboard`, { public: value }),
   categories: (id: number) => request<Category[]>('GET', `/admin/events/${id}/categories`),
   createCategory: (id: number, name: string) => request<Category>('POST', `/admin/events/${id}/categories`, { name }),
@@ -295,10 +301,11 @@ export const platform = {
   saveJeopardySettings: (id: number, body: JeopardySettings) => request<JeopardySettings>('PUT', `/admin/events/${id}/jeopardy`, body),
   submissions: (id: number, params: { page?: number; verdict?: string; user_id?: number; challenge_id?: number; ip?: string }) =>
     request<Page<SubmissionLine>>('GET', `/admin/events/${id}/submissions${query({ per_page: 25, ...params })}`),
-  adminInstances: (id: number, params: { live?: boolean; from?: number | null; to?: number | null; q?: string } = {}) =>
-    request<{ instances: AdminInstance[]; total: number }>(
+  /** One server page (50 runs) of an event's instances; the screen shows 25 of them at a time. */
+  adminInstances: (id: number, params: { live?: boolean; from?: number | null; to?: number | null; q?: string; state?: string; page?: number } = {}) =>
+    request<AdminInstances>(
       'GET',
-      `/admin/events/${id}/instances${query({ live: params.live || undefined, from: params.from, to: params.to, q: params.q?.trim() || undefined, limit: 1000 })}`,
+      `/admin/events/${id}/instances${query({ live: params.live || undefined, from: params.from, to: params.to, q: params.q?.trim() || undefined, state: params.state || undefined, page: params.page, per_page: FETCH_SIZE })}`,
     ),
   stopAdminInstances: (eventId: number, body: { ids?: number[]; all_live?: boolean; from?: number | null; to?: number | null; q?: string }) =>
     request<StopManyResult>('POST', `/admin/events/${eventId}/instances/stop`, body),

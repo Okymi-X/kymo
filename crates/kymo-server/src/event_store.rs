@@ -516,6 +516,47 @@ pub async fn participants(pool: &SqlitePool, event_id: i64) -> Result<Vec<Partic
     .await?)
 }
 
+/// One page of an event's participants, oldest registration first, and how many there are in all.
+/// `text` narrows the list to names that contain it.
+pub async fn participants_page(
+    pool: &SqlitePool,
+    event_id: i64,
+    text: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<Participant>, i64), ApiError> {
+    const FROM: &str = "FROM event_participant p LEFT JOIN user u ON u.id = p.user_id \
+        LEFT JOIN player_team t ON t.id = p.team_id \
+        WHERE p.event_id = ?1 \
+          AND (?2 IS NULL OR COALESCE(u.display_name, t.name) LIKE ?2 ESCAPE '\\' \
+               OR u.username LIKE ?2 ESCAPE '\\')";
+    let like = text.map(str::trim).filter(|t| !t.is_empty()).map(|t| {
+        let escaped = t
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        format!("%{escaped}%")
+    });
+    let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT p.id, p.user_id, p.team_id, COALESCE(u.display_name, t.name) AS name, \
+         CASE WHEN p.team_id IS NULL THEN 1 ELSE (SELECT COUNT(*) FROM player_team_member m WHERE m.team_id = p.team_id) END AS members, \
+         p.registered_at, p.disqualified_at, p.disqualified_reason, p.locked_at, p.locked_after_round \
+         {FROM} ORDER BY p.id LIMIT ?3 OFFSET ?4"
+    )))
+    .bind(event_id)
+    .bind(like.clone())
+    .bind(limit.clamp(1, 100))
+    .bind(offset.max(0))
+    .fetch_all(pool)
+    .await?;
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) {FROM}")))
+        .bind(event_id)
+        .bind(like)
+        .fetch_one(pool)
+        .await?;
+    Ok((rows, total))
+}
+
 /// Events a team is registered in, which bound what its roster may do.
 pub async fn of_team(pool: &SqlitePool, team_id: i64) -> Result<Vec<EventRow>, ApiError> {
     Ok(sqlx::query_as(

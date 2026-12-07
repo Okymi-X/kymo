@@ -1841,7 +1841,7 @@ async fn rounds_lock_players_out_of_the_challenges_without_removing_them() {
             None,
         )
         .await;
-    let bob_row = people
+    let bob_row = people["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -1849,7 +1849,7 @@ async fn rounds_lock_players_out_of_the_challenges_without_removing_them() {
         .unwrap()["id"]
         .as_i64()
         .unwrap();
-    let alice_row = people
+    let alice_row = people["items"]
         .as_array()
         .unwrap()
         .iter()

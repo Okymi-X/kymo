@@ -166,6 +166,10 @@ pub async fn list(
         *flag_totals.entry(flag.challenge_id).or_default() += 1;
     }
     let codes = crate::code::configs_of_event(&state.pool, event_id).await?;
+    // Attempts used, for every challenge and question at once: this list is the most asked of the
+    // whole event, and a query per challenge made each call cost dozens.
+    let attempts = jeopardy_store::attempts_by_challenge(&state.pool, play.scorer).await?;
+    let item_attempts = jeopardy_store::item_attempts_by_item(&state.pool, play.scorer).await?;
     let mut challenges = Vec::new();
     // In a pooled event, the participant's own host (given now if they have none), worked out
     // once for every challenge that needs no particular tag. A pool that cannot place them yet
@@ -179,8 +183,7 @@ pub async fn list(
         let mut items = Vec::new();
         if dfir {
             for item in all_items.iter().filter(|i| i.challenge_id == row.id) {
-                let used =
-                    jeopardy_store::item_attempts_used(&state.pool, item.id, play.scorer).await?;
+                let used = item_attempts.get(&item.id).copied().unwrap_or(0);
                 items.push(ItemOut {
                     id: item.id,
                     question: item.question.clone(),
@@ -216,7 +219,7 @@ pub async fn list(
         };
         let attempts_remaining = match row.max_attempts {
             Some(_) => {
-                let used = jeopardy_store::attempts_used(&state.pool, row.id, play.scorer).await?;
+                let used = attempts.get(&row.id).copied().unwrap_or(0);
                 row.attempt_cap().remaining(used)
             }
             None => None,

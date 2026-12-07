@@ -408,7 +408,14 @@ export interface Scoreboard {
   /** Units of the released, visible challenges. */
   total: number
   unit: UnitLabel
+  /** This page of the ranking, best first. */
   rows: BoardRow[]
+  /** Everyone on the board. */
+  participants: number
+  page: number
+  per_page: number
+  /** The signed in player's own row, wherever it falls. */
+  mine?: BoardRow | null
   challenges?: { id: number; title: string; category_id: number }[] | null
   /** Set while the board is frozen: the moment it shows. */
   frozen_at?: number | null
@@ -701,6 +708,17 @@ export interface VerifyLogEntry {
   passed: number
   total: number
   checks: { id: string; state: 'fixed' | 'failed' | 'broken'; detail: string }[]
+}
+
+/** One server page of the admin instance list. */
+export interface AdminInstances {
+  instances: AdminInstance[]
+  /** Runs that match the search and filters. */
+  total: number
+  /** Of those, the ones still live: what "stop all active" would stop. */
+  live_total: number
+  page: number
+  per_page: number
 }
 
 export interface AdminInstance {

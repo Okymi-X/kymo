@@ -1,7 +1,7 @@
 //! Storage for Jeopardy play: per event settings, submissions, solves, hint unlocks and the
 //! inputs that kymo-jeopardy ranks. No scoring rule lives here.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use kymo_jeopardy::board::{BoardConfig, Challenge, Participant, Solve, TieBreak};
 use kymo_jeopardy::units::Shape;
@@ -563,6 +563,43 @@ pub async fn attempts_used(
     .fetch_one(pool)
     .await?;
     Ok(u32::try_from(n).unwrap_or(u32::MAX))
+}
+
+/// Counted attempts on every challenge this participant has tried, in one query: the challenge
+/// list shows what is left on each, and asking challenge by challenge cost a query apiece.
+pub async fn attempts_by_challenge(
+    pool: &SqlitePool,
+    scorer: Scorer,
+) -> Result<HashMap<i64, u32>, ApiError> {
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT challenge_id, COUNT(*) FROM submission WHERE participant_kind = ? AND participant_id = ? AND verdict <> 'bad_format' GROUP BY challenge_id",
+    )
+    .bind(scorer.kind())
+    .bind(scorer.id())
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, n)| (id, u32::try_from(n).unwrap_or(u32::MAX)))
+        .collect())
+}
+
+/// The same for the questions of a DFIR challenge, by question.
+pub async fn item_attempts_by_item(
+    pool: &SqlitePool,
+    scorer: Scorer,
+) -> Result<HashMap<i64, u32>, ApiError> {
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT item_id, COUNT(*) FROM submission WHERE participant_kind = ? AND participant_id = ? AND verdict <> 'bad_format' AND item_id IS NOT NULL GROUP BY item_id",
+    )
+    .bind(scorer.kind())
+    .bind(scorer.id())
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, n)| (id, u32::try_from(n).unwrap_or(u32::MAX)))
+        .collect())
 }
 
 pub async fn unlocked_hints(pool: &SqlitePool, scorer: Scorer) -> Result<HashSet<i64>, ApiError> {
