@@ -14,6 +14,7 @@ import { useAppearance } from './ThemeLoader'
 import { PlayerStatus } from './platform/PlayerStatus'
 import { Banners } from './notices/Banners'
 import { Bell } from './notices/Bell'
+import { HelpButton } from './help/HelpButton'
 import { HelpDock } from './help/HelpDock'
 import { HelpProvider } from './help/HelpProvider'
 import { StatusPill } from './ui'
@@ -197,6 +198,7 @@ function Header({ onSearch }: { onSearch: () => void }) {
               <kbd className="hidden rounded border border-line px-1.5 py-0.5 font-mono text-[11px] sm:inline">{shortcut}</kbd>
             </button>
           )}
+          {signedIn && <HelpButton />}
           {signedIn && <Bell />}
           <ThemeToggle />
           {admin || who ? (

@@ -651,12 +651,12 @@ pub const TEXTS: &[Text] = &[
         kind: "ticket_new",
         en: l(
             "New player report",
-            "{count} reports are waiting for an answer. Open the inbox and take one.",
+            "A player needs help. Open the inbox and take the report.",
             "Open the inbox",
         ),
         fr: l(
             "Nouveau signalement",
-            "{count} signalements attendent une réponse. Ouvrez la boîte et prenez-en un.",
+            "Un joueur a besoin d'aide. Ouvrez la boîte et prenez le signalement.",
             "Ouvrir la boîte",
         ),
     },

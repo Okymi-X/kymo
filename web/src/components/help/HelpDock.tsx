@@ -1,26 +1,20 @@
 import { LifeBuoy, Maximize2, Minimize2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { useWho } from '../../api/client'
-import { useMyPermissions } from '../../api/platformHooks'
-import { useSummary, useUnreadTickets } from '../../api/ticketHooks'
 import { ticketFromSearch } from '../../lib/tickets'
 import { useHelp } from './helpContext'
 import { PlayerPanel } from './PlayerPanel'
 import { StaffPanel } from './StaffPanel'
+import { useHelpBadge } from './useHelpBadge'
 
 /** The help drawer on the right edge of every page. Closed, it is a thin handle with a badge; open, it slides over the
  *  page without moving it. Players write to the organizers here; organizers answer here. The panel stays mounted while
  *  closed, so a half written message survives a page change. */
 export function HelpDock() {
-  const who = useWho()
-  const perms = useMyPermissions().data
-  const staff = perms?.permissions.includes('handle_tickets') ?? false
-  const player = !staff && who !== null && who.role !== 'referee'
+  const { mode, count: badge } = useHelpBadge()
+  const staff = mode === 'staff'
+  const player = mode === 'player'
   const help = useHelp()
-  const unread = useUnreadTickets(player).data?.unread ?? 0
-  const waiting = useSummary(staff).data?.waiting ?? 0
-  const badge = staff ? waiting : unread
   const [expanded, setExpanded] = useState(false)
   const panel = useRef<HTMLElement>(null)
   const { search, pathname } = useLocation()
@@ -53,7 +47,9 @@ export function HelpDock() {
         <button
           type="button"
           onClick={() => help.show()}
-          aria-label={badge > 0 ? `${label}, ${badge} ${staff ? 'waiting' : 'new'}` : label}
+          // The header button is the accessible control; this handle is the same thing within reach of the pointer.
+          aria-hidden="true"
+          tabIndex={-1}
           className="no-print fixed right-0 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-2 rounded-l-card border border-r-0 border-line bg-surface px-2 py-3 text-muted shadow-[var(--shadow-lift)] transition-colors hover:text-ink"
         >
           <LifeBuoy size={18} aria-hidden="true" />

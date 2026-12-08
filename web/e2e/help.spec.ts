@@ -36,6 +36,10 @@ test('a player reports a problem, two organizers share the inbox, and it ends in
   const player = await signedIn(browser, 'ada_help')
   const omar = await signedIn(browser, 'omar_help')
   const lea = await signedIn(browser, 'lea_help')
+  // Other notices are in the bell already (an organizer was made a monitor): the reports must add none.
+  const bell = (page: Page) => page.getByRole('link', { name: /^Notifications/ }).getAttribute('aria-label')
+  const omarBell = await bell(omar)
+  const adaBell = await bell(player)
 
   // The drawer is on the right of every page, closed until it is asked for.
   await expect(player.getByRole('button', { name: 'Help', exact: true })).toBeVisible()
@@ -56,6 +60,8 @@ test('a player reports a problem, two organizers share the inbox, and it ends in
 
   // An organizer sees the count on the handle without opening anything.
   await expect(omar.getByRole('button', { name: /Help inbox, 1 waiting/ })).toBeVisible({ timeout: 20_000 })
+  // The number is on the Help icon; the bell counts nothing for it.
+  expect(await bell(omar)).toBe(omarBell)
   await omar.getByRole('button', { name: /Help inbox/ }).click()
   const inbox = drawer(omar, 'Help inbox')
   await inbox.getByRole('button', { name: /ada_help/ }).click()
@@ -87,6 +93,8 @@ test('a player reports a problem, two organizers share the inbox, and it ends in
 
   // The player reads the answer; the private note is nowhere on their page.
   await expect(mine.getByText('The lab server was restarted. Try again now.')).toBeVisible({ timeout: 20_000 })
+  await expect(player.getByRole('button', { name: /^Help/ })).toBeVisible()
+  expect(await bell(player)).toBe(adaBell)
   await expect(player.locator('body')).not.toContainText('secret note')
   await expect(player.locator('body')).not.toContainText('omar_help')
   await expect(player.locator('body')).not.toContainText('lea_help')
@@ -159,6 +167,7 @@ test('the organizer console has a Help requests page with the same inbox', async
   // The menu shows how many are waiting, and the page lists them with the report open beside the list.
   const link = page.getByRole('navigation', { name: 'Organizer' }).getByRole('link', { name: /Help requests/ })
   await expect(link).toBeVisible()
+  await expect(link.getByLabel(/waiting/)).toBeVisible()
   await link.click()
   await expect(page.getByRole('heading', { name: 'Help requests' })).toBeVisible()
   await page.getByRole('radio', { name: /^All/ }).click()

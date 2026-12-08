@@ -133,6 +133,15 @@ impl Rig {
             .collect()
     }
 
+    /// What the bell counts: unread notices in the inbox.
+    async fn bell(&self, token: &str) -> i64 {
+        let (status, body) = self
+            .call("GET", "/me/notices/unread-count", token, None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["count"].as_i64().unwrap()
+    }
+
     async fn audited(&self, action: &str) -> i64 {
         sqlx::query_scalar("SELECT COUNT(*) FROM audit WHERE action = ?")
             .bind(action)
@@ -147,12 +156,26 @@ async fn a_report_goes_from_the_player_to_the_organizers_and_back_to_history() {
     let r = rig().await;
     let (amina, _) = r.player("amina").await;
     let (omar, omar_id) = r.staff("omar", "monitor").await;
+    // Other notices (being made a monitor, for one) are in the bell already; a report must add none.
+    let omar_bell = r.bell(&omar).await;
+    let amina_bell = r.bell(&amina).await;
 
     let id = r
         .report(&amina, "instance", "My instance will not start")
         .await;
     // The organizers are told, once, and the player has nothing unread yet.
-    assert!(r.notices(&omar).await.contains(&"ticket_new".to_owned()));
+    assert!(
+        !r.notices(&omar)
+            .await
+            .iter()
+            .any(|k| k.starts_with("ticket_")),
+        "ticket notices are not kept in the inbox"
+    );
+    assert_eq!(
+        r.bell(&omar).await,
+        omar_bell,
+        "the bell does not count a new report: the Help requests badge does"
+    );
     let (_, mine) = r.call("GET", "/tickets/mine", &amina, None).await;
     assert_eq!(mine["total"], 1);
     assert_eq!(mine["unread"], 0);
@@ -200,9 +223,20 @@ async fn a_report_goes_from_the_player_to_the_organizers_and_back_to_history() {
         .await;
     assert_eq!(status, StatusCode::OK);
 
-    assert!(r.notices(&amina).await.contains(&"ticket_reply".to_owned()));
+    assert!(
+        !r.notices(&amina)
+            .await
+            .iter()
+            .any(|k| k.starts_with("ticket_")),
+        "ticket notices are not kept in the inbox"
+    );
     let (_, mine) = r.call("GET", "/tickets/mine", &amina, None).await;
     assert_eq!(mine["unread"], 1);
+    assert_eq!(
+        r.bell(&amina).await,
+        amina_bell,
+        "the bell does not count an answer: the Help badge does"
+    );
     assert_eq!(mine["items"][0]["state"], "answered");
     assert_eq!(mine["items"][0]["unread"], true);
 
@@ -237,11 +271,10 @@ async fn a_report_goes_from_the_player_to_the_organizers_and_back_to_history() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(
-        r.notices(&omar)
-            .await
-            .contains(&"ticket_player_reply".to_owned())
-    );
+    // The owner sees it in the Help requests count, not in the bell.
+    let (_, summary) = r.call("GET", "/admin/tickets/summary", &omar, None).await;
+    assert_eq!(summary["waiting"], 1);
+    assert_eq!(r.bell(&omar).await, omar_bell);
     let (_, staff_view) = r
         .call("GET", &format!("/admin/tickets/{id}"), &omar, None)
         .await;
@@ -260,11 +293,12 @@ async fn a_report_goes_from_the_player_to_the_organizers_and_back_to_history() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(
-        r.notices(&amina)
-            .await
-            .contains(&"ticket_resolved".to_owned())
+    let (_, unread) = r.call("GET", "/tickets/unread", &amina, None).await;
+    assert_eq!(
+        unread["unread"], 1,
+        "the resolution is unread until the player opens it"
     );
+    assert_eq!(r.bell(&amina).await, amina_bell);
     let (_, active) = r.call("GET", "/admin/tickets?view=all", &omar, None).await;
     assert_eq!(active["total"], 0);
     let (_, history) = r
@@ -823,7 +857,9 @@ async fn many_reports_about_one_problem_are_grouped_and_answered_together() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["done"], 4);
     for token in &players {
-        assert!(r.notices(token).await.contains(&"ticket_reply".to_owned()));
+        let (_, unread) = r.call("GET", "/tickets/unread", token, None).await;
+        assert_eq!(unread["unread"], 1, "each player has one unread answer");
+        assert_eq!(r.bell(token).await, 0);
     }
     let (status, body) = r
         .call(

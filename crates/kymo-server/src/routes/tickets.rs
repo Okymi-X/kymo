@@ -90,13 +90,15 @@ async fn tell_staff(state: &AppState, owner: Option<i64>, id: i64) {
         Some(owner) => {
             let spec = NoticeSpec::new("ticket_player_reply", Severity::Info)
                 .link(inbox_link(id))
-                .dedupe(format!("ticket_player_reply:{id}"));
+                .dedupe(format!("ticket_player_reply:{id}"))
+                .persist(false);
             notify(state, Recipients::User(owner), spec).await;
         }
         None => {
             let spec = NoticeSpec::new("ticket_new", Severity::Info)
                 .link("/organizer/help")
-                .dedupe("ticket_new");
+                .dedupe("ticket_new")
+                .persist(false);
             notify(
                 state,
                 Recipients::Permission(Permission::HandleTickets),
@@ -397,7 +399,8 @@ pub async fn assign(
     if input.user_id != who {
         let spec = NoticeSpec::new("ticket_player_reply", Severity::Info)
             .link(inbox_link(id))
-            .dedupe(format!("ticket_player_reply:{id}"));
+            .dedupe(format!("ticket_player_reply:{id}"))
+            .persist(false);
         notify(&state, Recipients::User(input.user_id), spec).await;
     }
     Ok(Json(json!({ "ok": true })))
@@ -420,7 +423,8 @@ async fn tell_player(state: &AppState, user_id: i64, id: i64, kind: &'static str
     };
     let spec = NoticeSpec::new(kind, severity)
         .link(help_link(id))
-        .dedupe(format!("ticket:{id}"));
+        .dedupe(format!("ticket:{id}"))
+        .persist(false);
     notify(state, Recipients::User(user_id), spec).await;
 }
 
