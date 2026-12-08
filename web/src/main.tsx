@@ -42,6 +42,7 @@ const RefereePlayers = lazy(() => import('./pages/referee/RefereePlayers').then(
 const OrganizerHome = lazy(() => import('./pages/organizer/OrganizerHome').then((m) => ({ default: m.OrganizerHome })))
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })))
 const Tokens = lazy(() => import('./pages/Tokens').then((m) => ({ default: m.Tokens })))
+const HelpInbox = lazy(() => import('./pages/admin/HelpInbox').then((m) => ({ default: m.HelpInbox })))
 const Messages = lazy(() => import('./pages/admin/Messages').then((m) => ({ default: m.Messages })))
 const EmbedPage = lazy(() => import('./pages/EmbedPage').then((m) => ({ default: m.EmbedPage })))
 const ReportPage = lazy(() => import('./pages/ReportPage').then((m) => ({ default: m.ReportPage })))
@@ -97,6 +98,7 @@ createRoot(document.getElementById('root')!).render(
                   <Route path="labs" element={<Labs />} />
                   <Route path="monitor" element={<Monitor />} />
                   <Route path="messages" element={<Messages />} />
+                  <Route path="help" element={<HelpInbox />} />
                   <Route path="appearance" element={<Settings />} />
                   <Route path="tokens" element={<Tokens />} />
                   <Route path="*" element={<NotFound />} />

@@ -14,6 +14,8 @@ import { useAppearance } from './ThemeLoader'
 import { PlayerStatus } from './platform/PlayerStatus'
 import { Banners } from './notices/Banners'
 import { Bell } from './notices/Bell'
+import { HelpDock } from './help/HelpDock'
+import { HelpProvider } from './help/HelpProvider'
 import { StatusPill } from './ui'
 
 const shortcut = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd K' : 'Ctrl K'
@@ -243,6 +245,7 @@ export function Shell({ children }: { children?: ReactNode }) {
 
   return (
     <HeaderProvider>
+      <HelpProvider>
       <div className="min-h-screen">
         <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-50 focus:rounded-control focus:bg-surface focus:px-4 focus:py-2 focus:font-medium focus:shadow-[var(--shadow-lift)]">
           Skip to content
@@ -252,7 +255,9 @@ export function Shell({ children }: { children?: ReactNode }) {
         {signedIn && <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />}
         {help && <ShortcutsDialog onClose={() => setHelp(false)} />}
         <main id="main" tabIndex={-1} className="mx-auto max-w-6xl px-4 py-10 focus:outline-none"><Suspense fallback={<p role="status" className="py-10 text-center text-muted">Loading...</p>}>{children ?? <Outlet />}</Suspense></main>
+        {signedIn && <HelpDock />}
       </div>
+      </HelpProvider>
     </HeaderProvider>
   )
 }

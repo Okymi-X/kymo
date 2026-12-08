@@ -3,7 +3,7 @@ import { Search } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { api, session, useCanMonitor, useIsAdmin, useWho } from '../api/client'
 import { useTournaments } from '../api/hooks'
-import { useEvents } from '../api/platformHooks'
+import { useCan, useEvents } from '../api/platformHooks'
 import { filterCommands, type Command } from '../lib/palette'
 
 function Key({ children }: { children: string }) {
@@ -18,6 +18,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const admin = useIsAdmin()
   const who = useWho()
   const monitor = useCanMonitor()
+  const tickets = useCan('handle_tickets')
   const { data } = useTournaments()
   const events = useEvents().data
 
@@ -46,6 +47,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       list.push({ id: 'appearance', label: 'Appearance', group: 'Pages', run: go('/organizer/appearance') })
       list.push({ id: 'tokens', label: 'API tokens', group: 'Pages', run: go('/organizer/tokens') })
     }
+    if (tickets) list.push({ id: 'help-requests', label: 'Help requests', group: 'Pages', run: go('/organizer/help') })
     if (monitor) list.push({ id: 'monitor', label: 'Monitor', group: 'Pages', run: go('/organizer/monitor') })
     // Tournament events are listed with the tournaments below; the rest are Jeopardy events.
     for (const e of events ?? []) {
@@ -60,7 +62,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     }
     const order = ['Pages', 'Events', 'Tournaments', 'Account']
     return list.sort((a, b) => order.indexOf(a.group ?? '') - order.indexOf(b.group ?? ''))
-  }, [data, events, admin, who, monitor, navigate])
+  }, [data, events, admin, who, monitor, tickets, navigate])
 
   const results = useMemo(() => filterCommands(commands, query), [commands, query])
 

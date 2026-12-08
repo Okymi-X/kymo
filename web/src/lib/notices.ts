@@ -375,6 +375,7 @@ export function refreshKeysFor(n: Pick<Notice, 'kind'>): string[] {
   const board = ['challenges', 'scoreboard', 'progress', 'timeline', 'play', 'home']
   if (k === 'account_role_changed' || k === 'account_banned' || k === 'account_unbanned' || k === 'account_disqualified' || k === 'account_reinstated')
     return ['permissions', 'me', 'instances', 'my-instance', 'vpn', 'events', 'event', ...board]
+  if (k.startsWith('ticket_')) return ['tickets']
   if (k.startsWith('challenge_') || k === 'points_changed' || k === 'solve_revoked') return [...board, 'event']
   if (k.startsWith('team_') && k !== 'team_advanced') return ['team', 'me', 'progress', 'scoreboard', 'events']
   if (k.startsWith('instance_') || k.startsWith('host_') || k.startsWith('lab_host') || k === 'all_hosts_full' || k.startsWith('vpn_'))

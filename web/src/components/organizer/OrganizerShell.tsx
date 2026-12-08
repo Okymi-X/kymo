@@ -5,6 +5,7 @@ import { api, session, useWho } from '../../api/client'
 import { useMyPermissions } from '../../api/platformHooks'
 import { ORG, ORG_LINKS } from '../../lib/organizer'
 import { REF, REF_LINKS } from '../../lib/referee'
+import { useSummary } from '../../api/ticketHooks'
 import { useOpenAlerts } from '../monitor/useOpenAlerts'
 import { ThemeToggle } from '../ThemeToggle'
 import { useAppearance } from '../ThemeLoader'
@@ -24,6 +25,7 @@ export function OrganizerShell() {
   const links = ORG_LINKS.filter((l) => granted.has(l.needs))
   const hasReferee = REF_LINKS.some((l) => granted.has(l.needs))
   const openAlerts = useOpenAlerts(granted.has('monitor'))
+  const waiting = useSummary(granted.has('handle_tickets')).data?.waiting ?? 0
   // A referee has no organizer tools: their own console is the place to be.
   if (!mine.isPending && links.length === 0 && hasReferee) return <Navigate to={REF} replace />
   const signOut = () => {
@@ -71,6 +73,7 @@ export function OrganizerShell() {
                       className={({ isActive }) => `${LINK} whitespace-nowrap ${isActive ? 'bg-line/60 text-ink' : 'text-muted hover:bg-line/40 hover:text-ink'}`}
                     >
                       {l.label}
+                      {l.needs === 'handle_tickets' && waiting > 0 && <span aria-label={`${waiting} waiting`} className="rounded-full bg-accent px-1.5 text-xs font-semibold text-bg">{waiting}</span>}
                       {l.needs === 'monitor' && openAlerts > 0 && <span className="rounded-full bg-danger px-1.5 text-xs font-semibold text-bg">{openAlerts}</span>}
                     </NavLink>
                   ))}

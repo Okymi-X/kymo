@@ -19,6 +19,7 @@ export type Permission =
   | 'moderate_bans'
   | 'disqualify'
   | 'view_audit'
+  | 'handle_tickets'
   | 'view_hidden_scoreboard'
   | 'manage_permissions'
 

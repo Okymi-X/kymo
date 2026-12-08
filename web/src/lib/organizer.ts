@@ -18,6 +18,7 @@ export const ORG_LINKS: OrgLink[] = [
   { to: orgEvents, label: 'Events', needs: 'manage_events', group: 'Run' },
   { to: `${ORG}/monitor`, label: 'Monitor', needs: 'monitor', group: 'Run' },
   { to: `${ORG}/messages`, label: 'Messages', needs: 'manage_events', group: 'Run' },
+  { to: `${ORG}/help`, label: 'Help requests', needs: 'handle_tickets', group: 'Run' },
   { to: `${ORG}/users`, label: 'Users', needs: 'manage_users', group: 'People' },
   { to: `${ORG}/permissions`, label: 'Permissions', needs: 'manage_permissions', group: 'People' },
   { to: `${ORG}/labs`, label: 'Lab hosts', needs: 'manage_settings', group: 'Platform' },
