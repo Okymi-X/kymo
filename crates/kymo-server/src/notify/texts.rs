@@ -620,6 +620,59 @@ pub const TEXTS: &[Text] = &[
             "",
         ),
     },
+    // Help requests to the organizers
+    Text {
+        kind: "ticket_reply",
+        en: l(
+            "The organizers answered",
+            "You have a reply to your report. Open Help to read it.",
+            "Open Help",
+        ),
+        fr: l(
+            "Les organisateurs ont répondu",
+            "Vous avez une réponse à votre signalement. Ouvrez l'aide pour la lire.",
+            "Ouvrir l'aide",
+        ),
+    },
+    Text {
+        kind: "ticket_resolved",
+        en: l(
+            "Your report is resolved",
+            "The organizers marked your report as resolved. It stays in your history, and you can reopen it for two days.",
+            "Open Help",
+        ),
+        fr: l(
+            "Votre signalement est résolu",
+            "Les organisateurs ont marqué votre signalement comme résolu. Il reste dans votre historique et vous pouvez le rouvrir pendant deux jours.",
+            "Ouvrir l'aide",
+        ),
+    },
+    Text {
+        kind: "ticket_new",
+        en: l(
+            "New player report",
+            "{count} reports are waiting for an answer. Open the inbox and take one.",
+            "Open the inbox",
+        ),
+        fr: l(
+            "Nouveau signalement",
+            "{count} signalements attendent une réponse. Ouvrez la boîte et prenez-en un.",
+            "Ouvrir la boîte",
+        ),
+    },
+    Text {
+        kind: "ticket_player_reply",
+        en: l(
+            "A player answered",
+            "A player replied on a report you took. Open it and answer.",
+            "Open the report",
+        ),
+        fr: l(
+            "Un joueur a répondu",
+            "Un joueur a répondu à un signalement que vous avez pris. Ouvrez-le et répondez.",
+            "Ouvrir le signalement",
+        ),
+    },
     Text {
         kind: "account_banned",
         en: l(

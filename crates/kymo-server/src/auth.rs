@@ -82,7 +82,8 @@ pub mod needs {
         PlayEvent,
         ManageTeam,
         SubmitFlag,
-        StartInstance
+        StartInstance,
+        HandleTickets
     );
 }
 

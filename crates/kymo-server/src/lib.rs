@@ -50,6 +50,7 @@ pub mod state;
 pub mod submit;
 pub mod team_store;
 pub mod text;
+pub mod ticket_store;
 pub mod tls;
 pub mod tokens;
 pub mod users;

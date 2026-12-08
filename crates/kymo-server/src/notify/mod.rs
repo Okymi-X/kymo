@@ -902,6 +902,10 @@ mod tests {
 
     /// The kinds the product handbook defines. Producers elsewhere rely on each one existing.
     const KINDS: &[&str] = &[
+        "ticket_reply",
+        "ticket_resolved",
+        "ticket_new",
+        "ticket_player_reply",
         "flag_sharing_warning",
         "flag_sharing_banned",
         "flag_sharing_disqualified",

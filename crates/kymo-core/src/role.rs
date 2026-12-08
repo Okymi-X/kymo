@@ -39,10 +39,12 @@ pub enum Permission {
     ViewHiddenScoreboard,
     /// Change which role may do what.
     ManagePermissions,
+    /// Read and answer the help requests players send, and resolve them.
+    HandleTickets,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 18] = [
+    pub const ALL: [Permission; 19] = [
         Permission::ViewPublic,
         Permission::ViewScoreboardPublic,
         Permission::PlayEvent,
@@ -61,6 +63,7 @@ impl Permission {
         Permission::ViewAudit,
         Permission::ViewHiddenScoreboard,
         Permission::ManagePermissions,
+        Permission::HandleTickets,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -83,6 +86,7 @@ impl Permission {
             Permission::ViewAudit => "view_audit",
             Permission::ViewHiddenScoreboard => "view_hidden_scoreboard",
             Permission::ManagePermissions => "manage_permissions",
+            Permission::HandleTickets => "handle_tickets",
         }
     }
 }
@@ -152,7 +156,7 @@ impl Role {
             ),
             Role::Monitor => matches!(
                 permission,
-                ViewPublic | Monitor | ModerateBans | Disqualify | ViewAudit
+                ViewPublic | Monitor | ModerateBans | Disqualify | ViewAudit | HandleTickets
             ),
         }
     }
@@ -333,7 +337,14 @@ mod tests {
     fn monitor_matrix() {
         assert_eq!(
             granted(Role::Monitor),
-            vec![ViewPublic, Monitor, ModerateBans, Disqualify, ViewAudit]
+            vec![
+                ViewPublic,
+                Monitor,
+                ModerateBans,
+                Disqualify,
+                ViewAudit,
+                HandleTickets
+            ]
         );
     }
 
@@ -372,6 +383,7 @@ mod tests {
                 (Role::Monitor, ModerateBans, false),
                 (Role::Monitor, Disqualify, false),
                 (Role::Monitor, ViewAudit, false),
+                (Role::Monitor, HandleTickets, false),
             ]
         );
     }

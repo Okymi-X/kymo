@@ -19,6 +19,7 @@ mod scoreboard;
 mod siem;
 mod site;
 mod teams;
+mod tickets;
 mod vpn;
 
 use axum::Router;
@@ -95,6 +96,30 @@ pub fn router(state: AppState) -> Router {
         .route("/me/notices/{id}/read", post(notices::read))
         .route("/me/notices/{id}", delete(notices::dismiss))
         .route("/me/banners", get(notices::banners))
+        .route("/tickets", answered(post(tickets::create)))
+        .route("/tickets/mine", get(tickets::mine))
+        .route("/tickets/unread", get(tickets::unread))
+        .route("/tickets/{id}", get(tickets::show))
+        .route("/tickets/{id}/messages", answered(post(tickets::reply)))
+        .route("/tickets/{id}/resolve", small(post(tickets::close)))
+        .route("/tickets/{id}/reopen", small(post(tickets::reopen)))
+        .route("/admin/tickets", get(tickets::inbox))
+        .route("/admin/tickets/summary", get(tickets::summary))
+        .route("/admin/tickets/groups", get(tickets::groups))
+        .route("/admin/tickets/bulk", small(post(tickets::bulk)))
+        .route("/admin/tickets/{id}", get(tickets::staff_show))
+        .route("/admin/tickets/{id}/take", small(post(tickets::take)))
+        .route("/admin/tickets/{id}/release", small(post(tickets::release)))
+        .route("/admin/tickets/{id}/assign", small(post(tickets::assign)))
+        .route(
+            "/admin/tickets/{id}/messages",
+            small(post(tickets::staff_reply)),
+        )
+        .route("/admin/tickets/{id}/resolve", small(post(tickets::resolve)))
+        .route(
+            "/admin/tickets/{id}/reopen",
+            small(post(tickets::staff_reopen)),
+        )
         .route("/admin/events/{id}/notices", post(notices::announce))
         .route(
             "/admin/broadcasts",
