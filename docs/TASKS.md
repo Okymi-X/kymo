@@ -813,3 +813,14 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] Cause: `getByLabel('Format')` also matched the InfoTip button inside the field label (strict mode, 2 elements); now `getByRole('combobox', { name: /^Format/ })`
 - [x] ci.yml: e2e `needs: [web]` only, `web/dist` passed as an artifact, `paths-ignore` for docs and Markdown
 
+## T-047 Help drawer: players report problems, organizers answer and resolve
+- Status: in progress
+- Type: feat
+- Branch: feat/T-047-help-tickets
+- Depends: T-046
+- Acceptance: a signed in player writes to the organizers from a drawer on the right of every page; organizers with `handle_tickets` share one inbox, take a report so nobody answers twice, reply, leave staff only notes, resolve it into history; a player only reaches their own reports; limits and hostile input are refused with a reason
+- Verification: `cargo test -p kymo-server --test tickets` (8 tests), vitest (289), Playwright `web/e2e/help.spec.ts`
+- [x] Migration 0061 (`ticket`, `ticket_message`), permission `handle_tickets`, `ticket_store.rs`, `routes/tickets.rs`, four notice kinds in English and French
+- [x] Web: `components/help` (drawer, player panel, inbox, thread, bulk answer for a group), `api/tickets.ts`, `lib/tickets.ts`
+- [x] Organizer console page `/organizer/help` (same inbox, waiting count in the menu, palette entry, `help.spec.ts` third test)
+- [ ] Picker to hand a ticket to a named colleague, presence, attachments, team chat (see ARCHITECTURE, Help requests)
