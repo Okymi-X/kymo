@@ -153,6 +153,7 @@ impl Role {
                     | Referee
                     | ViewHiddenScoreboard
                     | Disqualify
+                    | HandleTickets
             ),
             Role::Monitor => matches!(
                 permission,
@@ -325,7 +326,8 @@ mod tests {
                 PlayEvent,
                 Referee,
                 Disqualify,
-                ViewHiddenScoreboard
+                ViewHiddenScoreboard,
+                HandleTickets
             ]
         );
         assert!(!Role::Referee.default_allows(SubmitFlag));

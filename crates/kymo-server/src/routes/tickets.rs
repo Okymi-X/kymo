@@ -85,7 +85,7 @@ async fn audit_player(
 }
 
 /// Tells staff a report is waiting: the owner when someone has it, every handler otherwise.
-async fn tell_staff(state: &AppState, owner: Option<i64>, id: i64) {
+async fn tell_staff(state: &AppState, owner: Option<i64>, escalated: bool, id: i64) {
     match owner {
         Some(owner) => {
             let spec = NoticeSpec::new("ticket_player_reply", Severity::Info)
@@ -95,16 +95,17 @@ async fn tell_staff(state: &AppState, owner: Option<i64>, id: i64) {
             notify(state, Recipients::User(owner), spec).await;
         }
         None => {
+            // A report forwarded to the admins is only theirs to answer.
+            let (who, key) = if escalated {
+                (Permission::ManageSettings, "ticket_new_admin")
+            } else {
+                (Permission::HandleTickets, "ticket_new")
+            };
             let spec = NoticeSpec::new("ticket_new", Severity::Info)
                 .link("/organizer/help")
-                .dedupe("ticket_new")
+                .dedupe(key)
                 .persist(false);
-            notify(
-                state,
-                Recipients::Permission(Permission::HandleTickets),
-                spec,
-            )
-            .await;
+            notify(state, Recipients::Permission(who), spec).await;
         }
     }
 }
@@ -130,7 +131,13 @@ pub async fn create(
     };
     audit_player(&state, &player, ip, action, opened.id, &input.category).await?;
     let row = store::of_player(&state.pool, player.id, opened.id).await?;
-    tell_staff(&state, row.assignee_id, opened.id).await;
+    tell_staff(
+        &state,
+        row.assignee_id,
+        row.escalated_at.is_some(),
+        opened.id,
+    )
+    .await;
     let status = if opened.existing {
         StatusCode::OK
     } else {
@@ -200,7 +207,7 @@ pub async fn reply(
 ) -> Result<Json<Value>, ApiError> {
     let body = store::clean(&input.body, store::BODY_MAX, "the message", true)?;
     let row = store::player_message(&state.pool, state.now(), player.id, id, &body).await?;
-    tell_staff(&state, row.assignee_id, id).await;
+    tell_staff(&state, row.assignee_id, row.escalated_at.is_some(), id).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -225,7 +232,7 @@ pub async fn reopen(
     store::of_player(&state.pool, player.id, id).await?;
     let row = store::reopen(&state.pool, state.now(), id, Some(player.id), None).await?;
     audit_player(&state, &player, ip, "ticket_reopen_by_player", id, "").await?;
-    tell_staff(&state, row.assignee_id, id).await;
+    tell_staff(&state, row.assignee_id, row.escalated_at.is_some(), id).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -248,6 +255,24 @@ fn me(caller: &Caller) -> Result<i64, ApiError> {
             "sign in with your own account to take, release or hand over a report".into(),
         )
     })
+}
+
+/// True for an admin: the people reports are forwarded to. A referee or monitor is not.
+async fn is_admin(state: &AppState, caller: &Caller) -> Result<bool, ApiError> {
+    state.can(caller.role, Permission::ManageSettings).await
+}
+
+/// A report forwarded to the admins is theirs alone to take, answer or resolve.
+async fn may_act(state: &AppState, caller: &Caller, id: i64) -> Result<(), ApiError> {
+    if is_admin(state, caller).await? {
+        return Ok(());
+    }
+    if store::by_id(&state.pool, id).await?.escalated_at.is_some() {
+        return Err(ApiError::Denied(
+            "this report was forwarded to the admins: only they can act on it".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// A staff row with its context as JSON and no raw text column.
@@ -281,6 +306,7 @@ pub async fn inbox(
         category,
         q: term,
         me: staff.0.user_id.unwrap_or(0),
+        admin: is_admin(&state, &staff.0).await?,
     };
     let list = store::staff_list(&state.pool, state.now(), &filter, per_page, offset).await?;
     Ok(Json(json!({
@@ -295,7 +321,8 @@ pub async fn summary(
     staff: Staff<needs::HandleTickets>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>, ApiError> {
-    let summary = store::summary(&state.pool, staff.0.user_id.unwrap_or(0)).await?;
+    let admin = is_admin(&state, &staff.0).await?;
+    let summary = store::summary(&state.pool, staff.0.user_id.unwrap_or(0), admin).await?;
     Ok(Json(json!(summary)))
 }
 
@@ -343,6 +370,7 @@ pub async fn take(
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, ApiError> {
     let who = me(&staff.0)?;
+    may_act(&state, &staff.0, id).await?;
     store::take(&state.pool, state.now(), who, id).await?;
     staff_audit(&state, &staff.0, "ticket_take", id, "").await?;
     Ok(Json(json!({ "ok": true })))
@@ -384,6 +412,14 @@ pub async fn assign(
     if banned || !state.can(role, Permission::HandleTickets).await? {
         return Err(ApiError::BadRequest(
             "that account cannot handle reports".into(),
+        ));
+    }
+    may_act(&state, &staff.0, id).await?;
+    if store::by_id(&state.pool, id).await?.escalated_at.is_some()
+        && !state.can(role, Permission::ManageSettings).await?
+    {
+        return Err(ApiError::BadRequest(
+            "this report is with the admins: hand it to an admin".into(),
         ));
     }
     let force = state.can(staff.0.role, Permission::ManageSettings).await?;
@@ -434,6 +470,7 @@ pub async fn staff_reply(
     Path(id): Path<i64>,
     Json(input): Json<StaffMessageIn>,
 ) -> Result<Json<Value>, ApiError> {
+    may_act(&state, &staff.0, id).await?;
     let body = store::clean(&input.body, store::BODY_MAX, "the message", true)?;
     let row = store::staff_message(
         &state.pool,
@@ -471,6 +508,7 @@ pub async fn resolve(
     Path(id): Path<i64>,
     Json(input): Json<ResolveIn>,
 ) -> Result<Json<Value>, ApiError> {
+    may_act(&state, &staff.0, id).await?;
     let note = note(&input.note)?;
     let row = store::resolve(
         &state.pool,
@@ -490,8 +528,45 @@ pub async fn staff_reopen(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, ApiError> {
+    may_act(&state, &staff.0, id).await?;
     store::reopen(&state.pool, state.now(), id, None, staff.0.user_id).await?;
     staff_audit(&state, &staff.0, "ticket_reopen", id, "").await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EscalateIn {
+    #[serde(default)]
+    note: String,
+}
+
+/// A referee or monitor forwards a report they cannot resolve. It leaves their hands, waits for the
+/// admins, and every admin is told.
+pub async fn escalate(
+    staff: Staff<needs::HandleTickets>,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<EscalateIn>,
+) -> Result<Json<Value>, ApiError> {
+    if is_admin(&state, &staff.0).await? {
+        return Err(ApiError::BadRequest(
+            "admins handle every report: there is no one above you to forward it to".into(),
+        ));
+    }
+    let note = note(&input.note)?;
+    store::escalate(&state.pool, state.now(), staff.0.user_id, id, &note).await?;
+    staff_audit(&state, &staff.0, "ticket_escalate", id, &note).await?;
+    let spec = NoticeSpec::new("ticket_escalated", Severity::Warning)
+        .link(inbox_link(id))
+        .dedupe("ticket_escalated")
+        .persist(false);
+    notify(
+        &state,
+        Recipients::Permission(Permission::ManageSettings),
+        spec,
+    )
+    .await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -538,8 +613,18 @@ pub async fn bulk(
         }
     };
     let note = note(&input.note)?;
+    let admin = is_admin(&state, &staff.0).await?;
     let (mut done, mut skipped) = (0_u32, 0_u32);
     for id in ids {
+        // Reports forwarded to the admins are skipped for anyone else.
+        if !admin
+            && store::by_id(&state.pool, id)
+                .await
+                .is_ok_and(|r| r.escalated_at.is_some())
+        {
+            skipped += 1;
+            continue;
+        }
         let result = match &reply {
             Some(body) => {
                 store::staff_message(&state.pool, state.now(), staff.0.user_id, id, body, false)

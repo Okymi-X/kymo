@@ -65,6 +65,9 @@ export interface StaffTicket {
   last_player_at: number
   resolved_at: number | null
   context: TicketContext
+  /** Set when a referee or monitor forwarded it to the admins: only an admin may act on it then. */
+  escalated_at: number | null
+  escalated_by_name: string | null
   /** The owner has not answered for a while: anyone may take it. */
   stale: boolean
 }
@@ -86,6 +89,7 @@ export interface TicketSummary {
   unassigned: number
   mine: number
   active: number
+  escalated: number
 }
 
 export interface TicketGroup {
@@ -97,7 +101,7 @@ export interface TicketGroup {
   count: number
 }
 
-export type InboxView = 'mine' | 'unassigned' | 'all' | 'history'
+export type InboxView = 'mine' | 'unassigned' | 'all' | 'escalated' | 'history'
 
 export interface InboxFilter {
   view: InboxView
@@ -146,6 +150,7 @@ export const tickets = {
   release: (id: number) => request<{ ok: true }>('POST', `/admin/tickets/${id}/release`),
   staffReply: (id: number, body: string, internal: boolean) => request<{ ok: true }>('POST', `/admin/tickets/${id}/messages`, { body, internal }),
   resolve: (id: number, note: string) => request<{ ok: true }>('POST', `/admin/tickets/${id}/resolve`, { note }),
+  escalate: (id: number, note: string) => request<{ ok: true }>('POST', `/admin/tickets/${id}/escalate`, { note }),
   staffReopen: (id: number) => request<{ ok: true }>('POST', `/admin/tickets/${id}/reopen`),
   bulk: (ids: number[], action: 'reply' | 'resolve', body: string, note: string) =>
     request<{ done: number; skipped: number }>('POST', '/admin/tickets/bulk', { ids, action, body, note }),

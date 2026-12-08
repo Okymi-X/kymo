@@ -369,8 +369,8 @@ async fn the_configuration_survives_a_restart() {
         rows.iter()
             .all(|r| r["role"] == "referee" && r["allowed"] == false)
     );
-    // The referee loses published scoreboards, play, disqualify and hidden scoreboards.
-    assert_eq!(rows.len(), 4);
+    // The referee loses published scoreboards, play, disqualify, hidden scoreboards and help requests.
+    assert_eq!(rows.len(), 5);
 }
 
 #[tokio::test]

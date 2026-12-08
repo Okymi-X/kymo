@@ -117,6 +117,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/admin/tickets/{id}/resolve", small(post(tickets::resolve)))
         .route(
+            "/admin/tickets/{id}/escalate",
+            small(post(tickets::escalate)),
+        )
+        .route(
             "/admin/tickets/{id}/reopen",
             small(post(tickets::staff_reopen)),
         )

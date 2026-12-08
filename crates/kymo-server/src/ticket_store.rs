@@ -83,10 +83,10 @@ pub struct Row {
     pub claimed_at: Option<i64>,
     pub last_player_at: i64,
     pub resolved_at: Option<i64>,
+    pub escalated_at: Option<i64>,
 }
 
-const ROW: &str =
-    "id, user_id, category, state, assignee_id, claimed_at, last_player_at, resolved_at";
+const ROW: &str = "id, user_id, category, state, assignee_id, claimed_at, last_player_at, resolved_at, escalated_at";
 
 pub async fn by_id(pool: &SqlitePool, id: i64) -> Result<Row, ApiError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -440,6 +440,46 @@ pub async fn take(pool: &SqlitePool, now: i64, staff_id: i64, id: i64) -> Result
     by_id(pool, id).await
 }
 
+/// Forwards a report to the admins. Whoever holds it, or anyone if nobody does, may; it is released,
+/// marked waiting again, and from then on only an admin can act on it.
+pub async fn escalate(
+    pool: &SqlitePool,
+    now: i64,
+    staff_id: Option<i64>,
+    id: i64,
+    note: &str,
+) -> Result<Row, ApiError> {
+    let mut tx = crate::db::begin_write(pool).await?;
+    let done = sqlx::query(
+        "UPDATE ticket SET escalated_at = ?1, escalated_by = ?2, state = 'open', assignee_id = NULL, claimed_at = NULL, updated_at = ?1 WHERE id = ?3 AND state != 'resolved' AND escalated_at IS NULL AND (assignee_id IS NULL OR assignee_id = ?2)",
+    )
+    .bind(now)
+    .bind(staff_id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if done == 0 {
+        tx.rollback().await?;
+        let row = by_id(pool, id).await?;
+        return Err(if row.state == "resolved" {
+            ApiError::Conflict("this report is already resolved".into())
+        } else if row.escalated_at.is_some() {
+            ApiError::Conflict("this report is already with the admins".into())
+        } else {
+            ApiError::Conflict("someone else has this report".into())
+        });
+    }
+    let line = if note.is_empty() {
+        "forwarded this report to the admins".to_owned()
+    } else {
+        format!("forwarded this report to the admins: {note}")
+    };
+    system_line(&mut tx, now, id, staff_id, true, &line).await?;
+    tx.commit().await?;
+    by_id(pool, id).await
+}
+
 /// Lets go of a report. The owner may; so may anyone when `force` (an organizer).
 pub async fn release(
     pool: &SqlitePool,
@@ -737,6 +777,9 @@ pub struct StaffListed {
     pub last_player_at: i64,
     pub resolved_at: Option<i64>,
     pub context: String,
+    /// When a referee or monitor forwarded it to the admins, and who: only an admin may act on it then.
+    pub escalated_at: Option<i64>,
+    pub escalated_by_name: Option<String>,
     /// True when the owner has not answered for `STALE_AFTER`: anyone may take it.
     #[sqlx(default)]
     pub stale: bool,
@@ -750,6 +793,8 @@ pub struct Filter {
     pub category: Option<String>,
     pub q: Option<String>,
     pub me: i64,
+    /// An admin also sees forwarded reports among the unassigned ones: they are theirs.
+    pub admin: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -758,6 +803,7 @@ pub enum View {
     Unassigned,
     #[default]
     All,
+    Escalated,
     History,
 }
 
@@ -768,8 +814,9 @@ impl View {
             Some("mine") => Ok(View::Mine),
             Some("unassigned") => Ok(View::Unassigned),
             Some("history") => Ok(View::History),
+            Some("escalated") => Ok(View::Escalated),
             Some(_) => Err(ApiError::BadRequest(
-                "view is mine, unassigned, all or history".into(),
+                "view is mine, unassigned, all, escalated or history".into(),
             )),
         }
     }
@@ -793,11 +840,12 @@ pub async fn staff_list(
     offset: i64,
 ) -> Result<Page<StaffListed>, ApiError> {
     // A fixed fragment, with every value bound.
-    const WHERE: &str = "((?1 = 'history' AND r.state = 'resolved') OR (?1 != 'history' AND r.state != 'resolved' AND (?1 = 'all' OR (?1 = 'mine' AND r.assignee_id = ?2) OR (?1 = 'unassigned' AND r.assignee_id IS NULL)))) AND (?3 IS NULL OR r.event_id = ?3) AND (?4 IS NULL OR r.challenge_id = ?4) AND (?5 IS NULL OR r.category = ?5) AND (?6 IS NULL OR r.subject LIKE ?6 ESCAPE '\\' OR u.username LIKE ?6 ESCAPE '\\' OR u.display_name LIKE ?6 ESCAPE '\\')";
+    const WHERE: &str = "((?1 = 'history' AND r.state = 'resolved') OR (?1 != 'history' AND r.state != 'resolved' AND (?1 = 'all' OR (?1 = 'escalated' AND r.escalated_at IS NOT NULL) OR (?1 = 'mine' AND r.assignee_id = ?2) OR (?1 = 'unassigned' AND r.assignee_id IS NULL AND (r.escalated_at IS NULL OR ?7))))) AND (?3 IS NULL OR r.event_id = ?3) AND (?4 IS NULL OR r.challenge_id = ?4) AND (?5 IS NULL OR r.category = ?5) AND (?6 IS NULL OR r.subject LIKE ?6 ESCAPE '\\' OR u.username LIKE ?6 ESCAPE '\\' OR u.display_name LIKE ?6 ESCAPE '\\')";
     let view = match filter.view {
         View::Mine => "mine",
         View::Unassigned => "unassigned",
         View::All => "all",
+        View::Escalated => "escalated",
         View::History => "history",
     };
     let term = filter.q.as_deref().map(like);
@@ -810,10 +858,11 @@ pub async fn staff_list(
     .bind(filter.challenge_id)
     .bind(filter.category.as_deref())
     .bind(term.as_deref())
+    .bind(filter.admin)
     .fetch_one(pool)
     .await?;
     let mut items: Vec<StaffListed> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT r.id, r.user_id, u.username, u.display_name, r.category, r.subject, r.state, r.event_id, e.name AS event_name, r.challenge_id, c.title AS challenge_title, r.assignee_id, CASE WHEN a.display_name != '' THEN a.display_name ELSE a.username END AS assignee_name, r.claimed_at, r.created_at, r.updated_at, r.last_player_at, r.resolved_at, r.context FROM ticket r JOIN user u ON u.id = r.user_id LEFT JOIN user a ON a.id = r.assignee_id LEFT JOIN event e ON e.id = r.event_id LEFT JOIN challenge c ON c.id = r.challenge_id WHERE {WHERE} ORDER BY CASE WHEN ?1 = 'history' THEN 0 WHEN r.state = 'open' THEN 0 ELSE 1 END, CASE WHEN ?1 = 'history' THEN -COALESCE(r.resolved_at, 0) ELSE r.last_player_at END, r.id LIMIT ?7 OFFSET ?8"
+        "SELECT r.id, r.user_id, u.username, u.display_name, r.category, r.subject, r.state, r.event_id, e.name AS event_name, r.challenge_id, c.title AS challenge_title, r.assignee_id, CASE WHEN a.display_name != '' THEN a.display_name ELSE a.username END AS assignee_name, r.claimed_at, r.created_at, r.updated_at, r.last_player_at, r.resolved_at, r.context, r.escalated_at, CASE WHEN x.display_name != '' THEN x.display_name ELSE x.username END AS escalated_by_name FROM ticket r JOIN user u ON u.id = r.user_id LEFT JOIN user a ON a.id = r.assignee_id LEFT JOIN user x ON x.id = r.escalated_by LEFT JOIN event e ON e.id = r.event_id LEFT JOIN challenge c ON c.id = r.challenge_id WHERE {WHERE} ORDER BY CASE WHEN ?1 = 'history' THEN 0 WHEN r.state = 'open' THEN 0 ELSE 1 END, CASE WHEN ?1 = 'history' THEN -COALESCE(r.resolved_at, 0) ELSE r.last_player_at END, r.id LIMIT ?8 OFFSET ?9"
     )))
     .bind(view)
     .bind(filter.me)
@@ -821,6 +870,7 @@ pub async fn staff_list(
     .bind(filter.challenge_id)
     .bind(filter.category.as_deref())
     .bind(term.as_deref())
+    .bind(filter.admin)
     .bind(limit)
     .bind(offset)
     .fetch_all(pool)
@@ -835,7 +885,7 @@ pub async fn staff_list(
 
 pub async fn staff_one(pool: &SqlitePool, now: i64, id: i64) -> Result<StaffListed, ApiError> {
     let mut items: Vec<StaffListed> = sqlx::query_as(
-        "SELECT r.id, r.user_id, u.username, u.display_name, r.category, r.subject, r.state, r.event_id, e.name AS event_name, r.challenge_id, c.title AS challenge_title, r.assignee_id, CASE WHEN a.display_name != '' THEN a.display_name ELSE a.username END AS assignee_name, r.claimed_at, r.created_at, r.updated_at, r.last_player_at, r.resolved_at, r.context FROM ticket r JOIN user u ON u.id = r.user_id LEFT JOIN user a ON a.id = r.assignee_id LEFT JOIN event e ON e.id = r.event_id LEFT JOIN challenge c ON c.id = r.challenge_id WHERE r.id = ?",
+        "SELECT r.id, r.user_id, u.username, u.display_name, r.category, r.subject, r.state, r.event_id, e.name AS event_name, r.challenge_id, c.title AS challenge_title, r.assignee_id, CASE WHEN a.display_name != '' THEN a.display_name ELSE a.username END AS assignee_name, r.claimed_at, r.created_at, r.updated_at, r.last_player_at, r.resolved_at, r.context, r.escalated_at, CASE WHEN x.display_name != '' THEN x.display_name ELSE x.username END AS escalated_by_name FROM ticket r JOIN user u ON u.id = r.user_id LEFT JOIN user a ON a.id = r.assignee_id LEFT JOIN user x ON x.id = r.escalated_by LEFT JOIN event e ON e.id = r.event_id LEFT JOIN challenge c ON c.id = r.challenge_id WHERE r.id = ?",
     )
     .bind(id)
     .fetch_all(pool)
@@ -853,13 +903,17 @@ pub struct Summary {
     pub unassigned: i64,
     pub mine: i64,
     pub active: i64,
+    /// Forwarded to the admins and not resolved.
+    pub escalated: i64,
 }
 
-pub async fn summary(pool: &SqlitePool, staff_id: i64) -> Result<Summary, ApiError> {
-    let (waiting, unassigned, mine, active): (i64, i64, i64, i64) = sqlx::query_as(
-        "SELECT COALESCE(SUM(state = 'open'), 0), COALESCE(SUM(assignee_id IS NULL), 0), COALESCE(SUM(assignee_id = ?), 0), COUNT(*) FROM ticket WHERE state != 'resolved'",
+/// What the viewer has to do: a report forwarded to the admins is not waiting for anyone else.
+pub async fn summary(pool: &SqlitePool, staff_id: i64, admin: bool) -> Result<Summary, ApiError> {
+    let (waiting, unassigned, mine, active, escalated): (i64, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(state = 'open' AND (escalated_at IS NULL OR ?2)), 0), COALESCE(SUM(assignee_id IS NULL AND (escalated_at IS NULL OR ?2)), 0), COALESCE(SUM(assignee_id = ?1), 0), COUNT(*), COALESCE(SUM(escalated_at IS NOT NULL), 0) FROM ticket WHERE state != 'resolved'",
     )
     .bind(staff_id)
+    .bind(admin)
     .fetch_one(pool)
     .await?;
     Ok(Summary {
@@ -867,6 +921,7 @@ pub async fn summary(pool: &SqlitePool, staff_id: i64) -> Result<Summary, ApiErr
         unassigned,
         mine,
         active,
+        escalated,
     })
 }
 

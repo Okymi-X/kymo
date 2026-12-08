@@ -191,3 +191,55 @@ test('the organizer console has a Help requests page with the same inbox', async
   await page.goto(`/organizer/help?open=${(await made.json()).id}`)
   await expect(page.getByRole('heading', { name: 'VPN will not connect' })).toBeVisible()
 })
+
+test('a referee handles reports and forwards one they cannot resolve to an admin', async ({ browser, request }) => {
+  test.setTimeout(120_000)
+  const asker = await account(request, 'asker_fwd')
+  await account(request, 'rey_fwd', 'referee')
+  await account(request, 'boss_fwd', 'admin')
+  const made = await request.post('/api/v1/tickets', {
+    headers: { authorization: `Bearer ${asker.token}` },
+    data: { category: 'instance', subject: 'Lab will not boot', body: 'The virtual machine stays black.' },
+  })
+  expect(made.status()).toBe(201)
+
+  // A referee has the inbox, takes the report, and forwards it with a note.
+  const rey = await signedIn(browser, 'rey_fwd')
+  await rey.getByRole('button', { name: /Help inbox/ }).click()
+  const box = drawer(rey, 'Help inbox')
+  await box.getByRole('radio', { name: /^All/ }).click()
+  await box.getByRole('button', { name: /asker_fwd/ }).click()
+  await box.getByRole('button', { name: 'Take it' }).click()
+  await expect(box.getByText('You have this')).toBeVisible()
+  await box.getByRole('button', { name: 'Forward to admin' }).click()
+  await box.getByLabel(/What should the admin know/).fill('The lab host needs a restart')
+  await box.getByRole('button', { name: 'Forward this report' }).click()
+  await expect(box.getByText(/With the admins, forwarded by rey_fwd/)).toBeVisible()
+  // It is read only for them now: no reply box, no take, no resolve.
+  await expect(box.getByLabel('Reply to the player')).toHaveCount(0)
+  await expect(box.getByRole('button', { name: 'Take it' })).toHaveCount(0)
+  await expect(box.getByRole('button', { name: 'Resolve', exact: true })).toHaveCount(0)
+  await expect(box.getByText('An admin will answer this report')).toBeVisible()
+
+  // The admin is told on the Help icon and answers; the player only sees the answer.
+  const boss = await signedIn(browser, 'boss_fwd')
+  // Reports from the other tests may be waiting too, so the number is not pinned.
+  await expect(boss.getByRole('button', { name: /Help inbox, \d+ waiting/ })).toBeVisible({ timeout: 20_000 })
+  await boss.getByRole('button', { name: /Help inbox/ }).click()
+  const adminBox = drawer(boss, 'Help inbox')
+  await adminBox.getByRole('radio', { name: /^Admins/ }).click()
+  await adminBox.getByRole('button', { name: /asker_fwd/ }).click()
+  await expect(adminBox.getByText('The lab host needs a restart')).toBeVisible()
+  await adminBox.getByRole('button', { name: 'Take it' }).click()
+  await adminBox.getByLabel('Reply to the player').fill('The lab host is restarted. Start it again.')
+  await adminBox.getByRole('button', { name: 'Send reply' }).click()
+  await expect(adminBox.getByText('The lab host is restarted. Start it again.')).toBeVisible()
+
+  const player = await signedIn(browser, 'asker_fwd')
+  await player.getByRole('button', { name: /^Help/ }).click()
+  const mine = drawer(player, 'Help')
+  await mine.getByRole('button', { name: /Lab will not boot/ }).click()
+  await expect(mine.getByText('The lab host is restarted. Start it again.')).toBeVisible()
+  await expect(player.locator('body')).not.toContainText('admins')
+  await expect(player.locator('body')).not.toContainText('rey_fwd')
+})

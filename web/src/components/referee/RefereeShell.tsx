@@ -3,6 +3,7 @@ import { Suspense } from 'react'
 import { Link, NavLink, Navigate, Outlet, useNavigate } from 'react-router'
 import { api, session, useWho } from '../../api/client'
 import { useMyPermissions } from '../../api/platformHooks'
+import { useSummary } from '../../api/ticketHooks'
 import { ORG, ORG_LINKS } from '../../lib/organizer'
 import { REF, REF_LINKS } from '../../lib/referee'
 import { Banners } from '../notices/Banners'
@@ -20,6 +21,7 @@ export function RefereeShell() {
   const who = useWho()
   const navigate = useNavigate()
   const site = useAppearance().data?.site_name ?? 'Kymo'
+  const waiting = useSummary(mine.data?.permissions.includes('handle_tickets') ?? false).data?.waiting ?? 0
   if (mine.isPending) return <Loading />
   const granted = new Set(mine.data?.permissions ?? [])
   const links = REF_LINKS.filter((l) => granted.has(l.needs))
@@ -77,6 +79,7 @@ export function RefereeShell() {
                 {adminLinks.map((l) => (
                   <NavLink key={l.to} to={l.to} className={({ isActive }) => `${LINK} whitespace-nowrap ${isActive ? 'bg-line/60 text-ink' : 'text-muted hover:bg-line/40 hover:text-ink'}`}>
                     {l.label}
+                    {l.needs === 'handle_tickets' && waiting > 0 && <span aria-label={`${waiting} waiting`} className="ml-2 rounded-full bg-accent px-1.5 text-xs font-semibold text-bg">{waiting}</span>}
                   </NavLink>
                 ))}
               </li>

@@ -661,6 +661,19 @@ pub const TEXTS: &[Text] = &[
         ),
     },
     Text {
+        kind: "ticket_escalated",
+        en: l(
+            "A report was forwarded to the admins",
+            "A referee or monitor could not resolve a player report and forwarded it. Open the inbox and take it.",
+            "Open the report",
+        ),
+        fr: l(
+            "Un signalement vous est transmis",
+            "Un arbitre ou un moniteur n'a pas pu résoudre un signalement et vous le transmet. Ouvrez la boîte et prenez-le.",
+            "Ouvrir le signalement",
+        ),
+    },
+    Text {
         kind: "ticket_player_reply",
         en: l(
             "A player answered",

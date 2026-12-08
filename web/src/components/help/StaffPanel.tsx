@@ -143,6 +143,7 @@ export function StaffPanel({ expanded, openId = null }: { expanded: boolean; ope
     mine: `Mine${summary ? ` ${summary.mine}` : ''}`,
     unassigned: `Unassigned${summary ? ` ${summary.unassigned}` : ''}`,
     all: `All${summary ? ` ${summary.active}` : ''}`,
+    escalated: `Admins${summary ? ` ${summary.escalated}` : ''}`,
     history: 'History',
   }
   const showList = expanded || selected === null
@@ -156,7 +157,7 @@ export function StaffPanel({ expanded, openId = null }: { expanded: boolean; ope
               <Segmented
                 label="Which reports"
                 value={view}
-                options={(['mine', 'unassigned', 'all', 'history'] as InboxView[]).map((v) => ({ value: v, label: counts[v] }))}
+                options={(['mine', 'unassigned', 'all', 'escalated', 'history'] as InboxView[]).map((v) => ({ value: v, label: counts[v] }))}
                 onChange={(v) => {
                   setView(v)
                   reset()

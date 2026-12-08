@@ -420,8 +420,19 @@ async fn a_player_only_reaches_their_own_reports() {
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{path} as a visitor");
     }
 
-    // A referee does not hold the permission by default; a monitor does.
+    // A referee holds the permission by default, and an admin can take it away.
     let (referee, _) = r.staff("ref", "referee").await;
+    let (status, _) = r.call("GET", "/admin/tickets", &referee, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = r
+        .call(
+            "PUT",
+            "/admin/permissions",
+            &r.admin,
+            Some(json!({ "roles": { "referee": ["view_public", "referee"] } })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let (status, _) = r.call("GET", "/admin/tickets", &referee, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (monitor, _) = r.staff("mona", "monitor").await;
@@ -942,4 +953,186 @@ async fn a_thread_cannot_grow_without_end() {
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_referee_handles_reports_and_forwards_what_they_cannot_resolve_to_the_admins() {
+    let r = rig().await;
+    let (amina, _) = r.player("amina").await;
+    let (rey, rey_id) = r.staff("rey", "referee").await;
+    let (omar, _) = r.staff("omar", "monitor").await;
+    let (boss, _) = r.staff("bossadmin", "admin").await;
+    let first = r
+        .report(&amina, "instance", "My instance will not start")
+        .await;
+    let second = r.report(&amina, "vpn", "The tunnel is down").await;
+
+    // A referee sees the inbox and handles a report like any organizer.
+    let (status, inbox) = r.call("GET", "/admin/tickets", &rey, None).await;
+    assert_eq!(status, StatusCode::OK, "{inbox}");
+    assert_eq!(inbox["total"], 2);
+    let (status, _) = r
+        .call("POST", &format!("/admin/tickets/{second}/take"), &rey, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = r
+        .call(
+            "POST",
+            &format!("/admin/tickets/{second}/messages"),
+            &rey,
+            Some(json!({ "body": "Download the profile again." })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // They take the first one, cannot fix it, and forward it with a note. It leaves their hands.
+    r.call("POST", &format!("/admin/tickets/{first}/take"), &rey, None)
+        .await;
+    let (status, body) = r
+        .call(
+            "POST",
+            &format!("/admin/tickets/{first}/escalate"),
+            &rey,
+            Some(json!({ "note": "needs the lab host restarted" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, shown) = r
+        .call("GET", &format!("/admin/tickets/{first}"), &rey, None)
+        .await;
+    assert!(shown["report"]["escalated_at"].is_number());
+    assert_eq!(shown["report"]["escalated_by_name"], "rey");
+    assert!(shown["report"]["assignee_id"].is_null());
+    assert_eq!(shown["report"]["state"], "open");
+
+    // The referee and the monitor can read it but not act on it. Nothing they send changes it.
+    for token in [&rey, &omar] {
+        for (path, body) in [
+            ("take", None),
+            ("messages", Some(json!({ "body": "I will answer this" }))),
+            ("resolve", Some(json!({}))),
+        ] {
+            let (status, reply) = r
+                .call(
+                    "POST",
+                    &format!("/admin/tickets/{first}/{path}"),
+                    token,
+                    body,
+                )
+                .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {reply}");
+        }
+        let (status, _) = r
+            .call("GET", &format!("/admin/tickets/{first}"), token, None)
+            .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    // Forwarding it twice, or forwarding someone else's report, is refused.
+    let (status, _) = r
+        .call(
+            "POST",
+            &format!("/admin/tickets/{first}/escalate"),
+            &rey,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = r
+        .call(
+            "POST",
+            &format!("/admin/tickets/{second}/take"),
+            &omar,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = r
+        .call(
+            "POST",
+            &format!("/admin/tickets/{second}/escalate"),
+            &omar,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "monitor cannot forward a report a referee holds"
+    );
+    // An admin has nobody above them.
+    let (status, _) = r
+        .call(
+            "POST",
+            &format!("/admin/tickets/{second}/escalate"),
+            &boss,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // A bulk answer skips what was forwarded.
+    let (status, body) = r
+        .call(
+            "POST",
+            "/admin/tickets/bulk",
+            &rey,
+            Some(json!({ "ids": [first, second], "action": "reply", "body": "Fixed, try again." })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["done"], 1);
+    assert_eq!(body["skipped"], 1);
+
+    // The counts: not waiting for the referee, waiting for the admin.
+    let (_, mine) = r.call("GET", "/admin/tickets/summary", &rey, None).await;
+    assert_eq!(mine["waiting"], 0);
+    assert_eq!(mine["escalated"], 1);
+    let (_, theirs) = r.call("GET", "/admin/tickets/summary", &boss, None).await;
+    assert_eq!(theirs["waiting"], 1);
+    assert_eq!(theirs["escalated"], 1);
+    let (_, listed) = r
+        .call("GET", "/admin/tickets?view=escalated", &boss, None)
+        .await;
+    assert_eq!(listed["total"], 1);
+    assert_eq!(listed["items"][0]["id"], first);
+
+    // The player sees none of it: the forwarding line is staff only.
+    let (_, seen) = r
+        .call("GET", &format!("/tickets/{first}"), &amina, None)
+        .await;
+    assert!(!seen.to_string().contains("forwarded"));
+    assert!(!seen.to_string().contains("admins"));
+
+    // An admin cannot hand it back to a referee; they take it, answer and resolve it.
+    let (status, _) = r
+        .call(
+            "POST",
+            &format!("/admin/tickets/{first}/assign"),
+            &boss,
+            Some(json!({ "user_id": rey_id })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = r
+        .call("POST", &format!("/admin/tickets/{first}/take"), &boss, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = r
+        .call(
+            "POST",
+            &format!("/admin/tickets/{first}/messages"),
+            &boss,
+            Some(json!({ "body": "The lab host is restarted." })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = r
+        .call(
+            "POST",
+            &format!("/admin/tickets/{first}/resolve"),
+            &boss,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(r.audited("ticket_escalate").await, 1);
 }

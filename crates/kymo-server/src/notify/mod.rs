@@ -906,6 +906,7 @@ mod tests {
         "ticket_resolved",
         "ticket_new",
         "ticket_player_reply",
+        "ticket_escalated",
         "flag_sharing_warning",
         "flag_sharing_banned",
         "flag_sharing_disqualified",
