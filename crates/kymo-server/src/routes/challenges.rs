@@ -108,6 +108,8 @@ struct ItemOut {
     points: i64,
     solved: bool,
     attempts_remaining: Option<u32>,
+    /// What the answer should look like, for the answer box. Empty when there is no hint.
+    answer_format: String,
 }
 
 #[derive(Serialize)]
@@ -188,6 +190,7 @@ pub async fn list(
                     id: item.id,
                     question: item.question.clone(),
                     points: item.points,
+                    answer_format: item.answer_format.clone(),
                     solved: answered.contains_key(&item.id),
                     attempts_remaining: item
                         .max_attempts

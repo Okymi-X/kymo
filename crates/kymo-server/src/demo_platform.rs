@@ -398,6 +398,7 @@ async fn add_challenges(
                         case_sensitive: false,
                         points: *p,
                         max_attempts: Some(5),
+                        answer_format: String::new(),
                     })
                     .collect();
                 dstore::replace_items(pool, id, &fields).await?;

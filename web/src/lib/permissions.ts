@@ -27,6 +27,7 @@ export const PERMISSION_INFO: Record<Permission, PermissionInfo> = {
   disqualify: { label: 'Disqualify', description: 'Disqualify a player or team from an event for any reason, let them back in, and forgive flag-sharing strikes. Their instances stop and their VPN is revoked.', group: 'Running events' },
   view_audit: { label: 'Read the audit log', description: 'See who did what.', group: 'Administration' },
   handle_tickets: { label: 'Answer help requests', description: 'Read the problems players report, take them, reply, leave staff only notes and resolve them.', group: 'Running events' },
+  view_solvers: { label: 'See who solved a challenge', description: 'Read the list of players or teams that solved a challenge, with the time of each solve.', group: 'Running events' },
   manage_users: { label: 'Manage users', description: 'Create accounts, change roles, ban and unban.', group: 'Administration', sensitive: true },
   manage_settings: { label: 'Manage settings', description: 'Appearance, sign-ups, API tokens, operations, backups and lab hosts.', group: 'Administration', sensitive: true },
   manage_permissions: { label: 'Manage permissions', description: 'Change this table.', group: 'Administration', sensitive: true },

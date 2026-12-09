@@ -20,6 +20,7 @@ export type Permission =
   | 'disqualify'
   | 'view_audit'
   | 'handle_tickets'
+  | 'view_solvers'
   | 'view_hidden_scoreboard'
   | 'manage_permissions'
 
@@ -256,7 +257,7 @@ export interface PlayerChallenge {
   kind: 'flag' | 'dfir' | 'code'
   /** A coding challenge's languages, sample tests and limits. Hidden tests are never sent. */
   code?: PlayerCode
-  items: { id: number; question: string; points: number; solved: boolean; attempts_remaining: number | null }[]
+  items: { id: number; question: string; points: number; solved: boolean; attempts_remaining: number | null; answer_format: string }[]
   hints: PlayerHint[]
   attachments: PlayerAttachment[]
 }
@@ -582,6 +583,8 @@ export interface AdminChallenge {
   hints: AdminHint[]
   attachments: AdminAttachment[]
 }
+
+export type SolverPage = { items: { position: number; name: string; at: number }[]; total: number; page: number; per_page: number }
 
 export type ChallengeBody = Omit<AdminChallenge, 'id' | 'event_id' | 'created_at' | 'lab_host_id' | 'requires_tag' | 'shareable' | 'max_users_per_instance' | 'solves' | 'hints' | 'attachments' | 'state' | 'kind' | 'flag' | 'flag_mode' | 'multi_flag' | 'responder' | 'flags'> & {
   flag?: FlagSpec
@@ -1386,6 +1389,8 @@ export interface DfirItem {
   case_sensitive: boolean
   points: number
   max_attempts: number | null
+  /** What the answer should look like, shown to players in the answer box. Empty for none. */
+  answer_format: string
 }
 
 export type DfirItemBody = Omit<DfirItem, 'id'>
@@ -1396,6 +1401,8 @@ export interface DuelItem {
   points: number
   solved: boolean
   attempts_left: number | null
+  /** What the answer should look like, for the answer box. Empty for none. */
+  answer_format: string
 }
 
 export interface DuelChallenge {

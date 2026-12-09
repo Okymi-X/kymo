@@ -12,6 +12,7 @@ interface ItemDraft {
   caseSensitive: boolean
   points: string
   attempts: string
+  format: string
 }
 
 const toFlag = (answer: string): FlagSpec => ({ kind: 'static', value: answer })
@@ -29,6 +30,7 @@ export function DfirItems({ challenge, onChanged }: { challenge: AdminChallenge;
       caseSensitive: i.case_sensitive,
       points: String(i.points),
       attempts: i.max_attempts === null ? '' : String(i.max_attempts),
+      format: i.answer_format,
     }))
   const sum = current.reduce((n, r) => n + (Number(r.points) || 0), 0)
   const save = useMutation({
@@ -41,6 +43,7 @@ export function DfirItems({ challenge, onChanged }: { challenge: AdminChallenge;
           case_sensitive: r.caseSensitive,
           points: Math.trunc(Number(r.points)),
           max_attempts: r.attempts.trim() === '' ? null : Math.trunc(Number(r.attempts)),
+          answer_format: r.format.trim(),
         })),
       ),
     onSuccess: async () => {
@@ -76,6 +79,9 @@ export function DfirItems({ challenge, onChanged }: { challenge: AdminChallenge;
               <Trash2 size={15} aria-hidden="true" />
             </Button>
           </div>
+          <Field label="Answer format" hint="Shown to players in the answer box, for example YYYY-MM-DD HH:MM:SS. It is only a hint: it is not checked.">
+            <Input value={r.format} onChange={(e) => edit(i, { format: e.target.value })} maxLength={100} placeholder="No format shown" autoComplete="off" />
+          </Field>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={r.caseSensitive} onChange={(e) => edit(i, { caseSensitive: e.target.checked })} className="size-4 accent-[var(--color-accent)]" />
             Capital letters matter
@@ -83,7 +89,7 @@ export function DfirItems({ challenge, onChanged }: { challenge: AdminChallenge;
         </div>
       ))}
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={() => setRows([...current, { question: '', answer: '', caseSensitive: false, points: '', attempts: '' }])} disabled={current.length >= 50}>
+        <Button onClick={() => setRows([...current, { question: '', answer: '', caseSensitive: false, points: '', attempts: '', format: '' }])} disabled={current.length >= 50}>
           <Plus size={15} aria-hidden="true" /> Add a question
         </Button>
         <Button variant="primary" onClick={() => save.mutate()} disabled={!ready || rows === null || save.isPending}>

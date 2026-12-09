@@ -41,10 +41,12 @@ pub enum Permission {
     ManagePermissions,
     /// Read and answer the help requests players send, and resolve them.
     HandleTickets,
+    /// See who solved a challenge and when.
+    ViewSolvers,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 19] = [
+    pub const ALL: [Permission; 20] = [
         Permission::ViewPublic,
         Permission::ViewScoreboardPublic,
         Permission::PlayEvent,
@@ -64,6 +66,7 @@ impl Permission {
         Permission::ViewHiddenScoreboard,
         Permission::ManagePermissions,
         Permission::HandleTickets,
+        Permission::ViewSolvers,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -87,6 +90,7 @@ impl Permission {
             Permission::ViewHiddenScoreboard => "view_hidden_scoreboard",
             Permission::ManagePermissions => "manage_permissions",
             Permission::HandleTickets => "handle_tickets",
+            Permission::ViewSolvers => "view_solvers",
         }
     }
 }
@@ -154,10 +158,17 @@ impl Role {
                     | ViewHiddenScoreboard
                     | Disqualify
                     | HandleTickets
+                    | ViewSolvers
             ),
             Role::Monitor => matches!(
                 permission,
-                ViewPublic | Monitor | ModerateBans | Disqualify | ViewAudit | HandleTickets
+                ViewPublic
+                    | Monitor
+                    | ModerateBans
+                    | Disqualify
+                    | ViewAudit
+                    | HandleTickets
+                    | ViewSolvers
             ),
         }
     }
@@ -327,7 +338,8 @@ mod tests {
                 Referee,
                 Disqualify,
                 ViewHiddenScoreboard,
-                HandleTickets
+                HandleTickets,
+                ViewSolvers
             ]
         );
         assert!(!Role::Referee.default_allows(SubmitFlag));
@@ -345,7 +357,8 @@ mod tests {
                 ModerateBans,
                 Disqualify,
                 ViewAudit,
-                HandleTickets
+                HandleTickets,
+                ViewSolvers
             ]
         );
     }
@@ -386,6 +399,7 @@ mod tests {
                 (Role::Monitor, Disqualify, false),
                 (Role::Monitor, ViewAudit, false),
                 (Role::Monitor, HandleTickets, false),
+                (Role::Monitor, ViewSolvers, false),
             ]
         );
     }

@@ -273,6 +273,10 @@ pub fn router(state: AppState) -> Router {
             post(duel::answer),
         )
         .route(
+            "/admin/challenges/{id}/solvers",
+            get(admin_challenges::solvers),
+        )
+        .route(
             "/admin/challenges/{id}/items",
             get(admin_challenges::list_items).put(admin_challenges::put_items),
         )

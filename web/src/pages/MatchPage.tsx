@@ -131,7 +131,7 @@ function ChallengeDialog({ slug, view, challenge, vpn, labHost, onClose }: { slu
                 </p>
                 {!item.solved && (
                   <>
-                    <AnswerBox slug={slug} matchId={view.match_id} challenge={challenge.id} itemId={item.id} label={`Answer to question ${i + 1}`} placeholder="Your answer" locked={!open || item.attempts_left === 0} />
+                    <AnswerBox slug={slug} matchId={view.match_id} challenge={challenge.id} itemId={item.id} label={`Answer to question ${i + 1}`} placeholder={item.answer_format || 'Your answer'} locked={!open || item.attempts_left === 0} />
                     {item.attempts_left !== null && <p className="text-xs text-muted">{item.attempts_left} attempts left on this question.</p>}
                   </>
                 )}

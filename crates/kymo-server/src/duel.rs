@@ -674,6 +674,8 @@ pub struct ItemView {
     pub points: u32,
     pub solved: bool,
     pub attempts_left: Option<u32>,
+    /// What the answer should look like, for the answer box. Empty when there is no hint.
+    pub answer_format: String,
 }
 
 #[derive(Serialize)]
@@ -855,6 +857,7 @@ pub async fn view(
                     id: item.id,
                     question: item.question.clone(),
                     points: u32::try_from(item.points).unwrap_or(0),
+                    answer_format: item.answer_format.clone(),
                     solved: you.is_some() && unit.is_some_and(|u| ev.correct(me, u)),
                     attempts_left: you.and_then(|_| unit.and_then(|u| ev.attempts_left(me, u))),
                 });

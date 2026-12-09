@@ -1,8 +1,8 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Download, Hourglass, Lightbulb, Lock } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { platform } from '../../api/platform'
-import { ownRefreshDone } from '../../api/platformHooks'
+import { ownRefreshDone, useCan } from '../../api/platformHooks'
 import type { PlayerChallenge, SubmitResult } from '../../api/platformTypes'
 import { flagProgress } from '../../lib/flags'
 import { fileSize, flagHint, unlockText, verdictText } from '../../lib/platform'
@@ -28,7 +28,7 @@ interface Props {
 }
 
 /** One answer box for a DFIR question. */
-function QuestionForm({ slug, challengeId, itemId, label, locked, refresh }: { slug: string; challengeId: number; itemId: number; label: string; locked: boolean; refresh: () => void }) {
+function QuestionForm({ slug, challengeId, itemId, label, format, locked, refresh }: { slug: string; challengeId: number; itemId: number; label: string; format: string; locked: boolean; refresh: () => void }) {
   const [value, setValue] = useState('')
   const [result, setResult] = useState<SubmitResult | null>(null)
   // Set before the first render after a click, so a double click sends one answer, not two.
@@ -55,7 +55,7 @@ function QuestionForm({ slug, challengeId, itemId, label, locked, refresh }: { s
       className="flex flex-col gap-1.5"
     >
       <div className="flex gap-2">
-        <Input value={value} onChange={(e) => setValue(e.target.value)} aria-label={label} placeholder="Your answer" disabled={locked} autoComplete="off" spellCheck={false} className="min-w-0 flex-1 font-mono" />
+        <Input value={value} onChange={(e) => setValue(e.target.value)} aria-label={format ? `${label}, format: ${format}` : label} placeholder={format || 'Your answer'} disabled={locked} autoComplete="off" spellCheck={false} className="min-w-0 flex-1 font-mono" />
         <Button type="submit" variant="primary" disabled={locked || !value.trim() || send.isPending}>
           {send.isPending ? 'Checking...' : 'Submit'}
         </Button>
@@ -70,6 +70,43 @@ function QuestionForm({ slug, challengeId, itemId, label, locked, refresh }: { s
       </div>
       <ErrorText error={send.error} />
     </form>
+  )
+}
+
+/** Who solved this challenge and when, for staff only: the server refuses everyone else. */
+function Solvers({ challengeId }: { challengeId: number }) {
+  const allowed = useCan('view_solvers')
+  const [page, setPage] = useState(1)
+  const list = useQuery({ queryKey: ['solvers', challengeId, page], queryFn: () => platform.solvers(challengeId, page), enabled: allowed, placeholderData: keepPreviousData })
+  if (!allowed) return null
+  const data = list.data
+  const pages = data ? Math.max(1, Math.ceil(data.total / data.per_page)) : 1
+  return (
+    <section aria-label="Solved by" className="max-h-[50vh] overflow-y-auto">
+      <h3 className="text-sm font-semibold">Solved by {data ? `(${data.total})` : ''}</h3>
+      {list.isError && <ErrorText error={list.error} />}
+      {data && data.items.length === 0 && <p className="mt-1 text-sm text-muted">Nobody yet.</p>}
+      {data && data.items.length > 0 && (
+        <ol className="mt-2 space-y-1 text-sm">
+          {data.items.map((s) => (
+            <li key={s.position} className="flex items-baseline gap-2">
+              <span className="w-8 text-right text-muted">{s.position}.</span>
+              <span className="min-w-0 flex-1 truncate">{s.name}</span>
+              <time className="text-xs text-muted" dateTime={new Date(s.at * 1000).toISOString()}>
+                {new Date(s.at * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+              </time>
+            </li>
+          ))}
+        </ol>
+      )}
+      {pages > 1 && (
+        <div className="mt-2 flex items-center gap-2 text-sm">
+          <Button type="button" variant="ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+          <span className="text-muted">{page} / {pages}</span>
+          <Button type="button" variant="ghost" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -120,6 +157,9 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
 
   const open = challenge.status === 'open'
   const locked = challenge.locked
+  const staff = useCan('view_solvers')
+  const [tab, setTab] = useState<'challenge' | 'solvers'>('challenge')
+  const onSolvers = staff && tab === 'solvers'
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
     // A double click sends one answer: the second click lands before the button is disabled.
@@ -146,7 +186,25 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
         }
         actions={<Pill tone="text-ink">{challenge.points} pts</Pill>}
       />
+      {staff && (
+        <div role="tablist" aria-label="Challenge sections" className="flex gap-1 border-b border-line px-6 pt-2">
+          {([['challenge', 'Challenge'], ['solvers', 'Solved by']] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => setTab(id)}
+              className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${tab === id ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       <ModalBody>
+        {onSolvers && <Solvers challengeId={challenge.id} />}
+        <div hidden={onSolvers}>
         {locked && (
           <p className="flex items-start gap-2 rounded-card border border-dashed border-line p-4 text-sm text-muted" role="status">
             <Lock size={16} aria-hidden="true" className="mt-0.5 shrink-0" />
@@ -205,7 +263,7 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
                 </p>
                 {!item.solved && (
                   <>
-                    <QuestionForm slug={slug} challengeId={challenge.id} itemId={item.id} label={`Answer to question ${i + 1}`} locked={!open || item.attempts_remaining === 0} refresh={refresh} />
+                    <QuestionForm slug={slug} challengeId={challenge.id} itemId={item.id} label={`Answer to question ${i + 1}`} format={item.answer_format} locked={!open || item.attempts_remaining === 0} refresh={refresh} />
                     {item.attempts_remaining !== null && <p className="text-xs text-muted">{item.attempts_remaining} attempts left on this question.</p>}
                   </>
                 )}
@@ -254,10 +312,11 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
             <ErrorText error={unlock.error} />
           </div>
         )}
+        </div>
       </ModalBody>
 
       {/* The flag form stays in view while the rest scrolls: it is what the player came here to do. */}
-      {challenge.kind === 'flag' && !locked && (
+      {challenge.kind === 'flag' && !locked && !onSolvers && (
       <form onSubmit={onSubmit} className="flex flex-col gap-2 border-t border-line bg-surface px-6 py-4">
         {/* Stays mounted across the switch to the solved state, so "Correct" is announced. */}
         <p aria-live="polite" className="sr-only">

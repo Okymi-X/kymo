@@ -129,7 +129,7 @@ async fn the_defaults_are_visible_to_admins_only() {
 
     let (status, matrix) = call(&app, "GET", "/admin/permissions", Some(&admin), None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(matrix["permissions"].as_array().unwrap().len(), 19);
+    assert_eq!(matrix["permissions"].as_array().unwrap().len(), 20);
     let roles: Vec<&str> = matrix["roles"]
         .as_array()
         .unwrap()
@@ -137,7 +137,7 @@ async fn the_defaults_are_visible_to_admins_only() {
         .map(|r| r["role"].as_str().unwrap())
         .collect();
     assert_eq!(roles, ["visitor", "player", "referee", "monitor", "admin"]);
-    assert_eq!(granted(&matrix, "admin").len(), 19);
+    assert_eq!(granted(&matrix, "admin").len(), 20);
     assert!(granted(&matrix, "player").contains(&"submit_flag".to_owned()));
     assert!(!granted(&matrix, "player").contains(&"manage_events".to_owned()));
     let locked: Vec<bool> = matrix["roles"]
@@ -171,7 +171,7 @@ async fn a_caller_sees_what_it_may_do() {
 
     let (_, org) = call(&app, "GET", "/permissions/mine", Some(&admin), None).await;
     assert_eq!(org["role"], "admin");
-    assert_eq!(org["permissions"].as_array().unwrap().len(), 19);
+    assert_eq!(org["permissions"].as_array().unwrap().len(), 20);
 
     // A stale token is still a 401, not a visitor.
     let (status, _) = call(&app, "GET", "/permissions/mine", Some("nope"), None).await;
@@ -332,7 +332,7 @@ async fn nobody_can_lock_the_admin_out_or_hide_the_public_pages() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (_, matrix) = call(&app, "GET", "/admin/permissions", Some(&admin), None).await;
     assert!(!granted(&matrix, "monitor").contains(&"manage_users".to_owned()));
-    assert_eq!(granted(&matrix, "admin").len(), 19);
+    assert_eq!(granted(&matrix, "admin").len(), 20);
 }
 
 #[tokio::test]
@@ -369,8 +369,8 @@ async fn the_configuration_survives_a_restart() {
         rows.iter()
             .all(|r| r["role"] == "referee" && r["allowed"] == false)
     );
-    // The referee loses published scoreboards, play, disqualify, hidden scoreboards and help requests.
-    assert_eq!(rows.len(), 5);
+    // The referee loses published scoreboards, play, disqualify, hidden scoreboards, help requests and solvers.
+    assert_eq!(rows.len(), 6);
 }
 
 #[tokio::test]
@@ -390,7 +390,7 @@ async fn a_damaged_or_foreign_row_falls_back_to_the_defaults() {
     let admin = admin_token(&app).await;
     let (status, matrix) = call(&app, "GET", "/admin/permissions", Some(&admin), None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(granted(&matrix, "admin").len(), 19);
+    assert_eq!(granted(&matrix, "admin").len(), 20);
     assert!(granted(&matrix, "monitor").contains(&"manage_events".to_owned()));
 
     sqlx::query("UPDATE setting SET value = 'not json' WHERE key = 'role_permissions'")
@@ -416,7 +416,7 @@ async fn every_change_is_in_the_audit_log() {
         "PUT",
         "/admin/permissions",
         Some(&admin),
-        Some(json!({ "roles": { "monitor": ["view_public", "monitor", "moderate_bans", "disqualify", "view_audit", "handle_tickets"] }})),
+        Some(json!({ "roles": { "monitor": ["view_public", "monitor", "moderate_bans", "disqualify", "view_audit", "handle_tickets", "view_solvers"] }})),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -439,7 +439,7 @@ async fn every_change_is_in_the_audit_log() {
     assert_eq!(entry["actor_role"], "admin");
     assert_eq!(
         entry["detail"],
-        "granted: manage_events; revoked: moderate_bans, disqualify, view_audit, handle_tickets"
+        "granted: manage_events; revoked: moderate_bans, disqualify, view_audit, handle_tickets, view_solvers"
     );
 
     let (status, _) = call(&app, "POST", "/admin/permissions/reset", Some(&admin), None).await;
@@ -448,7 +448,7 @@ async fn every_change_is_in_the_audit_log() {
     assert_eq!(log["total"], 1);
     assert_eq!(
         log["entries"][0]["detail"],
-        "granted: moderate_bans, disqualify, view_audit, handle_tickets; revoked: manage_events"
+        "granted: moderate_bans, disqualify, view_audit, handle_tickets, view_solvers; revoked: manage_events"
     );
     // Resetting defaults again changes nothing and logs nothing.
     call(&app, "POST", "/admin/permissions/reset", Some(&admin), None).await;

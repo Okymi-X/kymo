@@ -1229,6 +1229,7 @@ pub struct ItemOut {
     case_sensitive: bool,
     points: i64,
     max_attempts: Option<i64>,
+    answer_format: String,
 }
 
 fn item_out(row: crate::duel_store::ItemRow) -> ItemOut {
@@ -1239,7 +1240,79 @@ fn item_out(row: crate::duel_store::ItemRow) -> ItemOut {
         case_sensitive: row.case_sensitive,
         points: row.points,
         max_attempts: row.max_attempts,
+        answer_format: row.answer_format,
     }
+}
+
+#[derive(Deserialize)]
+pub struct SolversQuery {
+    page: Option<i64>,
+    per_page: Option<i64>,
+}
+
+/// Who solved a challenge and when, in the order they solved it: the participants of the event (a
+/// team in a team event) that completed every unit of it (the flag, each flag of a multi flag
+/// challenge, each question of a DFIR one). Disqualified participants are not listed, like on the
+/// scoreboard. For organizers and referees, who see the live board, whatever a freeze shows players.
+pub async fn solvers(
+    _: Require<needs::ViewSolvers>,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Query(q): Query<SolversQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let row = store::challenge_by_id(&state.pool, id).await?;
+    let event = event_store::by_id(&state.pool, row.event_id).await?;
+    let board = jeopardy_store::Board::cached(&state, &event).await?;
+    let people: std::collections::BTreeSet<u64> = board.participants.iter().map(|p| p.id).collect();
+    let units: std::collections::BTreeSet<u64> = board
+        .unit_owner
+        .iter()
+        .filter(|(_, c)| **c == id)
+        .map(|(unit, _)| *unit)
+        .collect();
+    // Per participant: the units they have solved and when the last one was.
+    let mut found: std::collections::BTreeMap<u64, (usize, i64)> =
+        std::collections::BTreeMap::new();
+    if !units.is_empty() {
+        let mut seen = std::collections::BTreeSet::new();
+        for s in board
+            .solves
+            .iter()
+            .filter(|s| units.contains(&s.challenge) && people.contains(&s.participant))
+        {
+            if seen.insert((s.participant, s.challenge)) {
+                let entry = found.entry(s.participant).or_insert((0, 0));
+                entry.0 += 1;
+                entry.1 = entry.1.max(s.at);
+            }
+        }
+    }
+    let mut done: Vec<(u64, i64)> = found
+        .into_iter()
+        .filter(|(_, (n, _))| *n == units.len())
+        .map(|(p, (_, at))| (p, at))
+        .collect();
+    done.sort_by_key(|(p, at)| (*at, *p));
+    let total = done.len();
+    let per = q.per_page.unwrap_or(25).clamp(1, 100);
+    let page = q.page.unwrap_or(1).max(1);
+    let start = usize::try_from((page - 1).saturating_mul(per)).unwrap_or(usize::MAX);
+    let items: Vec<Value> = done
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(usize::try_from(per).unwrap_or(25))
+        .map(|(i, (participant, at))| {
+            json!({
+                "position": i + 1,
+                "name": board.names.get(participant).cloned().unwrap_or_default(),
+                "at": at,
+            })
+        })
+        .collect();
+    Ok(Json(
+        json!({ "items": items, "total": total, "page": page, "per_page": per }),
+    ))
 }
 
 pub async fn list_items(
@@ -1262,6 +1335,22 @@ pub struct ItemBody {
     case_sensitive: Option<bool>,
     points: i64,
     max_attempts: Option<i64>,
+    #[serde(default)]
+    answer_format: String,
+}
+
+/// The hint under a question's answer box: one line of plain text, up to 100 characters.
+fn answer_format(raw: &str) -> Result<String, ApiError> {
+    let text = raw.trim();
+    if text.chars().count() > 100
+        || text.chars().any(char::is_control)
+        || crate::text::screened(text).any(crate::text::is_hidden_char)
+    {
+        return Err(bad(
+            "an answer format is one line of plain text, up to 100 characters",
+        ));
+    }
+    Ok(text.to_owned())
 }
 
 #[derive(Deserialize)]
@@ -1305,12 +1394,14 @@ pub async fn put_items(
         if item.max_attempts.is_some_and(|m| m < 1) {
             return Err(bad("attempts must be at least 1"));
         }
+        let answer_format = answer_format(&item.answer_format)?;
         fields.push(crate::duel_store::ItemFields {
             question,
             answer: item.answer,
             case_sensitive: item.case_sensitive.unwrap_or(false),
             points: item.points,
             max_attempts: item.max_attempts,
+            answer_format,
         });
     }
     let points: Vec<u32> = fields

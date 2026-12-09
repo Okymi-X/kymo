@@ -135,6 +135,8 @@ pub struct ItemPart {
     pub case_sensitive: bool,
     pub points: i64,
     pub max_attempts: Option<i64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub answer_format: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -266,6 +268,7 @@ pub async fn export(pool: &SqlitePool, event: &EventRow, now: i64) -> Result<Bun
                     case_sensitive: i.case_sensitive,
                     points: i.points,
                     max_attempts: i.max_attempts,
+                    answer_format: i.answer_format,
                 })
                 .collect(),
             hints: hints.remove(&row.id).unwrap_or_default(),
@@ -553,6 +556,7 @@ fn prepare(bundle: &Bundle) -> Result<(EventFields, Vec<Prepared>), ApiError> {
                     case_sensitive: i.case_sensitive,
                     points: i.points,
                     max_attempts: i.max_attempts,
+                    answer_format: i.answer_format.clone(),
                 })
                 .collect(),
         });

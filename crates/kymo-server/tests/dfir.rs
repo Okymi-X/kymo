@@ -116,11 +116,33 @@ async fn dfir_questions_score_on_a_jeopardy_board() {
         Some(&admin),
         Some(json!({ "items": [
             { "question": "Which user?", "answer": { "kind": "static", "value": "mallory" }, "points": 10 },
-            { "question": "Which hash?", "answer": { "kind": "static", "value": "abc123" }, "points": 20, "max_attempts": 2 },
+            { "question": "Which hash?", "answer": { "kind": "static", "value": "abc123" }, "points": 20, "max_attempts": 2, "answer_format": "  64 hex characters  " },
         ]})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{items}");
+    // The format is kept trimmed, and a question with none has an empty one.
+    assert_eq!(items[0]["answer_format"], "");
+    assert_eq!(items[1]["answer_format"], "64 hex characters");
+    // A format is one short line of plain text.
+    for bad in [
+        "x".repeat(101),
+        "two\nlines".to_owned(),
+        "zero\u{200b}width".to_owned(),
+        "bell\u{7}".to_owned(),
+    ] {
+        let (status, body) = call(
+            &app,
+            "PUT",
+            &format!("/admin/challenges/{cid}/items"),
+            Some(&admin),
+            Some(json!({ "items": [
+                { "question": "Which user?", "answer": { "kind": "static", "value": "mallory" }, "points": 30, "answer_format": bad },
+            ]})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
     let (q1, q2) = (
         items[0]["id"].as_i64().unwrap(),
         items[1]["id"].as_i64().unwrap(),
@@ -162,6 +184,9 @@ async fn dfir_questions_score_on_a_jeopardy_board() {
         (Some("dfir"), Some(2))
     );
     assert!(!board.to_string().contains("mallory"));
+    // The player sees what each answer should look like.
+    assert_eq!(c["items"][0]["answer_format"], "");
+    assert_eq!(c["items"][1]["answer_format"], "64 hex characters");
     let answer = |item: i64, value: &str| {
         let app = app.clone();
         let (alice, slug, value) = (alice.clone(), slug.clone(), value.to_owned());

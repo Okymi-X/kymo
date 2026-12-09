@@ -19,6 +19,8 @@ pub struct ItemRow {
     pub case_sensitive: bool,
     pub points: i64,
     pub max_attempts: Option<i64>,
+    /// What the answer should look like, shown in the answer box. Empty when there is no hint.
+    pub answer_format: String,
 }
 
 pub struct ItemFields {
@@ -27,6 +29,7 @@ pub struct ItemFields {
     pub case_sensitive: bool,
     pub points: i64,
     pub max_attempts: Option<i64>,
+    pub answer_format: String,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize)]
@@ -101,7 +104,7 @@ pub async fn replace_items(
         .execute(&mut *tx)
         .await?;
     for (position, item) in items.iter().enumerate() {
-        sqlx::query("INSERT INTO dfir_item (challenge_id, position, question, answer, case_sensitive, points, max_attempts) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO dfir_item (challenge_id, position, question, answer, case_sensitive, points, max_attempts, answer_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(challenge_id)
             .bind(position as i64)
             .bind(&item.question)
@@ -109,6 +112,7 @@ pub async fn replace_items(
             .bind(item.case_sensitive)
             .bind(item.points)
             .bind(item.max_attempts)
+            .bind(&item.answer_format)
             .execute(&mut *tx)
             .await?;
     }

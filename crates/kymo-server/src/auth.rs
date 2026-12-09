@@ -83,7 +83,8 @@ pub mod needs {
         ManageTeam,
         SubmitFlag,
         StartInstance,
-        HandleTickets
+        HandleTickets,
+        ViewSolvers
     );
 }
 

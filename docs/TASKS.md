@@ -824,5 +824,11 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] Web: `components/help` (drawer, player panel, inbox, thread, bulk answer for a group), `api/tickets.ts`, `lib/tickets.ts`
 - [x] Organizer console page `/organizer/help` (same inbox, waiting count in the menu, palette entry, `help.spec.ts` third test)
 - [x] Referees hold `handle_tickets` by default and forward a report they cannot resolve to the admins (migration 0062, `POST /admin/tickets/{id}/escalate`, Admins view, locked for non admins, notice `ticket_escalated`)
+- [x] DFIR questions have an optional answer format shown as the answer box placeholder (migration 0063, `dfir_item.answer_format`, admin form field, `web/e2e/dfir.spec.ts`)
 - [ ] Hand a forwarded report back to the referees
 - [ ] Picker to hand a ticket to a named colleague, presence, attachments, team chat (see ARCHITECTURE, Help requests)
+
+## T-048 Staff see who solved a challenge
+
+- [x] Permission `view_solvers` (referee, monitor, admin), endpoint `GET /admin/challenges/{id}/solvers`, "Solved by" list in the challenge dialog with names and times.
+- [x] Test `tests/solvers.rs` (order, times, DFIR, paging, players refused).
