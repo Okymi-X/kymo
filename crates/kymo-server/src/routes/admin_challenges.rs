@@ -1246,8 +1246,8 @@ fn item_out(row: crate::duel_store::ItemRow) -> ItemOut {
 
 #[derive(Deserialize)]
 pub struct SolversQuery {
-    page: Option<i64>,
-    per_page: Option<i64>,
+    pub page: Option<i64>,
+    pub per_page: Option<i64>,
 }
 
 /// Who solved a challenge and when, in the order they solved it: the participants of the event (a
@@ -1263,6 +1263,17 @@ pub async fn solvers(
     let row = store::challenge_by_id(&state.pool, id).await?;
     let event = event_store::by_id(&state.pool, row.event_id).await?;
     let board = jeopardy_store::Board::cached(&state, &event).await?;
+    Ok(Json(solver_page(&board, id, q.page, q.per_page)))
+}
+
+/// One page of the solvers of a challenge on `board`, oldest solve first. Shared by the staff list
+/// and the player list (which passes the frozen board).
+pub fn solver_page(
+    board: &jeopardy_store::Board,
+    id: i64,
+    page: Option<i64>,
+    per_page: Option<i64>,
+) -> Value {
     let people: std::collections::BTreeSet<u64> = board.participants.iter().map(|p| p.id).collect();
     let units: std::collections::BTreeSet<u64> = board
         .unit_owner
@@ -1294,8 +1305,8 @@ pub async fn solvers(
         .collect();
     done.sort_by_key(|(p, at)| (*at, *p));
     let total = done.len();
-    let per = q.per_page.unwrap_or(25).clamp(1, 100);
-    let page = q.page.unwrap_or(1).max(1);
+    let per = per_page.unwrap_or(25).clamp(1, 100);
+    let page = page.unwrap_or(1).max(1);
     let start = usize::try_from((page - 1).saturating_mul(per)).unwrap_or(usize::MAX);
     let items: Vec<Value> = done
         .iter()
@@ -1310,9 +1321,7 @@ pub async fn solvers(
             })
         })
         .collect();
-    Ok(Json(
-        json!({ "items": items, "total": total, "page": page, "per_page": per }),
-    ))
+    json!({ "items": items, "total": total, "page": page, "per_page": per })
 }
 
 pub async fn list_items(

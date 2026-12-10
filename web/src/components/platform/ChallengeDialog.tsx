@@ -15,6 +15,8 @@ import { InstancePanel } from './InstancePanel'
 
 interface Props {
   slug: string
+  /** The organizer lets players see who solved a challenge (staff always can). */
+  showSolvers?: boolean
   challenge: PlayerChallenge
   category: string
   /** Instances of this event are reached through the player's VPN. */
@@ -74,11 +76,9 @@ function QuestionForm({ slug, challengeId, itemId, label, format, locked, refres
 }
 
 /** Who solved this challenge and when, for staff only: the server refuses everyone else. */
-function Solvers({ challengeId }: { challengeId: number }) {
-  const allowed = useCan('view_solvers')
+function Solvers({ slug, challengeId, staff }: { slug: string; challengeId: number; staff: boolean }) {
   const [page, setPage] = useState(1)
-  const list = useQuery({ queryKey: ['solvers', challengeId, page], queryFn: () => platform.solvers(challengeId, page), enabled: allowed, placeholderData: keepPreviousData })
-  if (!allowed) return null
+  const list = useQuery({ queryKey: ['solvers', staff, slug, challengeId, page], queryFn: () => (staff ? platform.solvers(challengeId, page) : platform.playerSolvers(slug, challengeId, page)), placeholderData: keepPreviousData })
   const data = list.data
   const pages = data ? Math.max(1, Math.ceil(data.total / data.per_page)) : 1
   return (
@@ -110,7 +110,7 @@ function Solvers({ challengeId }: { challengeId: number }) {
   )
 }
 
-export function ChallengeDialog({ slug, challenge, category, vpn = false, labHost = null, roundLocked = false, betweenRounds = false, onClose }: Props) {
+export function ChallengeDialog({ slug, showSolvers = false, challenge, category, vpn = false, labHost = null, roundLocked = false, betweenRounds = false, onClose }: Props) {
   const client = useQueryClient()
   const refresh = () => {
     // This refresh fetches the newest board, so a reload still waiting on the event stream is not needed.
@@ -157,9 +157,10 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
 
   const open = challenge.status === 'open'
   const locked = challenge.locked
+  const canSee = useCan('view_solvers') || showSolvers
   const staff = useCan('view_solvers')
   const [tab, setTab] = useState<'challenge' | 'solvers'>('challenge')
-  const onSolvers = staff && tab === 'solvers'
+  const onSolvers = canSee && tab === 'solvers'
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
     // A double click sends one answer: the second click lands before the button is disabled.
@@ -186,7 +187,7 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
         }
         actions={<Pill tone="text-ink">{challenge.points} pts</Pill>}
       />
-      {staff && (
+      {canSee && (
         <div role="tablist" aria-label="Challenge sections" className="flex gap-1 border-b border-line px-6 pt-2">
           {([['challenge', 'Challenge'], ['solvers', 'Solved by']] as const).map(([id, label]) => (
             <button
@@ -203,7 +204,7 @@ export function ChallengeDialog({ slug, challenge, category, vpn = false, labHos
         </div>
       )}
       <ModalBody>
-        {onSolvers && <Solvers challengeId={challenge.id} />}
+        {onSolvers && <Solvers slug={slug} challengeId={challenge.id} staff={staff} />}
         <div hidden={onSolvers}>
         {locked && (
           <p className="flex items-start gap-2 rounded-card border border-dashed border-line p-4 text-sm text-muted" role="status">

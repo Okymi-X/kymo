@@ -98,7 +98,7 @@ export function ChallengeBoard({ slug, vpn = false, labHost = null }: { slug: st
           </ul>
         </section>
       ))}
-      {selected && <ChallengeDialog slug={slug} roundLocked={roundLocked} betweenRounds={betweenRounds} challenge={selected} category={category} vpn={vpn} labHost={labHost} onClose={close} />}
+      {selected && <ChallengeDialog slug={slug} showSolvers={q.data?.event?.show_solvers === true} roundLocked={roundLocked} betweenRounds={betweenRounds} challenge={selected} category={category} vpn={vpn} labHost={labHost} onClose={close} />}
     </div>
   )
 }

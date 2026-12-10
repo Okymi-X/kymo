@@ -657,6 +657,9 @@ function JeopardySettingsForm({ eventId }: { eventId: number }) {
             <Input type="number" min={0} max={10} value={s.sharing_warnings} disabled={s.sharing_action === 'off'} onChange={(e) => setS({ ...s, sharing_warnings: Math.trunc(Number(e.target.value)) })} className="font-mono" />
           </Field>
         </div>
+        <Field label="Players can see who solved a challenge" info="Shows a Solved by tab with names and times. Staff always see it.">
+          <input type="checkbox" aria-label="Players can see who solved a challenge" checked={s.show_solvers} onChange={(e) => setS({ ...s, show_solvers: e.target.checked })} className="size-4 accent-[var(--color-accent)]" />
+        </Field>
         <ErrorText error={save.error} />
         <div className="flex items-center gap-3">
           <Button type="submit" variant="primary" disabled={save.isPending}>

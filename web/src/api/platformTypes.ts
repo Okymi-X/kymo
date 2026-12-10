@@ -316,7 +316,7 @@ export interface ChallengeList {
   categories: Category[]
   challenges: PlayerChallenge[]
   /** `between_rounds`: rounds are on and none is running, so every challenge is closed. */
-  event?: { round_locked?: boolean; between_rounds?: boolean }
+  event?: { round_locked?: boolean; between_rounds?: boolean; show_solvers?: boolean }
 }
 
 export interface SubmitResult {
@@ -605,6 +605,8 @@ export interface JeopardySettings {
   sharing_action: 'off' | 'manual' | 'disqualify' | 'auto_ban'
   /** Such submissions that only warn before the action applies. */
   sharing_warnings: number
+  /** Players, not only staff, can see who solved a challenge and when. */
+  show_solvers: boolean
 }
 
 export interface EventBody {

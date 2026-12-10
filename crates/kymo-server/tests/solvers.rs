@@ -332,4 +332,57 @@ async fn staff_see_who_solved_a_challenge_in_order_and_players_do_not() {
     )
     .await;
     assert!(!board.to_string().contains("bobby"));
+
+    // Players only get the list when the organizer ticks the setting, and then only for this
+    // event's published challenges.
+    let player_url = format!("/events/{slug}/challenges/{warm}/solvers");
+    let (status, _) = call(&app, "GET", &player_url, Some(&alice), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (_, settings) = call(
+        &app,
+        "GET",
+        &format!("/admin/events/{id}/jeopardy"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(settings["show_solvers"], false);
+    let mut on = settings.clone();
+    on["show_solvers"] = json!(true);
+    let (status, saved) = call(
+        &app,
+        "PUT",
+        &format!("/admin/events/{id}/jeopardy"),
+        Some(&admin),
+        Some(on),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["show_solvers"], true);
+    let (status, list) = call(&app, "GET", &player_url, Some(&alice), None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["total"], 2);
+    assert_eq!(list["items"][0]["name"], "alice");
+    assert_eq!(list["items"][1]["at"], 2000);
+    let (_, board) = call(
+        &app,
+        "GET",
+        &format!("/events/{slug}/challenges"),
+        Some(&alice),
+        None,
+    )
+    .await;
+    assert_eq!(board["event"]["show_solvers"], true);
+    // A visitor and a challenge that does not exist stay refused.
+    let (status, _) = call(&app, "GET", &player_url, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = call(
+        &app,
+        "GET",
+        &format!("/events/{slug}/challenges/99999/solvers"),
+        Some(&alice),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

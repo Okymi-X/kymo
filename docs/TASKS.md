@@ -832,3 +832,4 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 
 - [x] Permission `view_solvers` (referee, monitor, admin), endpoint `GET /admin/challenges/{id}/solvers`, "Solved by" list in the challenge dialog with names and times.
 - [x] Test `tests/solvers.rs` (order, times, DFIR, paging, players refused).
+- [x] Event setting `show_solvers` (checkbox in the event's Jeopardy settings) lets players see the same list, from the frozen board.

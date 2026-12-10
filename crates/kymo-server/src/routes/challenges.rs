@@ -123,6 +123,58 @@ fn view_gate(effective: EventState) -> Result<(), ApiError> {
     can_view_challenges(effective).map_err(|denied| ApiError::Conflict(denied.message().into()))
 }
 
+/// The board players see: frozen at the freeze time when the event has one. While the board is
+/// frozen, solve counts, decayed points and solver lists stay at the freeze too.
+async fn public_board(
+    state: &AppState,
+    event: &crate::event_store::EventRow,
+    settings: &jeopardy_store::JeopardySettings,
+    caller: crate::auth::Caller,
+    board: &std::sync::Arc<jeopardy_store::Board>,
+) -> Result<std::sync::Arc<jeopardy_store::Board>, ApiError> {
+    Ok(
+        match crate::routes::scoreboard::freeze_for(state, event, settings, Some(caller)).await? {
+            Some(cutoff) => {
+                let mut frozen = jeopardy_store::Board::clone(board);
+                frozen.freeze_at(cutoff);
+                std::sync::Arc::new(frozen)
+            }
+            None => std::sync::Arc::clone(board),
+        },
+    )
+}
+
+/// Who solved a challenge and when, for players, when the organizer allowed it for the event.
+/// Reads the board as players see it, so a freeze holds it too.
+pub async fn solvers(
+    Account(player, _): Account<needs::PlayEvent>,
+    State(state): State<AppState>,
+    Path((slug, id)): Path<(String, i64)>,
+    axum::extract::Query(q): axum::extract::Query<super::admin_challenges::SolversQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let play = play_context(&state, &slug, player.id).await?;
+    view_gate(play.effective)?;
+    let settings = jeopardy_store::settings(&state.pool, play.event.id).await?;
+    if !settings.show_solvers {
+        return Err(ApiError::Forbidden);
+    }
+    let row = store::challenge_by_id(&state.pool, id)
+        .await
+        .map_err(|_| ApiError::NotFound)?;
+    if row.event_id != play.event.id || row.state == "draft" {
+        return Err(ApiError::NotFound);
+    }
+    let board = Board::cached(&state, &play.event).await?;
+    let caller = crate::auth::Caller {
+        user_id: Some(player.id),
+        role: player.role,
+    };
+    let public = public_board(&state, &play.event, &settings, caller, &board).await?;
+    Ok(Json(super::admin_challenges::solver_page(
+        &public, id, q.page, q.per_page,
+    )))
+}
+
 pub async fn list(
     Account(player, _): Account<needs::PlayEvent>,
     State(state): State<AppState>,
@@ -141,17 +193,7 @@ pub async fn list(
         user_id: Some(player.id),
         role: player.role,
     };
-    let public =
-        match crate::routes::scoreboard::freeze_for(&state, &play.event, &settings, Some(caller))
-            .await?
-        {
-            Some(cutoff) => {
-                let mut frozen = Board::clone(&board);
-                frozen.freeze_at(cutoff);
-                std::sync::Arc::new(frozen)
-            }
-            None => std::sync::Arc::clone(&board),
-        };
+    let public = public_board(&state, &play.event, &settings, caller, &board).await?;
     let counts = public.counts();
     let hints = store::hints_of_event(&state.pool, event_id).await?;
     let files = store::attachments_of_event(&state.pool, event_id).await?;
@@ -363,6 +405,7 @@ pub async fn list(
             "effective_state": play.effective,
             "round_locked": play.round_locked,
             "between_rounds": play.between_rounds,
+            "show_solvers": settings.show_solvers,
         }),
         categories: store::categories(&state.pool, event_id).await?,
         challenges,

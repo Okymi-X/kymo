@@ -286,6 +286,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/events/{slug}/challenges", get(challenges::list))
         .route(
+            "/events/{slug}/challenges/{id}/solvers",
+            get(challenges::solvers),
+        )
+        .route(
             "/events/{slug}/challenges/{id}/submit",
             answered(post(challenges::submit)),
         )

@@ -40,6 +40,9 @@ pub struct JeopardySettings {
     /// Such submissions that only warn, before the action applies.
     #[serde(default = "default_sharing_warnings")]
     pub sharing_warnings: u32,
+    /// Players, not only staff, may see who solved a challenge and when.
+    #[serde(default)]
+    pub show_solvers: bool,
 }
 
 /// Warn, then report to the organizers: banning an account for good is the organizer's choice,
@@ -62,6 +65,7 @@ impl Default for JeopardySettings {
             freeze_at: None,
             sharing_action: default_sharing_action(),
             sharing_warnings: default_sharing_warnings(),
+            show_solvers: false,
         }
     }
 }
@@ -123,11 +127,12 @@ struct SettingsRow {
     freeze_at: Option<i64>,
     sharing_action: String,
     sharing_warnings: i64,
+    show_solvers: i64,
 }
 
 pub async fn settings(pool: &SqlitePool, event_id: i64) -> Result<JeopardySettings, ApiError> {
     let row: Option<SettingsRow> = sqlx::query_as(
-        "SELECT tie_breaks, rate_max_attempts, rate_window_secs, rate_lockout_secs, freeze_at, sharing_action, sharing_warnings FROM event_jeopardy WHERE event_id = ?",
+        "SELECT tie_breaks, rate_max_attempts, rate_window_secs, rate_lockout_secs, freeze_at, sharing_action, sharing_warnings, show_solvers FROM event_jeopardy WHERE event_id = ?",
     )
     .bind(event_id)
     .fetch_optional(pool)
@@ -144,6 +149,7 @@ pub async fn settings(pool: &SqlitePool, event_id: i64) -> Result<JeopardySettin
         sharing_action: serde_json::from_value(serde_json::Value::String(row.sharing_action))
             .map_err(|_| ApiError::Internal)?,
         sharing_warnings: u32::try_from(row.sharing_warnings).map_err(|_| ApiError::Internal)?,
+        show_solvers: row.show_solvers != 0,
     })
 }
 
@@ -160,8 +166,8 @@ pub async fn save_settings(
         SharingAction::Disqualify => "disqualify",
     };
     sqlx::query(
-        "INSERT INTO event_jeopardy (event_id, tie_breaks, rate_max_attempts, rate_window_secs, rate_lockout_secs, freeze_at, sharing_action, sharing_warnings) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
-         ON CONFLICT(event_id) DO UPDATE SET tie_breaks = ?2, rate_max_attempts = ?3, rate_window_secs = ?4, rate_lockout_secs = ?5, freeze_at = ?6, sharing_action = ?7, sharing_warnings = ?8",
+        "INSERT INTO event_jeopardy (event_id, tie_breaks, rate_max_attempts, rate_window_secs, rate_lockout_secs, freeze_at, sharing_action, sharing_warnings, show_solvers) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+         ON CONFLICT(event_id) DO UPDATE SET tie_breaks = ?2, rate_max_attempts = ?3, rate_window_secs = ?4, rate_lockout_secs = ?5, freeze_at = ?6, sharing_action = ?7, sharing_warnings = ?8, show_solvers = ?9",
     )
     .bind(event_id)
     .bind(tie_breaks)
@@ -171,6 +177,7 @@ pub async fn save_settings(
     .bind(settings.freeze_at)
     .bind(action)
     .bind(i64::from(settings.sharing_warnings))
+    .bind(i64::from(settings.show_solvers))
     .execute(pool)
     .await?;
     Ok(())

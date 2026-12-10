@@ -348,6 +348,7 @@ export const platform = {
   permissionMatrix: () => request<PermissionMatrix>('GET', '/admin/permissions'),
   savePermissions: (roles: Partial<Record<Role, Permission[]>>) => request<PermissionMatrix>('PUT', '/admin/permissions', { roles }),
   resetPermissions: () => request<PermissionMatrix>('POST', '/admin/permissions/reset'),
+  playerSolvers: (slug: string, challengeId: number, page: number) => request<SolverPage>('GET', `${ev(slug)}/challenges/${challengeId}/solvers?page=${page}`),
   solvers: (challengeId: number, page: number) => request<SolverPage>('GET', `/admin/challenges/${challengeId}/solvers?page=${page}`),
   myPermissions: () => request<MyPermissions>('GET', '/permissions/mine'),
   contact: () => request<{ contact: string }>('GET', '/admin/contact'),
