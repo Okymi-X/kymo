@@ -814,7 +814,7 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] ci.yml: e2e `needs: [web]` only, `web/dist` passed as an artifact, `paths-ignore` for docs and Markdown
 
 ## T-047 Help drawer: players report problems, organizers answer and resolve
-- Status: in progress
+- Status: doing
 - Type: feat
 - Branch: feat/T-047-help-tickets
 - Depends: T-046
@@ -829,12 +829,22 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [ ] Picker to hand a ticket to a named colleague, presence, attachments, team chat (see ARCHITECTURE, Help requests)
 
 ## T-048 Staff see who solved a challenge
-
+- Status: done
+- Type: feat
+- Branch: -
+- Depends: T-047
+- Acceptance: staff with `view_solvers` see who solved a challenge and when; players see it only when the event enables `show_solvers`, from the frozen board
+- Verification: `cargo test -p kymo-server --test solvers` (1 test) passed on 2026-12-14
 - [x] Permission `view_solvers` (referee, monitor, admin), endpoint `GET /admin/challenges/{id}/solvers`, "Solved by" list in the challenge dialog with names and times.
 - [x] Test `tests/solvers.rs` (order, times, DFIR, paging, players refused).
 - [x] Event setting `show_solvers` (checkbox in the event's Jeopardy settings) lets players see the same list, from the frozen board.
 
 ## T-049 Player Solved by list respects scheduled release
-
+- Status: todo
+- Type: fix
+- Branch: -
+- Depends: T-048
+- Acceptance: `GET /events/{slug}/challenges/{id}/solvers` answers 404 for a challenge whose `release_at` is still ahead, like the challenge list
+- Verification: -
 - [ ] `GET /events/{slug}/challenges/{id}/solvers` answers 404 for a challenge whose `release_at` is still ahead, like the challenge list does.
 - [ ] Regression test in `tests/solvers.rs`.
