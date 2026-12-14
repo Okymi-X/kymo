@@ -840,11 +840,11 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] Event setting `show_solvers` (checkbox in the event's Jeopardy settings) lets players see the same list, from the frozen board.
 
 ## T-049 Player Solved by list respects scheduled release
-- Status: doing
+- Status: done
 - Type: fix
 - Branch: fix/T-049-solvers-release
 - Depends: T-048
 - Acceptance: `GET /events/{slug}/challenges/{id}/solvers` answers 404 for a challenge whose `release_at` is still ahead, like the challenge list
-- Verification: -
-- [ ] `GET /events/{slug}/challenges/{id}/solvers` answers 404 for a challenge whose `release_at` is still ahead, like the challenge list does.
-- [ ] Regression test in `tests/solvers.rs`.
+- Verification: `cargo test -p kymo-server --test solvers` fails without the fix (200 instead of 404) and passes with it; `cargo clippy -p kymo-server --all-targets -D warnings` clean (2026-12-14)
+- [x] `GET /events/{slug}/challenges/{id}/solvers` answers 404 for a challenge whose `release_at` is still ahead, like the challenge list does.
+- [x] Regression test in `tests/solvers.rs`.
