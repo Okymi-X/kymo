@@ -110,7 +110,8 @@ export function ChallengeEditor({ eventId, eventKind, categories, challenges, ev
   const refresh = () => void client.invalidateQueries({ queryKey: ['admin-challenges', eventId] })
   const save = useMutation({
     mutationFn: async () => {
-      const body = toBody(withManifestNumbers(d, artifact), tournament)
+      // The lab host's manifest says what it is; keep that on the challenge for when the lab host cannot be asked.
+      const body = toBody({ ...withManifestNumbers(d, artifact), machine: artifact ? isMachine(artifact.runtime) : d.machine }, tournament)
       const saved = challenge ? await platform.updateChallenge(challenge.id, body) : await platform.createChallenge(eventId, body)
       if (coding) await platform.putCode(saved.id, toCodeConfig(d))
       // The host is its own call: it has its own checks (the lab host must work with the event's network mode).

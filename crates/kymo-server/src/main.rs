@@ -101,6 +101,10 @@ async fn run() -> Result<(), String> {
     if let Err(e) = kymo_server::notify::forget_unsent_broadcasts(&state.pool).await {
         tracing::warn!("checking organizer messages left unsent: {e}");
     }
+    let caps = kymo_server::challenge_store::caps_from_env_value(
+        env::var("KYMO_INSTANCE_MAX_MEMORY_MB").ok().as_deref(),
+    )?;
+    kymo_server::challenge_store::set_instance_caps(caps);
     spawn_maintenance(state.clone());
     spawn_detection(state.clone());
     spawn_siem(state.clone())?;
@@ -113,17 +117,17 @@ async fn run() -> Result<(), String> {
             // A container platform that is down at boot must not take the whole site with it:
             // scoreboards, tournaments and static challenges still work, and lab hosts still run
             // instances. Restart the server once the platform is up to run them here again.
-            let setup = docker_setup().unwrap_or_else(|e| {
+            let setup = docker_setup(caps).unwrap_or_else(|e| {
                 tracing::error!(
                     "{e}; starting without local challenge containers (restart kymo once it is up)"
                 );
-                labs_only_setup()
+                labs_only_setup(caps)
             });
             state = state.with_instances(setup);
             spawn_reaper(state.clone());
         }
         Ok("labs") => {
-            state = state.with_instances(labs_only_setup());
+            state = state.with_instances(labs_only_setup(caps));
             spawn_reaper(state.clone());
         }
         Ok(other) if !other.is_empty() => {
@@ -294,11 +298,11 @@ fn db_error(url: &str, e: &sqlx::Error) -> String {
 }
 
 /// A platform that runs no containers itself: every instance goes to a lab host.
-fn labs_only_setup() -> InstanceSetup {
+fn labs_only_setup(caps: ResourceCaps) -> InstanceSetup {
     InstanceSetup {
         runtime: Arc::new(kymo_server::labs::NoLocalRuntime),
         policy: Policy::default(),
-        caps: ResourceCaps::default(),
+        caps,
         public_host: "127.0.0.1".into(),
         reap_grace_secs: 5,
     }
@@ -306,7 +310,7 @@ fn labs_only_setup() -> InstanceSetup {
 
 /// Docker backed instances. The bind address decides who can reach published ports; the host
 /// name is what players are told to connect to.
-fn docker_setup() -> Result<InstanceSetup, String> {
+fn docker_setup(caps: ResourceCaps) -> Result<InstanceSetup, String> {
     let bind = env::var("KYMO_INSTANCE_BIND").unwrap_or_else(|_| "0.0.0.0".into());
     let host = env::var("KYMO_INSTANCE_HOST").unwrap_or_else(|_| "127.0.0.1".into());
     let runtime =
@@ -321,7 +325,7 @@ fn docker_setup() -> Result<InstanceSetup, String> {
     Ok(InstanceSetup {
         runtime: Arc::new(runtime),
         policy: Policy::default(),
-        caps: ResourceCaps::default(),
+        caps,
         public_host: host,
         reap_grace_secs: 5,
     })

@@ -134,6 +134,7 @@ Open http://127.0.0.1:8787 and sign in as organizer with that password.
 | `KYMO_INSTANCES` | off | `docker` runs challenge containers on this machine (events can still use lab hosts); `labs` runs none here and leaves everything to [lab hosts](docs/LAB_HOST.md#separate-lab-host) |
 | `KYMO_INSTANCE_HOST` | `127.0.0.1` | Host name players are told to connect to |
 | `KYMO_INSTANCE_BIND` | `0.0.0.0` | Address container ports are published on |
+| `KYMO_INSTANCE_MAX_MEMORY_MB` | `2048` | The most memory one instance may ask for (16 to 262144). Raise it for a Windows machine, and raise `KYMO_LAB_MAX_MEMORY_MB` on the lab host to match |
 | `KYMO_VPN` | off | Set to `1` for a private VPN network per player (needs `KYMO_INSTANCES=docker`) |
 | `KYMO_VPN_HOST` | required with the VPN | Name or address players connect to, written into their profiles |
 | `KYMO_VPN_PORT` | `1194` | UDP port on the server for the VPN |

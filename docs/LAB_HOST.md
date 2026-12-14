@@ -140,6 +140,7 @@ The installer writes `/etc/kymo-lab/lab.env`; `deploy/lab/lab.env.example` docum
 | `KYMO_LAB_MODE` | `manifest` | `manifest` or `open` |
 | `KYMO_LAB_RUNTIMES` | what is installed | `docker`, `vm` or both |
 | `KYMO_LAB_MAX_INSTANCES` | `100` | Most instances at once; further starts get "the lab host is full" |
+| `KYMO_LAB_MAX_MEMORY_MB` | `2048` | The most memory one instance may get, whatever the manifest says. A machine gets the smallest of what the platform asks (`KYMO_INSTANCE_MAX_MEMORY_MB` there), the manifest's `memory_mb` and this |
 | `KYMO_LAB_ALLOW_FROM` | any | Comma separated addresses or CIDR ranges allowed to call the API |
 | `KYMO_LAB_TLS` | `on` | `off` serves plain http, only behind a proxy or on a private network |
 | `KYMO_LAB_TLS_NAMES` | hostname | Extra names and addresses for the generated certificate |

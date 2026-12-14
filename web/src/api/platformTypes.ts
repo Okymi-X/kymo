@@ -494,6 +494,8 @@ export interface InstanceConfig {
   ttl_secs: number
   env?: [string, string][]
   read_only?: boolean
+  /** A virtual machine rather than a container. Only the form reads it, so it can show the right kind when the lab host cannot be asked; the lab host's manifest decides the runtime. */
+  machine?: boolean
 }
 
 export interface AdminHint {
