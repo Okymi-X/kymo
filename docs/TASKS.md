@@ -860,3 +860,14 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] The challenge form no longer stops at 2048 (it checks 1 to 262144); the server says when the platform's ceiling is lower.
 - [x] A saved challenge did not say it was a machine, so the form showed "Docker" whenever the lab host could not be asked. `instance_config.machine` (optional, stored inside the existing JSON) is written by the form from the manifest's runtime and read back; `fill_kymo.py` sets it for every `Virtual machine` delivery. `draft.test.ts` covers it.
 - [x] `fill_kymo.py --max-memory-mb N` (default 2048); a machine made by an earlier run is updated in place (marker and memory) instead of skipped.
+
+## T-051 CI green after the repository was recreated
+- Status: done
+- Type: fix
+- Branch: fix/T-051-ci-green
+- Depends: -
+- Acceptance: the Dependency advisories and CI workflows pass on main
+- Verification: `cargo audit` clean of vulnerabilities; e2e run in GitHub Actions (2026-12-14)
+- [x] ecdsa 0.17.1, p521 0.14.1, serde_json 1.0.157 (RUSTSEC-2026-0675, 0662, 0659, 0649, 0650).
+- [x] Merged the `monitor` commit left after PR #1 (two flaky e2e tests).
+- [x] The header e2e test scrolls the window; `Home`/`End` on a focused tab move between tabs instead.

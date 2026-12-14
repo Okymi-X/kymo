@@ -362,9 +362,10 @@ test('the header shows the tournament once its title scrolls away', async ({ pag
   // The bracket is a bounded map now, so use the long list of matches to make the page scroll.
   await page.getByRole('tab', { name: 'Matches' }).click()
   await expect(page.getByRole('heading', { name: /Up next/ })).toBeVisible()
-  await page.keyboard.press('End')
+  // Scroll the window itself: Home and End on the focused tab move between tabs.
+  await page.mouse.wheel(0, 100_000)
   await expect(header.getByText('Nav Cup')).toBeVisible()
-  await page.keyboard.press('Home')
+  await page.mouse.wheel(0, -100_000)
   await expect(header.getByText('Nav Cup')).toHaveCount(0)
 })
 
