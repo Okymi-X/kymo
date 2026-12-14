@@ -840,9 +840,9 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - [x] Event setting `show_solvers` (checkbox in the event's Jeopardy settings) lets players see the same list, from the frozen board.
 
 ## T-049 Player Solved by list respects scheduled release
-- Status: todo
+- Status: doing
 - Type: fix
-- Branch: -
+- Branch: fix/T-049-solvers-release
 - Depends: T-048
 - Acceptance: `GET /events/{slug}/challenges/{id}/solvers` answers 404 for a challenge whose `release_at` is still ahead, like the challenge list
 - Verification: -
