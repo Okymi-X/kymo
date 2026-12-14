@@ -164,6 +164,7 @@ pub async fn solvers(
     if row.event_id != play.event.id || row.state == "draft" {
         return Err(ApiError::NotFound);
     }
+    released(&row, state.now())?;
     let board = Board::cached(&state, &play.event).await?;
     let caller = crate::auth::Caller {
         user_id: Some(player.id),

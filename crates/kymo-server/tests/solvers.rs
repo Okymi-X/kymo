@@ -385,4 +385,32 @@ async fn staff_see_who_solved_a_challenge_in_order_and_players_do_not() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    // A challenge scheduled for later stays hidden, as it is on the board.
+    let (status, later) = call(
+        &app,
+        "POST",
+        &format!("/admin/events/{id}/challenges"),
+        Some(&admin),
+        Some(json!({ "category_id": cat["id"], "title": "Later", "kind": "flag", "release_at": 4_000_000_000_i64, "scoring": { "kind": "static", "points": 10 }, "flag": { "kind": "static", "value": "NDH{later}" } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{later}");
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/admin/challenges/{}/publish", later["id"]),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &app,
+        "GET",
+        &format!("/events/{slug}/challenges/{}/solvers", later["id"]),
+        Some(&alice),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
