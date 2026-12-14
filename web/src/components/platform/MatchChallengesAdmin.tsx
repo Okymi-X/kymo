@@ -44,7 +44,7 @@ export function MatchChallengesAdmin({ tournament, match, names }: { tournament:
   const assignedIds = v?.challenges.map((c) => c.id) ?? []
   const selection = picked ?? assignedIds
   const manual = tournament.challenges.assignment === 'manual'
-  const options = (pool.data ?? []).filter((c) => c.state === 'published' && !c.requires_instance)
+  const options = (pool.data ?? []).filter((c) => c.state === 'published')
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">

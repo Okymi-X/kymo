@@ -83,6 +83,24 @@ describe('a Responder', () => {
   })
 })
 
+describe('a virtual machine marker', () => {
+  const cfg = { image: 'tower', port: 80, cpu_millis: 4000, memory_mb: 4096, pids: 128, ttl_secs: 3600 }
+  it('is sent inside instance_config only for a machine', () => {
+    expect(toBody(base({ machine: true, memory: '4096' })).instance_config).toMatchObject({ machine: true, memory_mb: 4096 })
+    expect(toBody(base({ machine: false })).instance_config).not.toHaveProperty('machine')
+  })
+  it('is read back, so a machine stays a machine when the lab host cannot be asked', () => {
+    const c = (instance_config: object | null) => ({ kind: 'flag', scoring: { kind: 'static', points: 1 }, flag: { kind: 'static', value: 'a' }, flag_prefix: '', flag_suffix: '}', case_sensitive: true, max_attempts: null, max_starts: null, release_at: null, retire_at: null, position: 0, requires_instance: true, instance_config, category_id: 1, title: 't', description: '' }) as unknown as AdminChallenge
+    expect(fromChallenge(c({ ...cfg, machine: true })).machine).toBe(true)
+    expect(fromChallenge(c(cfg)).machine).toBe(false)
+    expect(fromChallenge(c(null)).machine).toBe(false)
+  })
+  it('may ask for more than 2048 MB (the server checks the platform ceiling)', () => {
+    expect(validate(base({ memory: '4096' })).memory).toBeUndefined()
+    expect(validate(base({ memory: '0' })).memory).toBeDefined()
+  })
+})
+
 describe('fromChallenge', () => {
   it('reads the flag settings back into the form', () => {
     const c = {

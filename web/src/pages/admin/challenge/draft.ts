@@ -159,6 +159,7 @@ export function fromChallenge(c: AdminChallenge): Draft {
     maxUsers: c.max_users_per_instance === null || c.max_users_per_instance === undefined ? '' : String(c.max_users_per_instance),
     requires: c.requires_challenge_id === null ? '' : String(c.requires_challenge_id),
     image: cfg?.image ?? '',
+    machine: cfg?.machine === true,
     port: String(cfg?.port ?? 8000),
     cpu: String(cfg?.cpu_millis ?? 500),
     memory: String(cfg?.memory_mb ?? 256),
@@ -216,7 +217,7 @@ export function toBody(d: Draft, fixedPoints = false): ChallengeBody {
     position: int(d.position) || 0,
     requires_instance: !noFlag && d.requiresInstance,
     instance_config: !noFlag && d.requiresInstance
-      ? { image: d.image.trim(), port: int(d.port), cpu_millis: int(d.cpu), memory_mb: int(d.memory), pids: int(d.pids), ttl_secs: int(d.ttl) }
+      ? { image: d.image.trim(), port: int(d.port), cpu_millis: int(d.cpu), memory_mb: int(d.memory), pids: int(d.pids), ttl_secs: int(d.ttl), ...(d.machine ? { machine: true } : {}) }
       : null,
     requires_challenge_id: d.requires.trim() === '' ? null : int(d.requires),
   }
@@ -307,7 +308,8 @@ export function validate(d: Draft, fixedPoints = false): Problems {
     if (d.image.trim() === '') p.image = 'Name the image or machine to start.'
     if (!inRange(d.port, 1, 65535)) p.port = '1 to 65535.'
     if (!inRange(d.cpu, 1, 4000)) p.cpu = '1 to 4000.'
-    if (!inRange(d.memory, 1, 2048)) p.memory = '1 to 2048.'
+    // The platform's own ceiling (2048 MB unless the organizer raised KYMO_INSTANCE_MAX_MEMORY_MB) is checked by the server, which says so.
+    if (!inRange(d.memory, 1, 262144)) p.memory = '1 to 262144.'
     if (!inRange(d.pids, 1, 512)) p.pids = '1 to 512.'
     if (!inRange(d.ttl, 1, 14400)) p.ttl = '1 to 14400 (4 hours).'
     if (d.maxStarts.trim() !== '' && !inRange(d.maxStarts, 1, 1000)) p.maxStarts = 'A whole number from 1, or empty to use the event default.'

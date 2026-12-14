@@ -848,3 +848,15 @@ Six persona testers (newcomer, speedrunner, organizer, chaos inputs, operations;
 - Verification: `cargo test -p kymo-server --test solvers` fails without the fix (200 instead of 404) and passes with it; `cargo clippy -p kymo-server --all-targets -D warnings` clean (2026-12-14)
 - [x] `GET /events/{slug}/challenges/{id}/solvers` answers 404 for a challenge whose `release_at` is still ahead, like the challenge list does.
 - [x] Regression test in `tests/solvers.rs`.
+
+## T-050 Windows machines: memory ceiling in the environment, machines saved as machines
+- Status: done
+- Type: feat
+- Branch: -
+- Depends: -
+- Acceptance: `KYMO_INSTANCE_MAX_MEMORY_MB` raises the per-instance memory ceiling; a saved machine challenge stays a machine in the form
+- Verification: `cargo test -p kymo-server --test instance_caps`; `draft.test.ts` (2026-12-14)
+- [x] `KYMO_INSTANCE_MAX_MEMORY_MB` (default 2048, 16 to 262144) sets the platform's ceiling for one instance. It replaces the fixed 2048 in `ResourceCaps` for the docker and labs setups and for the check made when a challenge is saved (`challenge_store::set_instance_caps`, `caps_from_env_value`). Test `tests/instance_caps.rs`.
+- [x] The challenge form no longer stops at 2048 (it checks 1 to 262144); the server says when the platform's ceiling is lower.
+- [x] A saved challenge did not say it was a machine, so the form showed "Docker" whenever the lab host could not be asked. `instance_config.machine` (optional, stored inside the existing JSON) is written by the form from the manifest's runtime and read back; `fill_kymo.py` sets it for every `Virtual machine` delivery. `draft.test.ts` covers it.
+- [x] `fill_kymo.py --max-memory-mb N` (default 2048); a machine made by an earlier run is updated in place (marker and memory) instead of skipped.

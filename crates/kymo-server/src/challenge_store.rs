@@ -10,6 +10,39 @@ use sqlx::{FromRow, SqlitePool};
 
 use crate::error::ApiError;
 
+static INSTANCE_CAPS: std::sync::OnceLock<kymo_instances::ResourceCaps> =
+    std::sync::OnceLock::new();
+
+/// The ceilings the platform allows a challenge to ask for. Set once at start-up from the
+/// environment; a challenge is checked against them when it is saved.
+pub fn set_instance_caps(caps: kymo_instances::ResourceCaps) {
+    let _ = INSTANCE_CAPS.set(caps);
+}
+
+/// The ceilings in force: the ones set at start-up, else the built-in defaults.
+pub fn instance_caps() -> kymo_instances::ResourceCaps {
+    INSTANCE_CAPS.get().copied().unwrap_or_default()
+}
+
+/// `KYMO_INSTANCE_MAX_MEMORY_MB`: the most memory one instance may ask for. A Windows machine
+/// needs more than the 2048 MB default, so the organizer raises it here (and on the lab host with
+/// `KYMO_LAB_MAX_MEMORY_MB`, which caps what the lab host itself will run).
+pub fn caps_from_env_value(
+    memory_mb: Option<&str>,
+) -> Result<kymo_instances::ResourceCaps, String> {
+    let mut caps = kymo_instances::ResourceCaps::default();
+    if let Some(text) = memory_mb.map(str::trim).filter(|t| !t.is_empty()) {
+        let mb: u32 = text.parse().map_err(|_| {
+            "KYMO_INSTANCE_MAX_MEMORY_MB must be a whole number of megabytes".to_owned()
+        })?;
+        if !(16..=262_144).contains(&mb) {
+            return Err("KYMO_INSTANCE_MAX_MEMORY_MB is 16 to 262144".to_owned());
+        }
+        caps.max_memory_mb = mb;
+    }
+    Ok(caps)
+}
+
 pub const MAX_ATTACHMENT: usize = 10 * 1024 * 1024;
 pub const MAX_TITLE: usize = 120;
 pub const MAX_AUTHOR: usize = 80;
@@ -314,7 +347,7 @@ impl ChallengeFields {
                 .ok_or_else(|| bad("an instance challenge needs an instance_config"))?;
             let spec: kymo_instances::InstanceSpec = serde_json::from_value(config)
                 .map_err(|_| bad("instance_config needs image, port, cpu_millis, memory_mb, pids and ttl_secs"))?;
-            spec.validate(&kymo_instances::ResourceCaps::default())
+            spec.validate(&instance_caps())
                 .map_err(|e| bad(&e.to_string()))?;
         }
         Ok(())
